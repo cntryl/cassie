@@ -1,12 +1,13 @@
 """Counter accounting tests for the local Linux pgwire diagnostic."""
 
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from tools.pgwire_dispatch_diagnose import runtime_metrics, switch_delta, thread_switches
+from tools.pgwire_dispatch_diagnose import measure, runtime_metrics, switch_delta, thread_switches
 
 
 class ThreadSwitchTests(unittest.TestCase):
@@ -48,7 +49,8 @@ class MetricsAuthenticationTests(unittest.TestCase):
         request = opener.open.call_args.args[0]
         self.assertEqual(request.get_header("Cookie"), "cassie_session=fixture-token")
         self.assertIsNone(request.get_header("Authorization"))
-        self.assertEqual(metrics, {"messages": {}, "workers": {}, "admission": {}})
+        self.assertEqual(metrics, {"messages": {}, "workers": {}, "admission": {},
+                                   "worker_elapsed_ns": {}})
 
     def test_rejects_invalid_cookie_octets_before_opening_a_connection(self):
         with patch("tools.pgwire_dispatch_diagnose.METRICS_OPENER") as opener:
@@ -60,6 +62,64 @@ class MetricsAuthenticationTests(unittest.TestCase):
     def test_rejects_plain_http_to_a_nonlocal_metrics_endpoint(self):
         with self.assertRaisesRegex(ValueError, "loopback"):
             runtime_metrics("http://example.test/metrics", "fixture-token")
+
+
+class WorkerElapsedTests(unittest.TestCase):
+    def test_retains_elapsed_snapshots_and_deltas_without_changing_worker_counts(self):
+        phase = "dispatch_to_start_elapsed_ns"
+        before = {
+            "pgwire_simple_query": {"workers": 3, phase: 100, "operation_elapsed_ns": 70},
+            "unobserved": {"workers": 1, "operation_elapsed_ns": None},
+        }
+        after = {
+            "pgwire_simple_query": {"workers": 4, phase: 135, "operation_elapsed_ns": 70,
+                                    "cleanup_elapsed_ns": 22},
+            "pgwire_copy_parse": {"workers": 1, phase: 45, "cleanup_elapsed_ns": 0},
+            "unobserved": {"workers": 1, "operation_elapsed_ns": None},
+        }
+
+        def response(queries, observations):
+            return BytesIO(json.dumps({"pgwire": {
+                "messages_total": {"query": queries},
+                "query_worker_admission": {},
+                "worker_observations": observations,
+            }}).encode())
+
+        pool = Mock()
+        pool.submit.return_value.result.return_value = [30]
+        with (
+            patch("tools.pgwire_dispatch_diagnose.METRICS_OPENER") as opener,
+            patch("tools.pgwire_dispatch_diagnose.thread_switches", return_value={(1, 2): (4, 5)}),
+            patch("tools.pgwire_dispatch_diagnose.perf_counter_ns", side_effect=[10, 50]),
+        ):
+            opener.open.side_effect = [response(7, before), response(8, after)]
+            result = measure(pool, [Mock()], "simple", 1, Path("/proc/fake/task"),
+                             "http://127.0.0.1:8080/metrics", "fixture-token", {})
+
+        self.assertEqual(result["completed_blocking_workers"],
+                         {"pgwire_copy_parse": 1, "pgwire_simple_query": 1})
+        self.assertEqual(result["client_latencies_ns"], [[30]])
+        elapsed = result["blocking_worker_elapsed_ns"]
+        self.assertEqual(elapsed["pgwire_simple_query"][phase],
+                         {"before": 100, "after": 135, "delta": 35})
+        self.assertEqual(elapsed["pgwire_simple_query"]["operation_elapsed_ns"],
+                         {"before": 70, "after": 70, "delta": 0})
+        self.assertEqual(elapsed["pgwire_simple_query"]["cleanup_elapsed_ns"],
+                         {"before": None, "after": 22, "delta": None})
+        self.assertEqual(elapsed["pgwire_copy_parse"][phase],
+                         {"before": None, "after": 45, "delta": 45})
+        self.assertEqual(elapsed["pgwire_copy_parse"]["cleanup_elapsed_ns"],
+                         {"before": None, "after": 0, "delta": 0})
+        self.assertEqual(elapsed["unobserved"]["operation_elapsed_ns"],
+                         {"before": None, "after": None, "delta": None})
+
+    def test_rejects_elapsed_counter_rollback_without_changing_count_validation(self):
+        from tools.pgwire_dispatch_diagnose import worker_elapsed_delta
+
+        before = {"worker": {"cleanup_elapsed_ns": 10}}
+        after = {"worker": {"cleanup_elapsed_ns": 9}}
+        with self.assertRaisesRegex(ValueError, "cleanup_elapsed_ns.*went backwards"):
+            worker_elapsed_delta(before, after)
 
 
 class FailedArmTests(unittest.TestCase):

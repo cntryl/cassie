@@ -623,14 +623,12 @@ impl Cassie {
             (mode, parameter_type_oids),
             controls,
         )?;
-        Self::disable_query_cache_for_bound_execution(
+        Self::configure_bound_execution_cache(
             session,
             bound_parameters,
+            wire_output,
             &mut cache_context,
         );
-        if let Some(key) = cache_context.exec_cache_key.as_mut() {
-            key.wire_output = wire_output;
-        }
         let plan_start = observe.then(std::time::Instant::now);
         let (physical, provenance) = self.resolve_statement_plan(
             parsed,
@@ -840,11 +838,15 @@ impl Cassie {
         }
     }
 
-    fn disable_query_cache_for_bound_execution(
+    fn configure_bound_execution_cache(
         session: &CassieSession,
         bound_parameters: bool,
+        wire_output: bool,
         cache_context: &mut super::query::QueryCacheContext,
     ) {
+        if let Some(key) = cache_context.exec_cache_key.as_mut() {
+            key.wire_output = wire_output;
+        }
         let preserve_prepared_dml_key = cache_context
             .cache_key
             .as_ref()

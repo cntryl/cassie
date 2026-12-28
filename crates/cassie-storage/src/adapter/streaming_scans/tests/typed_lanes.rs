@@ -537,7 +537,10 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
 
     // Assert
     assert_eq!((page.rows(), documents.len()), (5, 5));
-    let ids = documents.iter().map(AccountedDocument::id).collect::<Vec<_>>();
+    let ids = documents
+        .iter()
+        .map(AccountedDocument::id)
+        .collect::<Vec<_>>();
     assert_eq!(ids, ["a", "b", "c", "d", "e"]);
     assert_eq!(documents[1].document().payload.get("r"), Some(&json!(null)));
     assert!(documents[2].document().payload.get("r").is_none());

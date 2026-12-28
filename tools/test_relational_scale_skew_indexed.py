@@ -241,3 +241,47 @@ class IndexedRuntimeEvidenceTests(TestCase):
                 self.assertEqual(docker.call_args.args, (
                     "container", "rm", "--force", "--volumes", "exact-container",
                 ))
+
+    def test_keeps_fetched_rows_when_the_after_metrics_snapshot_is_malformed(self):
+        fixture = IndexedPage(1, 20).fixture(10000)
+        rows = list(fixture.expected)
+        for malformed in ([], {"read_paths": None}, {"storage": {"data": None}}):
+            with self.subTest(malformed=malformed):
+                cursor = Mock()
+                cursor.fetchall.return_value = rows
+                evidence = driver.replay_runtime_evidence(
+                    cursor, fixture, 10000,
+                    Mock(side_effect=[self.metrics(8, 20), malformed]),
+                )
+
+                self.assertEqual(evidence["status"], "diagnostic_error")
+                self.assertIn("metrics", evidence["error"]["message"])
+                self.assertEqual(evidence["rows"], rows)
+                self.assertIsNone(evidence["difference"])
+
+    def test_requires_comparable_data_reads_and_stable_optional_heap_counts(self):
+        fixture = IndexedPage(1, 20).fixture(10000)
+        cursor = Mock()
+        cursor.fetchall.return_value = list(fixture.expected)
+        before = self.metrics(8, 20)
+        unchanged = self.metrics(9, 20)
+        missing = self.metrics(9, 20)
+        missing["storage"]["data"].pop("reads")
+        rollback = self.metrics(9, 20)
+        rollback["storage"]["data"]["reads"] = 19
+        heap_rows = self.metrics(9, 20)
+        heap_rows["read_paths"]["collection_scan_rows"] = 1
+        candidate_rows = self.metrics(9, 20)
+        candidate_rows["read_paths"]["index_candidate_rows"] = 1
+
+        for after, status in [
+            (unchanged, "pass"), (missing, "unverified_route"), (rollback, "unverified_route"),
+            (heap_rows, "unverified_route"), (candidate_rows, "unverified_route"),
+        ]:
+            with self.subTest(after=after):
+                evidence = driver.replay_runtime_evidence(
+                    cursor, fixture, 10000, Mock(side_effect=[before, after]),
+                )
+                self.assertEqual(evidence["status"], status)
+                if status == "pass":
+                    self.assertEqual(evidence["runtime_deltas"]["data_reads"], 0)

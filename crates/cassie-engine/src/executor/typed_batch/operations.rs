@@ -339,7 +339,8 @@ impl TypedBatch {
         )?)?;
         let mut memory = controls.reserve_query_memory(mul(self.len(), size_of::<Value>())?)?;
         let mut values = Vec::with_capacity(self.len());
-        let native = capability::expression(expr, self.schema(), env.params) == Capability::NativeTyped;
+        let native =
+            capability::expression(expr, self.schema(), env.params) == Capability::NativeTyped;
         let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, native)?;
         let bound_memory = if native && self.len() > 0 {
             Some(bound::admit(controls, expr)?)

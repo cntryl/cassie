@@ -275,17 +275,34 @@ fn should_bound_mixed_direction_index_queries_given_a_finite_window() {
 fn should_cancel_a_primary_key_probe_with_residuals_before_reading_rows() {
     // Arrange
     let _hook_guard = query_scan_control_test_guard();
-    let cassie = configured_cassie(64 * 1_024);
+    let cassie = configured_cassie(256 * 1_024);
     let session = cassie.create_session("tester", None);
     for sql in [
         "CREATE TABLE lookup_orders (id BIGINT PRIMARY KEY, tenant INT, status TEXT)",
         "INSERT INTO lookup_orders VALUES (1, 7, 'open'), (2, 7, 'closed'), (3, 3, 'open')",
+        "INSERT INTO lookup_orders SELECT n, 3, 'open' FROM generate_series(4, 66) AS s(n)",
     ] {
         cassie
             .execute_sql(&session, sql, vec![])
             .expect("seed orders");
     }
     let query = "SELECT id FROM lookup_orders WHERE tenant = 7 AND id = 1 AND status = 'open'";
+    let plan = cassie
+        .explain_sql_with_cancellation_converted(
+            &session,
+            &format!("EXPLAIN ANALYZE {query}"),
+            vec![],
+            &QueryCancellationHandle::new(),
+            |output, _| Ok(serde_json::to_value(output.plan()).expect("serialize plan")),
+        )
+        .expect("observe the uncanceled lookup path");
+    let expected = [[Value::Int64(1)]];
+    {
+        let control = cassie
+            .execute_sql(&session, query, vec![])
+            .expect("the uncanceled lookup succeeds");
+        assert_eq!(control.rows(), expected);
+    }
     let before = cassie.metrics();
     let first_entry = cassie.midge.query_scan_entries_for_diagnostics();
 
@@ -301,6 +318,11 @@ fn should_cancel_a_primary_key_probe_with_residuals_before_reading_rows() {
     let after_retry = cassie.metrics();
 
     // Assert
+    assert_eq!(
+        plan["analyze"]["source_read"],
+        serde_json::json!({"path": "index_candidates", "rows": 1, "storage_mode": "row"}),
+        "{plan}"
+    );
     assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
     assert_eq!(cancel_entries, 1);
     assert_eq!(after_cancel["query"]["current_accounted_memory_bytes"], 0);
@@ -308,7 +330,7 @@ fn should_cancel_a_primary_key_probe_with_residuals_before_reading_rows() {
         after_cancel["query"]["rows_returned_total"],
         before["query"]["rows_returned_total"]
     );
-    assert_eq!(retry.rows(), [[Value::Int64(1)]]);
+    assert_eq!(retry.rows(), expected);
     assert_eq!(
         after_retry["read_paths"]["collection_scan_rows"],
         before["read_paths"]["collection_scan_rows"]

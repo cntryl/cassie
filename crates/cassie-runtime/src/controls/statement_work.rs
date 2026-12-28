@@ -56,19 +56,55 @@ impl StatementWork {
 
     pub fn record_typed_aggregate_attempt(&self) {
         if let Some(reads) = self.reads.get() {
-            reads.typed_attempts.fetch_add(1, Ordering::Relaxed);
+            reads
+                .typed_aggregate
+                .attempts
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn record_typed_aggregate_decline(&self) {
         if let Some(reads) = self.reads.get() {
-            reads.typed_declines.fetch_add(1, Ordering::Relaxed);
+            reads
+                .typed_aggregate
+                .declines
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn record_typed_aggregate_completion(&self) {
         if let Some(reads) = self.reads.get() {
-            reads.typed_completions.fetch_add(1, Ordering::Relaxed);
+            reads
+                .typed_aggregate
+                .completions
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_grouped_aggregate_attempt(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads
+                .typed_grouped_aggregate
+                .attempts
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_grouped_aggregate_decline(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads
+                .typed_grouped_aggregate
+                .declines
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_grouped_aggregate_completion(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads
+                .typed_grouped_aggregate
+                .completions
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 

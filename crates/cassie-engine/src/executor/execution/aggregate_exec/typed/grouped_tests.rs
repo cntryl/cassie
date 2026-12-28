@@ -101,6 +101,7 @@ fn should_keep_peak_query_memory_independent_of_input_rows_with_constant_groups(
     assert_eq!(quadruple, single);
 }
 
+/// Refs #1869.
 #[test]
 fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     // Arrange
@@ -139,6 +140,8 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     let needed = measured.peak_query_memory_bytes();
     let below = controls_with_budget(&cassie, needed - 1);
     let exact = controls_with_budget(&cassie, needed);
+    below.statement_work().observe_source_reads();
+    exact.statement_work().observe_source_reads();
     // Act
     let rejected = try_execute(
         &cassie,
@@ -163,11 +166,28 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     ));
     assert_eq!(below.current_query_memory_bytes(), 0);
     assert_eq!(
+        exact.statement_work().read_counts().typed_grouped_aggregate,
+        cassie_runtime::controls::TypedAggregateCounts {
+            attempts: 1,
+            declines: 0,
+            completions: 1,
+        }
+    );
+    assert_eq!(
+        below.statement_work().read_counts().typed_grouped_aggregate,
+        cassie_runtime::controls::TypedAggregateCounts {
+            attempts: 1,
+            declines: 0,
+            completions: 0,
+        }
+    );
+    assert_eq!(
         admitted.expect("admitted").expect("served").len(),
         WIDE_GROUPS
     );
 }
 
+/// Refs #1869.
 #[test]
 fn should_cancel_after_a_completed_batch_without_partial_output() {
     // Arrange
@@ -184,6 +204,7 @@ fn should_cancel_after_a_completed_batch_without_partial_output() {
         Instant::now(),
         cancellation.clone(),
     );
+    controls.statement_work().observe_source_reads();
     let _probe = workers::WaveCancellationProbe::arm(cancellation);
     let before = cassie.runtime.snapshot().parallel_aggregation;
     // Act
@@ -199,6 +220,17 @@ fn should_cancel_after_a_completed_batch_without_partial_output() {
     // Assert
     let after = cassie.runtime.snapshot().parallel_aggregation;
     assert!(failure.to_string().contains("cancel"));
+    assert_eq!(
+        controls
+            .statement_work()
+            .read_counts()
+            .typed_grouped_aggregate,
+        cassie_runtime::controls::TypedAggregateCounts {
+            attempts: 1,
+            declines: 0,
+            completions: 0,
+        }
+    );
     assert_eq!(after.fallback_aggregations, before.fallback_aggregations);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

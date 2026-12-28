@@ -434,6 +434,15 @@ fn append_observed_reads(
             ))
         })?;
     }
+    let typed = reads.typed_grouped_aggregate;
+    if typed.attempts != 0 {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " typed_grouped_aggregate_attempts={} typed_grouped_aggregate_declines={} typed_grouped_aggregate_completions={}",
+                typed.attempts, typed.declines, typed.completions,
+            ))
+        })?;
+    }
     Ok(())
 }
 
@@ -495,6 +504,8 @@ pub(crate) fn structured_analyze(
         diagnostics: structured_analyze_diagnostics(report),
         source_read: report.reads.source(),
         typed_aggregate: report.reads.typed_aggregate,
+        typed_grouped_aggregate: (report.reads.typed_grouped_aggregate.attempts != 0)
+            .then_some(report.reads.typed_grouped_aggregate),
         grouped_star: (report.reads.grouped_star.completed > 0)
             .then_some(report.reads.grouped_star),
     })

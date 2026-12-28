@@ -124,6 +124,8 @@ pub struct QueryPlanAnalyze {
     pub source_read: Option<cassie_runtime::controls::ObservedSourceRead>,
     pub typed_aggregate: cassie_runtime::controls::TypedAggregateCounts,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_grouped_aggregate: Option<cassie_runtime::controls::TypedAggregateCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grouped_star: Option<cassie_runtime::controls::GroupedStarCounts>,
 }
 

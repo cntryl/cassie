@@ -20,20 +20,29 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     }
     let work = env.controls.statement_work();
+    let grouped = !plan.group_by.is_empty();
     let observation = (work.observes_source_reads()
         && matches!(&plan.source, QuerySource::Collection(_))
-        && plan.group_by.is_empty()
-        && crate::sql::functions::projection_or_order_has_aggregate(&plan.projection, &plan.order))
+        && (grouped
+            || crate::sql::functions::projection_or_order_has_aggregate(
+                &plan.projection,
+                &plan.order,
+            )))
     .then_some(work);
     if let Some(work) = observation {
-        work.record_typed_aggregate_attempt();
+        if grouped {
+            work.record_typed_grouped_aggregate_attempt();
+        } else {
+            work.record_typed_aggregate_attempt();
+        }
     }
     let result = execute_selected_table(env, plan);
     if let (Some(work), Ok(rows)) = (observation, &result) {
-        if rows.is_some() {
-            work.record_typed_aggregate_completion();
-        } else {
-            work.record_typed_aggregate_decline();
+        match (grouped, rows.is_some()) {
+            (true, true) => work.record_typed_grouped_aggregate_completion(),
+            (true, false) => work.record_typed_grouped_aggregate_decline(),
+            (false, true) => work.record_typed_aggregate_completion(),
+            (false, false) => work.record_typed_aggregate_decline(),
         }
     }
     result

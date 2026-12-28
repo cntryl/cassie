@@ -6,16 +6,20 @@ import argparse
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict
+from http.cookies import SimpleCookie
 import json
 from pathlib import Path
 from subprocess import SubprocessError
 from time import perf_counter_ns
+from urllib.error import URLError
+from urllib.request import Request
 
 from psycopg import ClientCursor, Error
 
 from .__main__ import PROFILE
 from .columnar import error_details
-from .docker import build_cassie, docker, git, start
+from ..pgwire_dispatch_diagnose import METRICS_OPENER, SESSION_TOKEN
+from .docker import LOOPBACK, USER, Server, build_cassie, docker, git, start
 from .perf import difference, load, percentiles
 from .workloads import rbac
 from .workloads.model import Query
@@ -36,11 +40,49 @@ def queries(workload=None) -> tuple[Query, Query]:
     return lookup, absent
 
 
+def metrics_reader(server: Server) -> Callable[[], dict]:
+    """Authenticate once to the isolated server and keep its cookie out of the receipt."""
+    if server.engine != "cassie" or not server.rest_port:
+        raise RuntimeError("a disposable Cassie REST endpoint is required")
+    base = f"http://{LOOPBACK}:{server.rest_port}"
+    login = Request(
+        f"{base}/api/v1/auth/login",
+        data=json.dumps({"username": USER, "password": server.password}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with METRICS_OPENER.open(login, timeout=5) as response:
+            cookies = SimpleCookie()
+            for header in response.headers.get_all("Set-Cookie", []):
+                cookies.load(header)
+        session = cookies.get("cassie_session")
+        if session is None or not SESSION_TOKEN.fullmatch(session.value):
+            raise RuntimeError("missing Cassie metrics session")
+    except (URLError, OSError, ValueError) as error:
+        raise RuntimeError("Cassie metrics login failed") from error
+
+    def read() -> dict:
+        request = Request(f"{base}/metrics")
+        request.add_unredirected_header("Cookie", f"cassie_session={session.value}")
+        try:
+            with METRICS_OPENER.open(request, timeout=5) as response:
+                return json.load(response)
+        except (URLError, OSError, ValueError) as error:
+            raise RuntimeError("Cassie metrics read failed") from error
+
+    return read
+
+
 def snapshot(metrics: Callable[[], dict]) -> dict:
     """Select only counters exposed by the authenticated Cassie metrics schema."""
     raw = metrics()
-    return {f"{group}.{name}": raw[group][name] for group, names in METRIC_FIELDS.items()
-            for name in names if name in raw.get(group, {})}
+    counters = {f"{group}.{name}": raw[group][name] for group, names in METRIC_FIELDS.items()
+                for name in names if name in raw.get(group, {})}
+    if not {"plan_cache.hits", "plan_cache.misses", "plan_cache.entries"} <= counters.keys():
+        raise RuntimeError("missing plan-cache metrics")
+    if any(type(value) is not int or value < 0 for value in counters.values()):
+        raise RuntimeError("invalid plan-cache counter")
+    return counters
 
 
 def millis(start: int) -> float:
@@ -78,9 +120,15 @@ def read_once(reader: ClientCursor, query: Query, metrics: Callable[[], dict] | 
     elapsed = millis(started)
     after = snapshot(metrics) if metrics else {}
     mismatch = difference(rows, query.expected)
+    entries = {"before": before.pop("plan_cache.entries", None),
+               "after": after.pop("plan_cache.entries", None)}
+    if before.keys() != after.keys():
+        raise RuntimeError("plan-cache counter schema changed")
+    delta = {key: after[key] - value for key, value in before.items()}
+    if any(value < 0 for value in delta.values()):
+        raise RuntimeError("plan-cache counter regressed")
     return {"status": "mismatch" if mismatch else "pass", "ms": elapsed, "rows": rows,
-            "difference": mismatch, "cache_delta": {key: after[key] - value
-                                                     for key, value in before.items() if key in after}}
+            "difference": mismatch, "cache_delta": delta, "cache_entries": entries}
 
 
 def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, ...],
@@ -160,14 +208,14 @@ def main() -> int:
                       cassie_image_revision=labels.get("org.opencontainers.image.revision"),
                       architecture=details["Architecture"])
         with ExitStack() as stack:
-            server = start(stack, "cassie", details["Id"], PROFILE)
+            server = start(stack, "cassie", details["Id"], PROFILE, expose_rest=True)
             reader = stack.enter_context(stack.enter_context(server.connect()).cursor())
             writer = stack.enter_context(stack.enter_context(server.connect()).cursor())
             workload = rbac.build(1, 42)
             load(reader, workload, analyze=False)
             writer.execute("SET search_path TO rbac")
             writer.execute("CREATE TABLE projection_events (id INTEGER PRIMARY KEY, state TEXT NOT NULL)")
-            report.update(run_cycles(reader, writer, queries(workload), DEFAULT_CYCLES))
+            report.update(run_cycles(reader, writer, queries(workload), DEFAULT_CYCLES, metrics_reader(server)))
     except (Error, OSError, RuntimeError, SubprocessError) as error:
         report["pass"] = False
         report["setup_or_transport_error"] = error_details(error)

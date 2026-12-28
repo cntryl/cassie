@@ -449,21 +449,34 @@ impl Midge {
         })
     }
 
-    pub(crate) fn write_document_hash_to_tx(
-        tx: &mut crate::adapter::AdapterTransaction,
+    /// Hash the authoritative encoding, including the same JSON decoding hooks
+    /// and canonical typed fields used when the row is read back.
+    pub(super) fn hash_encoded_document(
+        tx: &AdapterTransaction,
         collection: &str,
         row_id: &str,
         row_schema: &RowSchema,
-        payload: &serde_json::Value,
-    ) -> Result<(), CassieError> {
-        let encoded = encode_row(row_schema, payload)?;
-        // The decoder of every other read, which takes no key of a document for
-        // a marker of the JSON parser.
+        encoded: &[u8],
+    ) -> Result<RowHashRecord, CassieError> {
         let canonical =
-            crate::adapter::error::decode_row_with_hooks(row_schema, &encoded, tx.value_hooks())?;
-        let record =
-            compute_row_hash_record(collection, collection, None, row_schema, row_id, &canonical);
-        write_row_hash_record_to_tx(tx, &record)
+            crate::adapter::error::decode_row_with_hooks(row_schema, encoded, tx.value_hooks())?;
+        Ok(compute_row_hash_record(
+            collection, collection, None, row_schema, row_id, &canonical,
+        ))
+    }
+
+    /// The fresh loaders own the row blob and do not have a row failpoint.
+    pub(super) fn write_fresh_row_and_hash(
+        tx: &mut AdapterTransaction,
+        collection: &str,
+        row_id: &str,
+        row_schema: &RowSchema,
+        encoded: Vec<u8>,
+    ) -> Result<(), CassieError> {
+        let hash = Self::hash_encoded_document(tx, collection, row_id, row_schema, &encoded);
+        tx.put(Self::row_key(row_schema.relation_id, row_id), encoded, None)
+            .map_err(CassieError::from)?;
+        write_row_hash_record_to_tx(tx, &hash?)
     }
 
     pub(crate) fn delete_document_hash_to_tx(

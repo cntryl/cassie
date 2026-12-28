@@ -56,9 +56,7 @@ impl Midge {
             let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
             super::row_id::reject_nul_row_id(&id)?;
             let row_blob = encode_row(&row_schema, &payload)?;
-            tx.put(Self::row_key(row_schema.relation_id, &id), row_blob, None)
-                .map_err(CassieError::from)?;
-            Self::write_document_hash_to_tx(&mut tx, &collection, &id, &row_schema, &payload)?;
+            Self::write_fresh_row_and_hash(&mut tx, &collection, &id, &row_schema, row_blob)?;
             ids.push(id);
         }
 

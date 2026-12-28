@@ -72,7 +72,7 @@ impl Midge {
         generation: u64,
         writes: Option<&Vec<VectorFieldWrites>>,
     ) -> Result<(), CassieError> {
-        if let Some(writes) = writes {
+        if let Some(writes) = writes.filter(|fields| !fields.is_empty()) {
             let row_schema = self.row_schema(collection)?;
             Self::stamp_normalized_vectors_generation_in_tx(tx, &row_schema, generation, writes)?;
         }

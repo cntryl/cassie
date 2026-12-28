@@ -32,7 +32,7 @@ pub(crate) fn should_flush_projection_output_batch(
         || completed_batches.is_multiple_of(PROJECTION_OUTPUT_FLUSH_INTERVAL_BATCHES)
 }
 
-pub(super) fn write_row_hash_record_to_tx(
+pub(in crate::adapter) fn write_row_hash_record_to_tx(
     tx: &mut impl ProjectionPut,
     record: &RowHashRecord,
 ) -> Result<(), CassieError> {

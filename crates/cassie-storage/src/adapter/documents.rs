@@ -767,9 +767,14 @@ impl Midge {
             .stats
             .index_deletes
             .saturating_add(u64::try_from(normalized_deleted).unwrap_or(0));
-        Self::write_prepared_authority(tx, collection, context, prepared.id, payload, row_blob)?;
-        check_document_write_failure_point(DocumentWriteFailurePoint::Row)?;
-        Self::write_document_hash_to_tx(tx, collection, prepared.id, &context.row_schema, payload)?;
+        Self::write_prepared_authority_and_hash(
+            tx,
+            collection,
+            context,
+            prepared.id,
+            payload,
+            row_blob,
+        )?;
         if existing.legacy_exists {
             tx.delete(legacy_key).map_err(CassieError::from)?;
         }
@@ -814,7 +819,7 @@ impl Midge {
         Ok(())
     }
 
-    fn write_prepared_authority<A>(
+    fn write_prepared_authority_and_hash<A>(
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
@@ -822,22 +827,34 @@ impl Midge {
         payload: &serde_json::Value,
         row_blob: Option<Vec<u8>>,
     ) -> Result<(), CassieError> {
-        if context.uses_column_store {
+        let hash = if context.uses_column_store {
             Self::write_column_store_document_to_tx(
                 tx,
                 collection,
                 id,
                 payload,
                 &context.row_schema,
-            )
+            )?;
+            check_document_write_failure_point(DocumentWriteFailurePoint::Row)?;
+            // A column-authoritative put does not prepare a row blob.
+            let encoded = super::encode_row(&context.row_schema, payload)?;
+            Self::hash_encoded_document(tx, collection, id, &context.row_schema, &encoded)?
         } else {
+            let encoded = row_blob.expect("row-store put owns its prepared blob");
+            // Borrow the prepared bytes before moving them into the transaction.
+            // Preserve row staging and failpoint precedence over decoding errors.
+            let hash =
+                Self::hash_encoded_document(tx, collection, id, &context.row_schema, &encoded);
             tx.put(
                 Self::row_key(context.row_schema.relation_id, id),
-                row_blob.expect("row-store put owns its prepared blob"),
+                encoded,
                 None,
             )
-            .map_err(CassieError::from)
-        }
+            .map_err(CassieError::from)?;
+            check_document_write_failure_point(DocumentWriteFailurePoint::Row)?;
+            hash?
+        };
+        super::verification::storage::write_row_hash_record_to_tx(tx, &hash)
     }
 
     fn apply_prepared_delete<A>(

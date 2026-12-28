@@ -124,26 +124,27 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         let before = slow_statement::crossings();
 
         // Act
-        let (spans, (sampled, unsampled, below, quiet)) = trace_export::export_traces(0.0, false, async {
-            let sampled = scan(&mut client, 0x1101, true, 6).await;
-            let unsampled = scan(&mut client, 0x1102, false, 5).await;
-            let below = scan(&mut client, 0x1103, true, 4).await;
-            let quiet = scan(&mut client, 0x1105, false, 4).await;
-            client
-                .simple(
-                    format!(
-                        "/*traceparent='00-{:032x}-{CLIENT_SPAN:016x}-01'*/ {SCAN}\0",
-                        0x1104
+        let (spans, (sampled, unsampled, below, quiet)) =
+            trace_export::export_traces(0.0, false, async {
+                let sampled = scan(&mut client, 0x1101, true, 6).await;
+                let unsampled = scan(&mut client, 0x1102, false, 5).await;
+                let below = scan(&mut client, 0x1103, true, 4).await;
+                let quiet = scan(&mut client, 0x1105, false, 4).await;
+                client
+                    .simple(
+                        format!(
+                            "/*traceparent='00-{:032x}-{CLIENT_SPAN:016x}-01'*/ {SCAN}\0",
+                            0x1104
+                        )
+                        .as_bytes(),
                     )
-                    .as_bytes(),
-                )
-                .await;
-            assert_row(&client.through_ready().await, b'7');
-            drop(client);
-            server.stop().await;
-            (sampled, unsampled, below, quiet)
-        })
-        .await;
+                    .await;
+                assert_row(&client.through_ready().await, b'7');
+                drop(client);
+                server.stop().await;
+                (sampled, unsampled, below, quiet)
+            })
+            .await;
 
         // Assert
         assert_eq!(slow_statement::crossings() - before, 2);
@@ -215,7 +216,11 @@ fn should_distinguish_typed_grouped_success_given_a_declined_aggregate() {
             .query("INSERT INTO wire_commit_rows VALUES (3), (7), (9)")
             .unwrap();
         let queries = [
-            (0x1201_u128, "SELECT SUM(id) FROM wire_commit_rows", "typed_aggregate"),
+            (
+                0x1201_u128,
+                "SELECT SUM(id) FROM wire_commit_rows",
+                "typed_aggregate",
+            ),
             (
                 0x1202,
                 "SELECT id, COUNT(*) FROM wire_commit_rows GROUP BY id",
@@ -303,5 +308,63 @@ fn should_link_only_the_fresh_prepared_scan_given_unsampled_execute() {
         assert_eq!(attribute(&root.attributes, "db.response.returned_rows"), &Value::IntValue(1));
         assert!(matches!(attribute(&root.attributes, "cassie.query.worker_ms"), Value::DoubleValue(_)));
         assert!(!format!("{spans:?}").contains("private_slow_fixture"));
+    });
+}
+
+/// Refs #1614.
+#[test]
+fn should_attribute_commit_time_only_to_the_statement_owning_publication() {
+    let _serial = SLOW_TESTS.lock().expect("slow test isolation");
+    run_test(async {
+        // Arrange
+        let (server, mut client) = WireHarness::bind(1).await;
+        let queries = [
+            (0x1301_u128, "INSERT INTO wire_commit_rows VALUES (1)"),
+            (0x1302_u128, "INSERT INTO wire_commit_rows VALUES (2)"),
+        ];
+
+        // Act
+        let (spans, ()) = trace_export::export_traces(0.0, false, async {
+            for (trace, sql) in queries {
+                if trace == 0x1302 {
+                    client.simple(b"BEGIN\0").await;
+                    assert_eq!(client.through_ready().await.last().unwrap().1, b"T");
+                }
+                let clock = slow_statement::test_clock(
+                    Duration::from_millis(5),
+                    Duration::from_millis(6),
+                );
+                let sql = format!("/*traceparent='00-{trace:032x}-{CLIENT_SPAN:016x}-01'*/ {sql}\0");
+                client.simple(sql.as_bytes()).await;
+                let messages = client.through_ready().await;
+                assert!(messages.iter().any(|(tag, _)| *tag == b'C'));
+                assert!(messages.iter().all(|(tag, _)| *tag != b'E'));
+                assert_eq!(clock.receipt().trace_id, trace.to_be_bytes());
+            }
+            client.simple(b"ROLLBACK\0").await;
+            assert_eq!(client.through_ready().await.last().unwrap().1, b"I");
+            drop(client);
+            server.stop().await;
+        }).await;
+
+        // Assert
+        assert_eq!(
+            spans.iter().filter(|span| span.name == "pgwire.simple_query").count(),
+            2
+        );
+        for (trace, _) in queries {
+            let span = statement(&spans, trace);
+            let [event] = span.events.as_slice() else {
+                panic!("one slow event");
+            };
+            for attrs in [&span.attributes, &event.attributes] {
+                assert!(matches!(attribute(attrs, "cassie.query.worker_ms"), Value::DoubleValue(_)));
+                assert_eq!(
+                    attrs.iter().any(|field| field.key == "cassie.query.commit_ms"),
+                    trace == 0x1301
+                );
+                assert!(attrs.iter().all(|field| !field.key.starts_with("cassie.query.source_")));
+            }
+        }
     });
 }

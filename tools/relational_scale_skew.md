@@ -194,7 +194,7 @@ python -m tools.relational_scale_skew_indexed \
 
 Each replay reuses the loaded fixture and independently checks every
 returned row. It requires one range-scan increment, the exact collection
-and covering index identity, and a positive decoded-hit count matching
+and composite index identity, and a positive decoded-hit count matching
 the expected page size. Collection scans and named heap-candidate reads
 must stay unchanged, as must their row counters when reported. Logical data
 reads require a comparable delta, including zero. The receipt keeps raw

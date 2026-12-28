@@ -284,3 +284,7 @@ impl Cassie {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "query_explain_memory_tests.rs"]
+mod memory_tests;

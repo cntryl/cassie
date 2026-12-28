@@ -436,6 +436,103 @@ mod tests {
         assert!(runtime.try_begin_running_query().is_some());
     }
 
+    /// Refs #1874.
+    #[test]
+    fn should_keep_worker_capacity_available_after_admission_is_dropped() {
+        use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
+        use std::future::{poll_fn, Future};
+        use std::pin::pin;
+        use std::task::Poll;
+        use std::time::{Duration, Instant};
+
+        // Arrange
+        let limits = CassieRuntimeLimits {
+            max_query_workers: 1,
+            query_timeout_ms: 0,
+            ..CassieRuntimeLimits::default()
+        };
+        let runtime = Arc::new(RuntimeState::new(limits.clone()).expect("query runtime"));
+        let held = runtime.try_begin_running_query().expect("sole worker");
+        let abandoned = QueryCancellationHandle::new();
+        let healthy = QueryCancellationHandle::new();
+        let controls =
+            QueryExecutionControls::with_cancellation(&limits, Instant::now(), abandoned.clone());
+        let healthy_controls =
+            QueryExecutionControls::with_cancellation(&limits, Instant::now(), healthy.clone());
+        let hang_guard = Duration::from_secs(5);
+        let async_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("async runtime");
+
+        // Act
+        let (unstarted, capped, synchronous, asynchronous, released) =
+            async_runtime.block_on(async {
+                let grant = {
+                    let mut waiter =
+                        pin!(runtime.reserve_pgwire_query_worker(&controls, &abandoned));
+                    assert!(poll_fn(|cx| Poll::Ready(waiter.as_mut().poll(cx)))
+                        .await
+                        .is_pending());
+                    let (queued, waiting) = tokio::sync::oneshot::channel();
+                    let shared = Arc::clone(&runtime);
+                    let peer = tokio::spawn(async move {
+                        let mut peer =
+                            pin!(shared.reserve_pgwire_query_worker(&healthy_controls, &healthy));
+                        assert!(poll_fn(|cx| Poll::Ready(peer.as_mut().poll(cx)))
+                            .await
+                            .is_pending());
+                        queued.send(()).expect("notify after the peer queues");
+                        peer.await
+                    });
+                    waiting.await.expect("peer queued");
+                    peer
+                };
+                // The first future was actually dropped while it was still
+                // pending. Only the release can wake the healthy task.
+                drop(held);
+                let bare = tokio::time::timeout(hang_guard, grant)
+                    .await
+                    .expect("wake healthy waiter")
+                    .expect("join healthy task")
+                    .expect("reserve for healthy waiter")
+                    .expect("bare worker grant");
+                let unstarted = runtime.snapshot().runtime.running_queries;
+                let capped = runtime.try_reserve_query_worker().is_none();
+                drop(bare);
+
+                let sync = runtime
+                    .try_begin_running_query()
+                    .expect("restored sync capacity");
+                let synchronous = runtime.snapshot().runtime.running_queries;
+                drop(sync);
+                let recovered = tokio::time::timeout(
+                    hang_guard,
+                    runtime.reserve_pgwire_query_worker(&controls, &abandoned),
+                )
+                .await
+                .expect("async capacity becomes available")
+                .expect("restored async capacity")
+                .expect("restored async permit");
+                let running = runtime.begin_reserved_query(recovered);
+                let asynchronous = runtime.snapshot().runtime.running_queries;
+                drop(running);
+                let released = runtime.snapshot().runtime.running_queries;
+                (unstarted, capped, synchronous, asynchronous, released)
+            });
+
+        // Assert
+        assert_eq!(
+            unstarted, 0,
+            "a bare grant has not entered the schema epoch"
+        );
+        assert!(capped, "the bare grant owns the only capacity slot");
+        assert_eq!(synchronous, 1);
+        assert_eq!(asynchronous, 1);
+        assert_eq!(released, 0);
+        assert!(runtime.try_begin_running_query().is_some());
+    }
+
     /// Refs #1874
     #[cfg(feature = "replay-benchmark-observation")]
     #[test]

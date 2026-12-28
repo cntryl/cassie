@@ -266,7 +266,7 @@ fn should_prune_a_row_dependent_error_with_a_decisive_right_operand() {
     // Assert
     assert!(is_division_by_zero(&reached), "{reached:?}");
     assert_eq!(disjunction, [[Value::Int64(1)], [Value::Int64(2)]]);
-    assert!(conjunction.is_empty());
+    assert_eq!(conjunction, Vec::<Vec<Value>>::new());
 }
 
 /// Refs #2055.

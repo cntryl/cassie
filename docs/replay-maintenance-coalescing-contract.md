@@ -31,9 +31,9 @@ The second commit applies to native buffered writes of tables with at most 512
 rows, when at most 1,000 hashes change and the root is absent. All others store
 the hashes in batches after a separate removal of the root. If the second commit
 fails, the rows are readable, the root is absent and the debt refuses hash reads
-until it is repaired. An ordinary write above 512 rows takes three commits. It
-marks the hashes stale, then clears the debt. Staged and cloud writes use their
-existing publication paths.
+until it is repaired. An eligible ordinary write above 512 rows also targets
+two commits, with the second publishing stale coverage and retiring the owned
+hash debt. Staged and cloud writes use their existing publication paths.
 
 When buffered SQL writes overlap, the primary transaction stores the sum of
 unpublished row changes in the projection hash debt. The optional
@@ -43,11 +43,28 @@ collection gate. A later finisher that finds no debt leaves the published count
 alone. This applies even when earlier writes cancel out or change only values.
 
 The stale publication records the resulting count and consumes the delta in
-one transaction. It removes an overlapping marker there. For an ordinary
-write it leaves a zero delta for the separate clear, so a new primary arriving
-between these commits starts from the updated count. Both publication paths
-check the relation, generation, metadata and exact debt. An unrecognized marker
-remains available for recovery.
+one transaction. Existing overlapping markers can be removed there. For a
+known acknowledged SQL write in native local buffered storage, an ordinary
+marker can also be removed in that transaction when its collection, artifact
+and generation match and a published row count plus the persisted delta
+produces the stale count by checked addition. The transaction checks the
+base count in the fenced metadata. It asserts the relation, generation, absent
+root, exact metadata and exact debt, including replacement with the same bytes
+after its snapshot. A later primary derives its count from the new stale
+metadata and records its own delta against absent debt.
+
+Other ordinary writes with recognized debt keep the zero-delta marker and the
+separate fenced clear. Legacy or untrusted deltas retain the visible-key recount,
+and unrecognized debt remains available for recovery. A conflict or an unknown
+terminal outcome does not authorize another clear. The atomic primary row and
+checkpoint commit, acknowledgement position and buffered WAL policy remain the
+same. After a process restart the projector resumes from its recovered
+checkpoint and replays retained source events.
+
+Jev selected this owned stale-publication route for #1630 (0.84). Qualification
+requires exact native commit and WAL-append counts, competing-writer guards,
+reopen before and after terminal publication, and post-acknowledgement timing
+under the existing projector workload.
 
 Maintenance still runs in the write path. The deferred-work designs below
 retain their ownership, conflict, snapshot and recovery proof obligations.

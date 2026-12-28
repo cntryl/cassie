@@ -141,6 +141,66 @@ fn should_count_hash_publication_separately_for_each_written_table() {
     let _ = std::fs::remove_dir_all(path);
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
+/// Refs #1630.
+#[test]
+fn should_publish_owned_stale_hashes_in_one_commit_per_table() {
+    use cassie::catalog::ProjectionVerificationState::{Current, Stale};
+
+    for with_checkpoint in [false, true] {
+        // Arrange
+        let path = data_path("owned-stale-commits");
+        let store = Store::local(&path);
+        store.run("CREATE TABLE growing (id INT PRIMARY KEY)");
+        store.run("INSERT INTO growing SELECT x FROM generate_series(1, 512) AS s(x)");
+        let write = if with_checkpoint {
+            store.run("CREATE TABLE checkpoint (position INT PRIMARY KEY)");
+            store.run("BEGIN");
+            store.run("INSERT INTO growing VALUES (513)");
+            store.run("INSERT INTO checkpoint VALUES (1)");
+            "COMMIT"
+        } else {
+            "INSERT INTO growing VALUES (513)"
+        };
+        let midge = &store.cassie.midge;
+        let growing = "postgres.public.growing";
+
+        // Act
+        let (native, appends) = store.observe_write(write);
+        let published = midge.projection_manifest_snapshot(growing, true).unwrap();
+        let (next_native, next_appends) = store.observe_write("INSERT INTO growing VALUES (514)");
+        let next = midge.projection_manifest_snapshot(growing, true).unwrap();
+
+        // Assert
+        let expected = 2 + u64::from(with_checkpoint);
+        assert_eq!(native.attempted, expected, "{native:?}");
+        assert_eq!(native.succeeded, expected, "{native:?}");
+        assert_eq!(native.primary_attempts, 1, "{native:?}");
+        assert_eq!(native.hash_maintenance_attempts, expected - 1, "{native:?}");
+        assert_eq!(appends, expected);
+        assert_eq!(next_native.succeeded, 2, "{next_native:?}");
+        assert_eq!(next_appends, 2);
+        for (manifest, count) in [(published, 513), (next, 514)] {
+            assert!(manifest.root.is_none());
+            assert_eq!(manifest.metadata.hashes.root.state, Stale);
+            assert_eq!(manifest.metadata.hashes.root.row_count, count);
+        }
+        if with_checkpoint {
+            let checkpoint = midge
+                .projection_manifest_snapshot("postgres.public.checkpoint", true)
+                .unwrap();
+            assert_eq!(checkpoint.metadata.hashes.root.state, Current);
+            assert_eq!(checkpoint.root.unwrap().row_count, 1);
+            assert_eq!(
+                store.run("SELECT position FROM checkpoint"),
+                [vec![Value::Int64(1)]]
+            );
+        }
+        drop(store);
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
 /// Refs #1630.
 #[test]
 fn should_switch_hash_publication_at_the_resulting_row_limit() {

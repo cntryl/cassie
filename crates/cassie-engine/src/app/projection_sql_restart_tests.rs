@@ -178,6 +178,8 @@ fn should_recover_the_projection_atomically_without_a_shutdown() {
 const KILL_PATH: &str = "CASSIE_TEST_KILL_CHILD_PATH";
 const KILL_MODE: &str = "CASSIE_TEST_KILL_CHILD_MODE";
 const KILL_METADATA_FAILURE: &str = "CASSIE_TEST_KILL_METADATA_FAILURE";
+const KILL_STALE_BOUNDARY: &str = "CASSIE_TEST_KILL_STALE_BOUNDARY";
+const STALE_PRECOMMIT_MARKER: &str = "cassie-restart-child-before-stale-publication";
 const COMMITTED_MARKER: &str = "cassie-restart-child-commit-acknowledged";
 const KILL_CHILD: &str =
     "app::projection_sql_restart_tests::should_commit_then_abort_as_the_kill_child";
@@ -185,18 +187,20 @@ const KILL_CHILD: &str =
 /// Runs this test binary as a child that commits and then aborts without any
 /// shutdown, so the store is left exactly as a killed process leaves it.
 fn commit_in_a_child_that_aborts(path: &std::path::Path, mode: &str) {
-    commit_in_a_child_with_failure_that_aborts(path, mode, false);
+    commit_in_a_child_with_failure_that_aborts(path, mode, false, "");
 }
 
 fn commit_in_a_child_with_failure_that_aborts(
     path: &std::path::Path,
     mode: &str,
     metadata_failure: bool,
+    stale_boundary: &str,
 ) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", KILL_CHILD, "--test-threads=1"])
         .env(KILL_PATH, path)
         .env(KILL_MODE, mode)
+        .env(KILL_STALE_BOUNDARY, stale_boundary)
         .env(
             KILL_METADATA_FAILURE,
             if metadata_failure { "1" } else { "0" },
@@ -211,8 +215,13 @@ fn commit_in_a_child_with_failure_that_aborts(
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(output.status.signal(), Some(6), "child did not abort");
     }
+    let marker = if stale_boundary == "before" {
+        STALE_PRECOMMIT_MARKER
+    } else {
+        COMMITTED_MARKER
+    };
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains(COMMITTED_MARKER),
+        String::from_utf8_lossy(&output.stderr).contains(marker),
         "child did not acknowledge its commit: {}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -236,10 +245,22 @@ fn should_commit_then_abort_as_the_kill_child() {
     };
     let cassie = open(std::path::Path::new(&path));
     let session = cassie.create_session("projector", None);
-    create_tables(&cassie, &session);
+    let stale_boundary = std::env::var(KILL_STALE_BOUNDARY).unwrap_or_default();
 
     // Act
-    declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
+    if stale_boundary.is_empty() {
+        create_tables(&cassie, &session);
+        declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
+    } else {
+        stage_stale_event(&cassie, &session);
+    }
+    if stale_boundary == "before" {
+        cassie
+            .midge
+            .set_replayable_hash_publication_hook_for_test(Box::new(|| {
+                abort_at_marker(STALE_PRECOMMIT_MARKER);
+            }));
+    }
     let metadata_failure = std::env::var(KILL_METADATA_FAILURE).as_deref() == Ok("1");
     if metadata_failure {
         cassie_storage::adapter::set_projection_metadata_persistence_failure_point(true);
@@ -253,18 +274,32 @@ fn should_commit_then_abort_as_the_kill_child() {
             .unwrap());
         assert!(cassie.midge.root_hash(&checkpoint).unwrap().is_none());
     }
-    writeln!(std::io::stderr(), "{COMMITTED_MARKER}").unwrap();
-    std::io::stderr().flush().unwrap();
-
     // Assert: unreachable. The process ends here without running any teardown.
+    abort_at_marker(COMMITTED_MARKER);
+}
+
+fn abort_at_marker(marker: &str) -> ! {
+    writeln!(std::io::stderr(), "{marker}").unwrap();
+    std::io::stderr().flush().unwrap();
     std::process::abort();
+}
+
+fn stage_stale_event(cassie: &Cassie, session: &CassieSession) {
+    for sql in [
+        "BEGIN",
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        "INSERT INTO restart_data VALUES (513)",
+        "INSERT INTO restart_z_checkpoint VALUES (1)",
+    ] {
+        run(cassie, session, sql);
+    }
 }
 
 #[test]
 fn should_repair_failed_replayable_hash_publication_after_process_loss() {
     // Arrange
     let path = path();
-    commit_in_a_child_with_failure_that_aborts(&path, "replayable", true);
+    commit_in_a_child_with_failure_that_aborts(&path, "replayable", true, "");
 
     // Act
     let recovered = open_after_kill(&path);
@@ -393,5 +428,83 @@ fn should_replay_from_the_recovered_checkpoint_after_a_replayable_process_loss()
             .midge
             .has_projection_hash_maintenance_debt(&collection)
             .unwrap());
+    }
+}
+
+/// Refs #1630.
+#[test]
+fn should_reconcile_owned_stale_hashes_across_terminal_process_loss() {
+    use crate::catalog::ProjectionVerificationState::{Current, Stale};
+
+    for boundary in ["before", "after"] {
+        // Arrange
+        let path = path();
+        let cassie = open(&path);
+        let session = cassie.create_session("projector", None);
+        run(&cassie, &session, "CREATE TABLE restart_data (value INT)");
+        // Maintenance visits tables in name order, so the one-shot
+        // prepublication hook stops the growing table before the checkpoint.
+        run(
+            &cassie,
+            &session,
+            "CREATE TABLE restart_z_checkpoint (position INT)",
+        );
+        run(
+            &cassie,
+            &session,
+            "INSERT INTO restart_data SELECT x FROM generate_series(1, 512) AS s(x)",
+        );
+        drop(session);
+        cassie.shutdown();
+        drop(cassie);
+
+        // Act
+        commit_in_a_child_with_failure_that_aborts(&path, "replayable", false, boundary);
+        let recovered = open_after_kill(&path);
+        let session = recovered.create_session("projector", None);
+        let recovered_rows = count(&recovered, &session, "restart_data");
+        let recovered_checkpoint = count(&recovered, &session, "restart_z_checkpoint");
+        if recovered_checkpoint == 0 {
+            stage_stale_event(&recovered, &session);
+            run(&recovered, &session, "COMMIT");
+        }
+        let collection = recovered.midge.canonical_collection_name("restart_data");
+        let manifest = recovered
+            .midge
+            .projection_manifest_snapshot(&collection, false)
+            .unwrap();
+
+        // Assert
+        assert!(
+            (recovered_rows == 512 && recovered_checkpoint == 0)
+                || (recovered_rows == 513 && recovered_checkpoint == 1),
+            "{boundary}: rows={recovered_rows} checkpoint={recovered_checkpoint}"
+        );
+        let event = recovered
+            .execute_sql(
+                &session,
+                "SELECT value FROM restart_data WHERE value = 513",
+                vec![],
+            )
+            .unwrap();
+        assert_eq!(event.rows(), &[vec![crate::types::Value::Int64(513)]]);
+        let checkpoint = recovered
+            .execute_sql(
+                &session,
+                "SELECT position FROM restart_z_checkpoint",
+                vec![],
+            )
+            .unwrap();
+        assert_eq!(checkpoint.rows(), &[vec![crate::types::Value::Int64(1)]]);
+        assert_eq!(manifest.metadata.hashes.root.row_count, 513);
+        match manifest.metadata.hashes.root.state {
+            Stale => assert!(manifest.root.is_none()),
+            Current => assert_eq!(manifest.root.unwrap().row_count, 513),
+            state => panic!("{boundary}: unexpected recovered hash state {state:?}"),
+        }
+        drop(session);
+        recovered.shutdown();
+        drop(recovered);
+        std::fs::remove_dir_all(path).unwrap();
     }
 }

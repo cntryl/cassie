@@ -131,3 +131,20 @@ mod measured_window {
         assert!(!window.stable);
     }
 }
+
+/// Refs #1350
+#[test]
+fn should_exclude_corrections_from_steady_acknowledgements_at_every_boundary() {
+    // Arrange
+    let acknowledgements = window::SteadyAcknowledgements::default();
+    acknowledgements.record(128, 0);
+
+    // Act
+    acknowledgements.record(128, 128);
+    let during_backfill = acknowledgements.count();
+    acknowledgements.record(128, 32);
+
+    // Assert
+    assert_eq!(during_backfill, 128);
+    assert_eq!(acknowledgements.count(), 224);
+}

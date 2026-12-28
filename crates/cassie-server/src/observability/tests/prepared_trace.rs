@@ -443,6 +443,7 @@ fn assert_scan_span(exports: &[Span], parent: Parent, name: &str, scanned: i64, 
             "cassie.query.source_rows",
             "cassie.query.source_storage",
             "db.operation.name",
+            "db.query.summary",
             "db.response.returned_rows",
             "db.system.name",
         ]

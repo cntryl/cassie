@@ -418,3 +418,24 @@ fn should_finish_terminal_diagnostics_when_the_error_frame_attempt_returns() {
     assert_eq!(result, Err(std::io::ErrorKind::BrokenPipe));
     assert!(finished.get());
 }
+
+/// Refs #1614.
+#[test]
+fn should_include_only_a_plain_collection_given_explicit_summary_opt_in() {
+    // Arrange
+    let parse = |sql: &str| crate::sql::parse_statement(sql).unwrap().statement;
+    let direct = parse("SELECT id FROM orders WHERE token = 'private_literal'");
+    let alias = parse("SELECT o.id FROM orders o");
+    let quoted = parse("SELECT id FROM "private table"");
+    let values = parse("SELECT 'private_literal'");
+
+    // Act
+    let default = summary(&direct, false);
+    let enabled = summary(&direct, true);
+    let omitted = [alias, quoted, values].map(|statement| summary(&statement, true));
+
+    // Assert
+    assert_eq!(default, "SELECT");
+    assert_eq!(enabled, "SELECT orders");
+    assert_eq!(omitted, ["SELECT", "SELECT", "SELECT"]);
+}

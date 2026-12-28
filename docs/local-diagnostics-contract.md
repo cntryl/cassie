@@ -285,13 +285,22 @@ typed selection the same summary adds `cassie.query.typed_aggregate_`
 or `cassie.query.typed_grouped_aggregate_` with `attempts`, `declines`
 and `completions` suffixes, using the EXPLAIN ANALYZE boundaries. These
 describe actual aggregate selections. The summary omits unavailable fields.
-Column eligibility, streamed pages, suspended portals and spill output have
-no inferred work counts.
+The optional typed-work fields report input, selected and output rows and
+the observed batch counts by carrier. Streamed pages, suspended portals and
+spill output have no inferred work counts.
+
+For Simple Query and prepared Execute SELECTs, `db.query.summary` on the
+sampled statement contains the operation. Setting `CASSIE_OTEL_TABLE_NAMES=true`
+adds the single plain collection name from a direct SELECT. Names are
+disabled by default. Aliases, delimited names, expressions and compound
+sources do not contribute names. The summary never includes SQL, literals,
+parameters or row data. Slow events, linked roots and metrics omit names.
 
 The locked Midge adapter lacks the retained commit-context link needed for
-late cloud uploads. Midge's global meter and the server's private OTLP
-provider also have separate lifetimes. Native storage series need a verified
-host integration before publication.
+late cloud uploads. The server installs the enabled OTLP meter provider before
+opening Midge. The published engine then registers its `cntryl-midge` instruments
+on the host meter. The server keeps runtime callbacks weak and registers them
+only after a successful open. Embedded clients retain control of their provider.
 
 Cassie advertises `cassie_traceparent=1` in a startup `ParameterStatus` message
 for clients that can send a per-execution parent with the extended protocol.
@@ -327,7 +336,9 @@ Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON.
 
 The OTLP metrics reader collects the following instruments every 60 seconds.
-These points have no attributes.
+The original runtime points have no attributes. Native points use only
+the published engine's bounded dimensions. The additional gauges read
+bounded snapshots and omit unavailable measurements.
 
 Traces and metrics share one resource:
 
@@ -355,6 +366,20 @@ docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
 | `cassie.query.memory_budget_rejections` | Cumulative counter | Terminal typed memory refusals at the covered heap decode boundary |
 | `cassie.pgwire.observed_statement.duration` | Histogram (ms) | Elapsed duration for statements observed with the slow threshold enabled, including those below it |
 | `cassie.pgwire.slow_statements` | Cumulative counter | Completed observations meeting or exceeding the configured threshold |
+| `cassie.storage.wal_pending_writes` | Gauge | Native pending WAL writes |
+| `cassie.storage.hybrid_bytes` | Gauge | Hybrid storage capacity, committed and free bytes, distinguished by `state` |
+| `cassie.pgwire.statement.duration` | Histogram (ms) | Observed statement duration by operation and observed source path |
+
+The native meter reports commit, read, flush, compaction, WAL sync, write
+stall and cloud upload duration in seconds. It also exports WAL bytes and
+backpressure waits, flush bytes, compaction debt, rewritten bytes and
+failures, read probes, block-cache requests, write stalls, transaction
+conflicts, per-pool memory usage and limits, pending cloud uploads and cloud
+bytes. Native write stalls and conflicts use their own reason and kind.
+The published meter has no transaction abort series. Hybrid storage capacity
+is available only when the engine reports a local hybrid storage budget.
+The statement histogram uses the same elapsed interval as the existing slow
+observation metric. It omits an unobserved path.
 
 The memory-refusal counter initially covers reservations to decode heap rows
 for plain unordered Simple Query reads of a resolved base heap table. It

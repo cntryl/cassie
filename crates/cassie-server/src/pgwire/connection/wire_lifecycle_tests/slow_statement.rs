@@ -207,6 +207,10 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
             [sampled.millis, unsampled.millis, below.millis].map(f64::to_bits),
             [6.0, 5.0, 4.0].map(f64::to_bits)
         );
+        assert_eq!(
+            attribute(&statement(&spans, 0x1101).attributes, "db.query.summary"),
+            &Value::StringValue("SELECT".to_owned())
+        );
         let diagnostic = format!("{spans:?}");
         assert!(!diagnostic.contains("wire_commit_rows"));
         assert!(!diagnostic.contains("private_slow_fixture"));
@@ -278,6 +282,17 @@ fn should_distinguish_typed_grouped_success_given_a_declined_aggregate() {
                     &Value::IntValue(if trace == 0x1202 { 3 } else { 1 })
                 );
                 assert_eq!(attrs.iter().filter(|field| field.key.contains("aggregate_")).count(), 3);
+                if declined {
+                    assert!(!attrs.iter().any(|field| field.key == "cassie.query.typed_input_rows"));
+                } else {
+                    for (name, rows) in [
+                        ("cassie.query.typed_input_rows", 3),
+                        ("cassie.query.typed_selected_rows", 3),
+                        ("cassie.query.typed_output_rows", if trace == 0x1202 { 3 } else { 1 }),
+                    ] {
+                        assert_eq!(attribute(attrs, name), &Value::IntValue(rows));
+                    }
+                }
             }
         }
     });

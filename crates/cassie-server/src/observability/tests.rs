@@ -263,6 +263,9 @@ fn text_attributes(span: &Span) -> Vec<(&str, &str)> {
 /// The complete attribute set of a statement span.
 fn assert_statement_attributes(span: &Span, operation: &str, sqlstate: Option<&str>) {
     let mut expected = vec![("db.operation.name", operation)];
+    if operation == "SELECT" {
+        expected.push(("db.query.summary", "SELECT"));
+    }
     if let Some(sqlstate) = sqlstate {
         expected.push(("db.response.status_code", sqlstate));
     }

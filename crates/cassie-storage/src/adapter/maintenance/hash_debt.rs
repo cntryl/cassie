@@ -96,6 +96,12 @@ impl ObservedHashDebt {
         self.marker.as_ref()?.pending_row_delta
     }
 
+    pub(in crate::adapter) fn is_ordinary(&self) -> bool {
+        self.marker
+            .as_ref()
+            .is_some_and(|marker| !marker.overlapping)
+    }
+
     pub(super) fn owned_bytes(&self) -> Option<&[u8]> {
         self.marker.as_ref().map(|_| self.raw.as_slice())
     }

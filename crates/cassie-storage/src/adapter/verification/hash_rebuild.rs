@@ -387,7 +387,14 @@ impl Midge {
         if let Some(finish) = finish {
             let retire_against_count = trusted_rows
                 .zip(published_rows)
-                .filter(|_| finish.coalesce && self.native_memory_configuration().mode == "local")
+                .filter(|_| {
+                    finish.coalesce
+                        && self.native_memory_configuration().mode == "local"
+                        && finish
+                            .debt
+                            .as_ref()
+                            .is_some_and(ObservedHashDebt::is_ordinary)
+                })
                 .map(|(_, base)| base);
             if let Some(cleanup) = self.publish_buffered_hashes(
                 collection,

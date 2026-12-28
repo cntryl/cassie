@@ -10,7 +10,11 @@ use cassie_core::types::DataType;
 use std::sync::Arc;
 
 fn fixture() -> (Arc<Midge>, String, u64, u64) {
-    let midge = Arc::new(Midge::new_in_memory("postgres").expect("memory fixture"));
+    fixture_with_storage(Midge::new_in_memory("postgres").expect("memory fixture"))
+}
+
+fn fixture_with_storage(midge: Midge) -> (Arc<Midge>, String, u64, u64) {
+    let midge = Arc::new(midge);
     let collection = midge.canonical_collection_name("eager_hash_debt");
     midge
         .create_collection(
@@ -149,7 +153,13 @@ fn should_leave_only_rows_readable_between_hash_publications() {
 }
 
 fn covered_table(initial: usize) -> (Arc<Midge>, String, u64) {
-    let (midge, collection, relation, _) = fixture();
+    seed_covered_table(fixture(), initial)
+}
+
+fn seed_covered_table(
+    (midge, collection, relation, _): (Arc<Midge>, String, u64, u64),
+    initial: usize,
+) -> (Arc<Midge>, String, u64) {
     midge
         .put_documents(
             &collection,
@@ -476,10 +486,28 @@ fn should_retire_overlapping_stale_debt_after_a_zero_delta_update() {
 #[test]
 fn should_preserve_same_byte_debt_replaced_during_stale_hash_publication() {
     // Arrange
-    let (midge, collection, relation) = covered_table(512);
+    let path =
+        std::env::temp_dir().join(format!("cassie-stale-ownership-{}", uuid::Uuid::new_v4()));
+    let midge =
+        Midge::new_local_short_lease_for_test(&path, "postgres", std::time::Duration::from_secs(2))
+            .unwrap();
+    let (midge, collection, relation) = seed_covered_table(fixture_with_storage(midge), 512);
     let report = insert_pending(&midge, &collection, "late");
     let key = Midge::maintenance_debt_key(&collection, PROJECTION_HASH_ARTIFACT);
     let debt = read_key(&midge, &collection, &key).unwrap();
+    let marker: serde_json::Value = serde_json::from_slice(&debt).unwrap();
+    assert_eq!(marker["pending_row_delta"], 1);
+    assert!(marker.get("overlapping").is_none());
+    assert_eq!(
+        midge
+            .projection_metadata(&collection)
+            .unwrap()
+            .unwrap()
+            .hashes
+            .rows
+            .row_count,
+        512
+    );
     let metadata_key = Midge::projection_key(&collection);
     let metadata = read_key(&midge, &collection, &metadata_key);
     let writer = Arc::clone(&midge);
@@ -518,6 +546,9 @@ fn should_preserve_same_byte_debt_replaced_during_stale_hash_publication() {
     assert!(midge
         .projection_manifest_snapshot(&collection, true)
         .is_err());
+    assert!(read_key(&midge, &collection, &Midge::root_hash_key(&collection)).is_none());
+    drop(midge);
+    std::fs::remove_dir_all(path).unwrap();
 }
 
 /// The later writer owns the debt. Its published metadata and root must

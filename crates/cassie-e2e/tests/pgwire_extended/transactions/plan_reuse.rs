@@ -410,3 +410,48 @@ fn should_replan_when_only_a_nested_source_outgrows_its_estimate() {
         .collect::<Vec<_>>();
     assert_eq!(measurements, expected);
 }
+
+/// Refs #1871.
+#[test]
+fn should_ignore_growth_of_an_unused_cte_or_a_table_named_like_an_alias() {
+    // Arrange
+    let queries = [
+        "WITH unused AS (SELECT id FROM unrelated) SELECT COUNT(*) FROM kept",
+        "SELECT COUNT(*) FROM (SELECT id FROM kept) AS unrelated",
+    ];
+    let measurements = with_wire_fixture_result_cache(
+        ExecutionResultCacheEnabled::disabled(),
+        |fixture| async move {
+            let mut reader = fixture.connect().await;
+            let mut writer = fixture.connect().await;
+            for sql in [
+                "CREATE TABLE kept (id INT PRIMARY KEY)",
+                "CREATE TABLE unrelated (id INT PRIMARY KEY)",
+                "INSERT INTO kept VALUES (1)",
+                "INSERT INTO unrelated VALUES (1)",
+            ] {
+                writer.rows(sql).await;
+            }
+            for sql in queries {
+                reader.rows(sql).await;
+            }
+
+            // Act
+            writer
+                .rows("INSERT INTO unrelated SELECT n FROM generate_series(2, 60) AS g(n)")
+                .await;
+            let mut outcomes = Vec::new();
+            for sql in queries {
+                outcomes.push(read_with_plan_deltas(&fixture, &mut reader, sql).await);
+            }
+            outcomes
+        },
+    );
+
+    // Assert
+    for (rows, hits, misses) in measurements {
+        assert_eq!(rows, single(1));
+        assert!(hits > 0);
+        assert_eq!(misses, 0);
+    }
+}

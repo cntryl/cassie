@@ -22,8 +22,7 @@ pub(super) fn eligible(cassie: &Cassie, plan: &PhysicalPlan, first: &str, second
     };
     first == id
         && second == payload
-        && ((leading == payload && trailing == id)
-            || (leading == id && trailing == payload))
+        && ((leading == payload && trailing == id) || (leading == id && trailing == payload))
         && id != payload
         && cassie
             .catalog

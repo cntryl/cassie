@@ -476,13 +476,14 @@ pub(crate) fn stage(
         return Err(CassieError::QueryCanceled);
     }
 
-    let binary_id_bytes = if offer.binary_id {
-        Some(usize::try_from(columns[0].typlen).map_err(|_| {
-            CassieError::Execution("invalid ordered scratch integer width".into())
-        })?)
-    } else {
-        None
-    };
+    let binary_id_bytes =
+        if offer.binary_id {
+            Some(usize::try_from(columns[0].typlen).map_err(|_| {
+                CassieError::Execution("invalid ordered scratch integer width".into())
+            })?)
+        } else {
+            None
+        };
     let rows = stage_rows(
         cassie,
         session,

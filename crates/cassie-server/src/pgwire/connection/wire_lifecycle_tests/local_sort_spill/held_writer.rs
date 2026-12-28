@@ -201,7 +201,12 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             // Arrange
             let runtime = server.cassie.runtime();
             let initial_memory = runtime.shared_query_memory_bytes_for_sort_test();
-            let native_memory = runtime.limits().pgwire_sort_spill.unwrap().memory_bytes.get();
+            let native_memory = runtime
+                .limits()
+                .pgwire_sort_spill
+                .unwrap()
+                .memory_bytes
+                .get();
             let baseline = wal_position(&server);
             assert_eq!(io.take_counts(), Default::default());
             protocol.send(&mut client).await;
@@ -267,7 +272,12 @@ fn should_cancel_two_key_scratch_without_emitting_rows() {
         for protocol in [TwoKeyProtocol::Simple, TwoKeyProtocol::UnnamedExtended] {
             // Arrange
             let initial_memory = runtime.shared_query_memory_bytes_for_sort_test();
-            let native_memory = runtime.limits().pgwire_sort_spill.unwrap().memory_bytes.get();
+            let native_memory = runtime
+                .limits()
+                .pgwire_sort_spill
+                .unwrap()
+                .memory_bytes
+                .get();
             let mut gate = io.arm();
             let pressure = refuse_next_local_sort_workspace(&server.cassie);
 

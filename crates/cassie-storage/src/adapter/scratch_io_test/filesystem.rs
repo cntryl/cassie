@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cntryl_midge::__internal::io::{
     DirEntry, Durability, File, Fs, FsPath, FsResult, HostAddressing, Metadata, OpenMode,
@@ -30,6 +31,33 @@ impl HeldScratchFs {
     }
 }
 
+fn is_run(relative: &Path) -> bool {
+    relative.starts_with("txn/ordered-scratch")
+        && relative.components().count() == 4
+        && relative
+            .extension()
+            .is_some_and(|extension| extension == "run")
+}
+
+impl PersistentHandleFs for HeldScratchFs {
+    fn open_persistent(&self, path: &FsPath, opts: OpenOptions) -> FsResult<Box<dyn File>> {
+        let file = self
+            .real
+            .persistent_handle_capability()
+            .expect("real local persistent handles")
+            .open_persistent(path, opts)?;
+        let relative = Path::new(&path.0);
+        if opts.mode == OpenMode::ReadOnly && is_run(relative) {
+            return Ok(Box::new(HeldRun::new(
+                file,
+                self.host_path(relative),
+                &self.io,
+            )));
+        }
+        Ok(file)
+    }
+}
+
 impl ReadFs for HeldScratchFs {
     fn open_read(&self, path: &FsPath) -> FsResult<Box<dyn ReadFile + '_>> {
         self.real.open_read(path)
@@ -50,7 +78,9 @@ impl ReadFs for HeldScratchFs {
 
 impl Fs for HeldScratchFs {
     fn persistent_handle_capability(&self) -> Option<&dyn PersistentHandleFs> {
-        self.real.persistent_handle_capability()
+        self.real
+            .persistent_handle_capability()
+            .map(|_| self as &dyn PersistentHandleFs)
     }
 
     fn host_addressing(&self) -> Option<HostAddressing<'_>> {
@@ -68,19 +98,12 @@ impl Fs for HeldScratchFs {
     fn open(&self, path: &FsPath, opts: OpenOptions) -> FsResult<Box<dyn File + '_>> {
         let file = self.real.open(path, opts)?;
         let relative = Path::new(&path.0);
-        if opts.mode == OpenMode::ReadWrite
-            && opts.create_new
-            && relative.starts_with("txn/ordered-scratch")
-            && relative.components().count() == 4
-            && relative
-                .extension()
-                .is_some_and(|extension| extension == "run")
-        {
-            return Ok(Box::new(HeldRun {
+        if opts.mode == OpenMode::ReadWrite && opts.create_new && is_run(relative) {
+            return Ok(Box::new(HeldRun::new(
                 file,
-                path: self.host_path(relative),
-                io: self.io.clone(),
-            }));
+                self.host_path(relative),
+                &self.io,
+            )));
         }
         Ok(file)
     }
@@ -119,11 +142,42 @@ struct HeldRun<'a> {
     file: Box<dyn File + 'a>,
     path: PathBuf,
     io: ScratchIo,
+    next_offset: AtomicU64,
+}
+
+impl<'a> HeldRun<'a> {
+    fn new(file: Box<dyn File + 'a>, path: PathBuf, io: &ScratchIo) -> Self {
+        Self {
+            file,
+            path,
+            io: io.clone(),
+            next_offset: AtomicU64::new(0),
+        }
+    }
+
+    fn record(&self, offset: u64, bytes: usize, write: bool) {
+        let bytes = u64::try_from(bytes).expect("scratch size fits the native offset");
+        let mut state = self.io.0.lock().unwrap();
+        let counts = &mut state.counts;
+        let next = offset.checked_add(bytes).expect("published scratch offset");
+        if self.next_offset.swap(next, Ordering::Relaxed) != offset {
+            counts.nonsequential += 1;
+        }
+        if write {
+            counts.writes += 1;
+            counts.written_bytes += bytes;
+        } else {
+            counts.reads += 1;
+            counts.read_bytes += bytes;
+        }
+    }
 }
 
 impl ReadFile for HeldRun<'_> {
     fn read_at(&self, offset: u64, len: u64) -> FsResult<bytes::Bytes> {
-        self.file.read_at(offset, len)
+        let data = self.file.read_at(offset, len)?;
+        self.record(offset, data.len(), false);
+        Ok(data)
     }
 
     fn len(&self) -> FsResult<u64> {
@@ -137,7 +191,9 @@ impl ReadFile for HeldRun<'_> {
 
 impl File for HeldRun<'_> {
     fn write_at(&mut self, offset: u64, data: bytes::Bytes) -> FsResult<()> {
+        let bytes = data.len();
         self.file.write_at(offset, data)?;
+        self.record(offset, bytes, true);
         self.io.hold_write(&self.path);
         Ok(())
     }

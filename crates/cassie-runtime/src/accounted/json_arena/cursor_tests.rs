@@ -353,8 +353,10 @@ fn should_count_byte_checks_separately_from_dense_document_work() {
     let before = QueryExecutionControls::deadline_reads();
     while cursor.next().expect("consume byte").is_some() {}
     let after_bytes = QueryExecutionControls::deadline_reads();
+    let before_parse = super::BYTE_CHECKS.with(std::cell::Cell::get);
     let parsed = parse_value(source.as_bytes(), &controls).expect("parse dense object");
     let parse_checks = QueryExecutionControls::deadline_reads() - after_bytes;
+    let parse_byte_checks = super::BYTE_CHECKS.with(std::cell::Cell::get) - before_parse;
 
     // Assert
     let byte_checks = after_bytes - before;
@@ -362,11 +364,19 @@ fn should_count_byte_checks_separately_from_dense_document_work() {
         byte_checks,
         source.len().div_ceil(INTERRUPTION_BLOCK_BYTES) + 1
     );
+    // The parser tests EOF with skip_whitespace's final peek, whereas the
+    // standalone cursor above requests one more byte.
+    assert_eq!(
+        parse_byte_checks + 1,
+        byte_checks,
+        "the parser must preserve the source block"
+    );
+    assert!(parse_checks >= parse_byte_checks);
     assert_eq!(parsed.get(), &expected);
     drop(parsed);
     assert_eq!(controls.current_query_memory_bytes(), 0);
     println!(
-        "bytes={} byte_checks={byte_checks} parse_checks={parse_checks}",
+        "bytes={} byte_checks={byte_checks} parse_byte_checks={parse_byte_checks} parse_checks={parse_checks}",
         source.len()
     );
 }

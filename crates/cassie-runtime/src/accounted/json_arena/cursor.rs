@@ -52,6 +52,11 @@ impl CursorError {
 
 const INTERRUPTION_BLOCK_BYTES: usize = 1024;
 
+#[cfg(test)]
+std::thread_local! {
+    static BYTE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Cursor<'a> {
     source: &'a [u8],
     position: Position,
@@ -178,6 +183,8 @@ impl<'a> Cursor<'a> {
         let byte = self.peek();
         // Check before the first byte, every 1,024 consumed bytes, and at EOF.
         if self.position.offset == self.next_check_offset || byte.is_none() {
+            #[cfg(test)]
+            BYTE_CHECKS.with(|checks| checks.set(checks.get() + 1));
             self.controls
                 .check_interruption()
                 .map_err(CursorError::Interrupted)?;

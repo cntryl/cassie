@@ -188,3 +188,132 @@ fn should_admit_old_with_new_frame_directories_before_growth() {
     check(exact, true);
     check(exact - 1, false);
 }
+
+/// Refs #2421.
+#[test]
+fn should_share_the_byte_checkpoint_given_consecutive_source_steps_when_scanning_to_eof() {
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        ExecutionSettings {
+            query_timeout_ms: 30_000,
+            ..ExecutionSettings::default()
+        },
+        Instant::now(),
+    );
+    let input = "x".repeat(2049);
+    let mut sources = SourceStack::from_str(&input, &controls).expect("root");
+    let before = QueryExecutionControls::deadline_reads();
+
+    // Act
+    while sources.step(Cursor::next).expect("byte").is_some() {}
+    let reads = QueryExecutionControls::deadline_reads() - before;
+
+    // Assert
+    assert_eq!(reads, 4, "first byte, two block boundaries and EOF");
+    assert_eq!(sources.test_position().offset, input.len());
+    drop(sources);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2421.
+#[test]
+fn should_stop_at_the_next_byte_block_given_expiry_when_resuming_source_steps() {
+    // Arrange
+    let controls = controls();
+    let input = "x".repeat(1025);
+    let mut sources = SourceStack::from_str(&input, &controls).expect("root");
+    assert_eq!(sources.step(Cursor::next).expect("first byte"), Some(b'x'));
+
+    // Act
+    sources.controls.deadline = Some(Instant::now());
+    for _ in 1..1024 {
+        assert_eq!(sources.step(Cursor::next).expect("in block"), Some(b'x'));
+    }
+    let result = sources.step(Cursor::next);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CursorError::Interrupted(CassieError::DeadlineExceeded))
+    ));
+    assert_eq!(sources.test_position().offset, 1024);
+    drop(sources);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2421.
+#[test]
+fn should_stop_before_the_next_step_given_cancellation_when_resuming_a_source() {
+    // Arrange
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        ExecutionSettings::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let mut sources = SourceStack::from_str("abc", &controls).expect("root");
+    assert_eq!(sources.step(Cursor::next).expect("first byte"), Some(b'a'));
+
+    // Act
+    cancellation.cancel();
+    let result = sources.step(Cursor::next);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CursorError::Interrupted(CassieError::QueryCanceled))
+    ));
+    assert_eq!(sources.test_position().offset, 1);
+    drop(sources);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2421.
+#[test]
+fn should_recheck_the_parent_given_a_nested_source_when_control_returns() {
+    // Arrange
+    let controls = controls();
+    let mut sources = SourceStack::from_str("abc", &controls).expect("root");
+    assert_eq!(sources.step(Cursor::next).expect("first byte"), Some(b'a'));
+    let mut token = Cursor::from_str("\"nested\"", &controls);
+    sources
+        .push_owned(token.read_string().expect("nested"))
+        .expect("push");
+    assert_eq!(sources.step(Cursor::next).expect("nested byte"), Some(b'n'));
+    sources.pop().expect("return to parent");
+
+    // Act
+    sources.controls.deadline = Some(Instant::now());
+    let result = sources.step(Cursor::next);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CursorError::Interrupted(CassieError::DeadlineExceeded))
+    ));
+    assert_eq!(sources.test_position().offset, 1);
+    drop(sources);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2421.
+#[test]
+fn should_recheck_an_ended_span_given_expiry_when_consuming_eof() {
+    // Arrange
+    let controls = controls();
+    let mut sources = SourceStack::from_str("x", &controls).expect("root");
+    assert_eq!(sources.step(Cursor::next).expect("first byte"), Some(b'x'));
+
+    // Act
+    sources.controls.deadline = Some(Instant::now());
+    let result = sources.step(Cursor::next);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CursorError::Interrupted(CassieError::DeadlineExceeded))
+    ));
+    assert_eq!(sources.test_position().offset, 1);
+    drop(sources);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

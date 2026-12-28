@@ -373,9 +373,12 @@ byte budget of min(1 MiB, query budget / 8), with query admission before
 retention. Optional refusal leaves the ordinary evaluation available.
 
 The stored JSON byte cursor checks interruption before the first byte, after each
-1,024 consumed bytes and at end of input. A resumed cursor checks at its restored
-position. A contiguous scan of a nonempty span of N bytes through EOF therefore
-checks ceil(N / 1024) + 1 times. Parsing also checks at token, allocation and
+1,024 consumed bytes and at end of input. An independently restored cursor
+checks at its restored position. Consecutive actions on one active parser
+source share its remaining byte interval and check cancellation at each step.
+Returning from a nested source or an unsuccessful step starts a fresh interval.
+A contiguous scan of a nonempty span of N bytes through EOF therefore checks
+ceil(N / 1024) + 1 times. Parsing also checks at token, allocation, observer and
 materialization boundaries. Count those separately when measuring a dense
 document (#2421).
 

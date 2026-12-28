@@ -97,7 +97,7 @@ mod tests {
 
     /// Refs #1674.
     #[test]
-    fn should_capture_only_transport_metadata_and_separate_observation_windows() {
+    fn should_isolate_transport_metadata_given_private_fields_when_draining_capture() {
         // Arrange
         // Keep an independent dispatcher alive for callsite registration while
         // other test threads may first encounter these sites untraced.

@@ -74,10 +74,11 @@ impl TypedScanStream<'_> {
             return Ok(None);
         }
         let batch = self.next_heap_batch(max_rows)?;
-        let Some(input) = &batch else {
-            return Ok(None);
-        };
-        if self.lane_slots.is_none() || input.finished_bytes(self.controls).is_none() {
+        // A page that fills the demand needs one more read to establish EOF.
+        // Only a proven lane cursor can certify the entire input.
+        if self.lane_slots.is_none()
+            || batch.as_ref().is_some_and(|input| input.finished_bytes(self.controls).is_none())
+        {
             return Ok(batch);
         }
         let exhausted = self.finished_input_exhausted();
@@ -88,7 +89,7 @@ impl TypedScanStream<'_> {
             }
             Scan::Cold(version) => Some(Scan::Cold(version)),
             Scan::Collect(mut capture) => {
-                if capture.append(input, self.controls).is_none() {
+                if batch.as_ref().is_some_and(|input| capture.append(input, self.controls).is_none()) {
                     return Ok(batch);
                 }
                 if exhausted {

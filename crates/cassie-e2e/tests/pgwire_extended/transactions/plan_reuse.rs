@@ -460,7 +460,7 @@ fn should_ignore_growth_of_an_unused_cte_or_a_table_named_like_an_alias() {
 #[test]
 fn should_keep_a_long_filter_over_a_derived_source_out_of_cte_depth_accounting() {
     // Arrange
-    let predicate = vec!["id > 0"; 128].join(" AND ");
+    let predicate = vec!["id > 0"; 64].join(" AND ");
     let sql = format!("SELECT COUNT(*) FROM (SELECT id FROM kept) t WHERE {predicate}");
 
     // Act

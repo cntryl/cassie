@@ -589,6 +589,67 @@ mod tests {
         assert_eq!(observed.queued_rewaits, 1);
     }
 
+    /// Refs #1874.
+    #[test]
+    fn should_return_capacity_to_a_queued_peer_after_assignment_is_canceled() {
+        use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
+        use std::future::{poll_fn, Future};
+        use std::pin::pin;
+        use std::task::Poll;
+        use std::time::{Duration, Instant};
+
+        // Arrange
+        let limits = CassieRuntimeLimits {
+            max_query_workers: 1,
+            query_timeout_ms: 0,
+            ..CassieRuntimeLimits::default()
+        };
+        let runtime = Arc::new(RuntimeState::new(limits.clone()).expect("query runtime"));
+        let owner = runtime.try_begin_running_query().expect("sole worker");
+        let canceled = QueryCancellationHandle::new();
+        let peer = QueryCancellationHandle::new();
+        let first =
+            QueryExecutionControls::with_cancellation(&limits, Instant::now(), canceled.clone());
+        let second =
+            QueryExecutionControls::with_cancellation(&limits, Instant::now(), peer.clone());
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+
+        // Act
+        let granted = executor.block_on(async {
+            let mut waiter = pin!(runtime.reserve_pgwire_query_worker(&first, &canceled));
+            let mut survivor = pin!(runtime.reserve_pgwire_query_worker(&second, &peer));
+            assert!(poll_fn(|cx| Poll::Ready(waiter.as_mut().poll(cx)))
+                .await
+                .is_pending());
+            assert!(poll_fn(|cx| Poll::Ready(survivor.as_mut().poll(cx)))
+                .await
+                .is_pending());
+            assert_eq!(runtime.queued_statement_count(), 2);
+            drop(owner);
+            let assigned = waiter.await.expect("first outcome").expect("first grant");
+            canceled.cancel();
+            assert!(first.check_interruption().is_err());
+            assert!(poll_fn(|cx| Poll::Ready(survivor.as_mut().poll(cx)))
+                .await
+                .is_pending());
+            drop(assigned);
+            tokio::time::timeout(Duration::from_secs(5), survivor)
+                .await
+                .expect("peer hang guard")
+                .expect("second outcome")
+                .expect("second grant")
+        });
+
+        // Assert
+        assert_eq!(runtime.queued_statement_count(), 0);
+        assert!(runtime.try_begin_running_query().is_none());
+        drop(granted);
+        assert!(runtime.try_begin_running_query().is_some());
+    }
+
     #[test]
     fn should_end_a_worker_wait_at_the_query_deadline() {
         use std::time::Instant;

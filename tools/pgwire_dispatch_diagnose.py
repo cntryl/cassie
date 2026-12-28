@@ -65,36 +65,48 @@ def validate_metrics_url(url: str) -> None:
     raise ValueError("metrics URL requires HTTPS or a literal loopback HTTP address")
 
 
-def thread_switches(tasks: Path) -> dict[tuple[int, int], tuple[int, int]]:
-    """Read Linux task counters keyed by thread ID and start time."""
+def thread_switches(tasks: Path) -> dict[tuple[int, int, str], tuple[int, int]]:
+    """Read Linux task counters keyed by thread ID, start time and comm name."""
     counts = {}
     for task in tasks.iterdir():
         # The executable name can contain spaces and closing parentheses.
         start_time = int((task / "stat").read_text().rsplit(")", 1)[1].split()[19])
         status = dict(line.split(":", 1) for line in (task / "status").read_text().splitlines())
         voluntary, involuntary = (int(status[field]) for field in SWITCH_FIELDS)
-        counts[(int(task.name), start_time)] = voluntary, involuntary
+        counts[(int(task.name), start_time, status["Name"].strip())] = voluntary, involuntary
     if not counts:
         raise ValueError("no Linux server thread counters found")
     return counts
 
 
-def switch_delta(before: dict, after: dict) -> tuple[int, int]:
+def switches_by_thread_name(before: dict, after: dict) -> dict:
     if before.keys() != after.keys():
         raise _ObservationValidationError(
             _ValidationCode.THREAD_IDENTITY_CHANGED,
             "server thread identities changed during the arm",
         )
-    voluntary = involuntary = 0
+    groups = {}
     for identity, (old_voluntary, old_involuntary) in before.items():
         new_voluntary, new_involuntary = after[identity]
         if new_voluntary < old_voluntary or new_involuntary < old_involuntary:
             raise _ObservationValidationError(
                 _ValidationCode.COUNTER_REGRESSION, f"thread {identity[0]} counter went backwards",
             )
-        voluntary += new_voluntary - old_voluntary
-        involuntary += new_involuntary - old_involuntary
-    return voluntary, involuntary
+        name = identity[2] if len(identity) == 3 else "unknown"
+        group = groups.setdefault(name, {"threads": 0, "voluntary": 0, "involuntary": 0})
+        group["threads"] += 1
+        group["voluntary"] += new_voluntary - old_voluntary
+        group["involuntary"] += new_involuntary - old_involuntary
+    return groups
+
+
+def switch_totals(groups: dict) -> tuple[int, int]:
+    return (sum(group["voluntary"] for group in groups.values()),
+            sum(group["involuntary"] for group in groups.values()))
+
+
+def switch_delta(before: dict, after: dict) -> tuple[int, int]:
+    return switch_totals(switches_by_thread_name(before, after))
 
 
 def runtime_metrics(url: str, token: str) -> dict:
@@ -194,7 +206,8 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
     boundary["phase"] = "metrics_after"
     after_metrics = runtime_metrics(metrics_url, metrics_token)
     boundary["phase"] = "observation_validation"
-    voluntary, involuntary = switch_delta(before_switches, after_switches)
+    switches = switches_by_thread_name(before_switches, after_switches)
+    voluntary, involuntary = switch_totals(switches)
     requests = sum(map(len, latencies))
     messages = counter_delta(before_metrics["messages"], after_metrics["messages"])
     required = ("query",) if protocol == "simple" else ("parse", "bind", "execute", "sync")
@@ -215,6 +228,7 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
         "voluntary_switches": voluntary,
         "involuntary_switches": involuntary,
         "server_threads": len(before_switches),
+        "switches_by_thread_name": switches,
         "completed_blocking_workers": counter_delta(before_metrics["workers"], after_metrics["workers"]),
         "blocking_worker_elapsed_ns": worker_elapsed_delta(
             before_metrics["worker_elapsed_ns"], after_metrics["worker_elapsed_ns"],

@@ -1,7 +1,7 @@
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use crate::planner::physical::Operator;
 use crate::runtime::{normalized_feedback_key, predicate_shape_computations};
+use cassie_planner::physical::Operator;
 
 /// Refs #1856.
 #[test]

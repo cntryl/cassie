@@ -159,24 +159,12 @@ impl Midge {
         } else {
             Some(Self::increment_data_epoch_in_tx(&mut tx)?)
         };
-        if let Some((key, value)) = &options.publication_marker {
-            tx.put(key.clone(), value.clone(), None)
-                .map_err(CassieError::from)?;
-        }
-        options.stage_additional_data_writes(&mut tx)?;
-        if let Err(error) = super::super::check_document_write_storage_failure_injection() {
-            tx.rollback().map_err(CassieError::from)?;
-            return Err(error);
-        }
-        if options.replay.is_some() {
-            super::super::schema_write_control::pause_before_schema_write_commit(
-                super::super::schema_write_control::SchemaWritePausePoint::ProjectionReplayMetadataCommit,
-            );
-        }
-        Self::pause_before_index_publication(&vector, !fulltext_tallies.is_empty());
-        let native_buffered_commit = tx.publishes_natively()
-            && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
-        tx.commit(options.commit).map_err(CassieError::from)?;
+        let native_buffered_commit = Self::commit_prepared_document_writes(
+            tx,
+            options,
+            &vector,
+            !fulltext_tallies.is_empty(),
+        )?;
         drop(epoch_write);
         self.publish_fulltext_maintenance(&fulltext_tallies, &deferred_fulltext_rebuilds);
         self.publish_vector_maintenance(&vector.maintenance);
@@ -212,6 +200,33 @@ impl Midge {
         }
 
         Ok(reports)
+    }
+
+    fn commit_prepared_document_writes(
+        mut tx: crate::adapter::AdapterTransaction,
+        options: &DocumentWriteBatchOptions,
+        vector: &VectorBatchWork,
+        fulltext_changed: bool,
+    ) -> Result<bool, CassieError> {
+        if let Some((key, value)) = &options.publication_marker {
+            tx.put(key.clone(), value.clone(), None)
+                .map_err(CassieError::from)?;
+        }
+        options.stage_additional_data_writes(&mut tx)?;
+        if let Err(error) = super::super::check_document_write_storage_failure_injection() {
+            tx.rollback().map_err(CassieError::from)?;
+            return Err(error);
+        }
+        if options.replay.is_some() {
+            super::super::schema_write_control::pause_before_schema_write_commit(
+                super::super::schema_write_control::SchemaWritePausePoint::ProjectionReplayMetadataCommit,
+            );
+        }
+        Self::pause_before_index_publication(vector, fulltext_changed);
+        let native_buffered_commit = tx.publishes_natively()
+            && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
+        tx.commit(options.commit).map_err(CassieError::from)?;
+        Ok(native_buffered_commit)
     }
 
     /// Time-series index entries, bucket counts and the manifest are maintained

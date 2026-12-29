@@ -74,7 +74,7 @@ fn should_finish_current_overlapping_hash_debt() {
     );
     assert!(root_before_repair.is_none());
     assert!(finished);
-    assert!(midge.list_maintenance_debt().unwrap().is_empty());
+    assert_eq!(midge.list_maintenance_debt().unwrap(), []);
     let root = midge.root_hash(&collection).unwrap().unwrap();
     assert_eq!(root.built_generation, previous.built_generation + 2);
     assert_ne!(root.digest, previous.digest);
@@ -149,7 +149,7 @@ fn should_page_hash_debt_past_other_artifacts_and_a_retired_cursor() {
         .unwrap();
 
     // Assert
-    assert!(filtered.is_empty());
+    assert_eq!(filtered, Vec::<String>::new());
     assert!(cursor.is_some());
     assert_eq!(hashes, [collection]);
     assert!(end.is_none());

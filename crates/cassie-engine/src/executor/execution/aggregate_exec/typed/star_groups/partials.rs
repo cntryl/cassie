@@ -39,6 +39,8 @@ impl<'a> Candidate<'a> {
     ) -> Result<Option<Self>, QueryError> {
         let runtime = &env.cassie.runtime;
         if !runtime.finished_inputs.partials.enabled()
+            // One retained partial can represent multiple detail inputs.
+            || env.controls.pauses_aggregate_input()
             || !runtime.can_retain_inputs(env.controls)
             || runtime.execution_result_cache_enabled()
         {

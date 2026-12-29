@@ -5,7 +5,7 @@ use super::{
     check_controls, dimension, filter, fold, BinaryOp, DataType, Expr, QueryError, Relation,
     SourceExecutionEnv, StarJoin, TypedBatch, TypedScanStream, DEFAULT_BATCH_SIZE,
 };
-use crate::runtime::finished_inputs::partials::{Identity, View};
+use crate::runtime::finished_inputs::partials::{Identity, View, DECODE_HEADROOM};
 use crate::types::{ColumnName, Value};
 use std::mem::size_of;
 
@@ -209,12 +209,25 @@ impl<'a> Plan<'a> {
         };
         let rows = view.groups();
         let names = [self.attribute, self.key, self.measure, ""];
-        let bytes = rows.len() * 4 * size_of::<Value>()
-            + names
-                .iter()
-                .map(|name| ColumnName::text_bytes(name.len()))
-                .sum::<usize>();
-        let _scratch = env.controls.reserve_query_memory(bytes)?;
+        let Some(text) = names.iter().try_fold(0usize, |bytes, name| {
+            bytes.checked_add(ColumnName::text_bytes(name.len()))
+        }) else {
+            return Ok(false);
+        };
+        let values_bytes = rows.len() * names.len() * size_of::<Value>();
+        // Recheck after opening the surviving stream. Allow for both the
+        // scratch values and any dictionary entries, plus both name charges.
+        // At most 4 x 256 integer lanes need offsets, codes, validity and
+        // payload. Allow 64 bytes per lane and 64 KiB for batch owners.
+        let memory = env.controls.request_memory();
+        let scratch_bytes = values_bytes.saturating_add(text);
+        let workspace = scratch_bytes.saturating_mul(2).saturating_add(128 * 1024);
+        if !memory.has_headroom(workspace.max(DECODE_HEADROOM)) {
+            return Ok(false);
+        }
+        let Some(scratch) = memory.reserve_optional(scratch_bytes) else {
+            return Ok(false);
+        };
         let schema = [
             (self.attribute.into(), DataType::Int),
             (self.key.into(), DataType::Int),
@@ -234,6 +247,8 @@ impl<'a> Plan<'a> {
         }
         let batch = TypedBatch::from_columns(env.controls, &schema, &values, rows.len(), None)?;
         drop(values);
+        drop(schema);
+        drop(scratch);
 
         let predicate = join.relations[..2].iter().find_map(|r| r.filter.first());
         let batch = filter(env, batch, predicate, None)?;

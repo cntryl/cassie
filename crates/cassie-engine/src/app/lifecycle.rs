@@ -6,7 +6,7 @@ use super::{
     Ordering, Path, RuntimeState,
 };
 use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
-use crate::config::CassieRuntimeConfigError;
+use crate::config::{CassieRuntimeConfigError, CassieRuntimeLimits};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::EnvironmentOpenFailure;
 use cassie_storage::adapter::{QueryStorageRequest, UnrepairedIndex};
@@ -50,6 +50,21 @@ fn validate_pgwire_sort_spill_storage(
         return Err(CassieRuntimeConfigError::PgwireSortSpillStorageMode);
     }
     Ok(())
+}
+
+fn configure_engine_storage(
+    midge: &Midge,
+    limits: &CassieRuntimeLimits,
+) -> Result<(), CassieError> {
+    midge.install_value_hooks(crate::midge::adapter::engine_storage_value_hooks())?;
+    midge.configure_lane_cache_budget(limits.lane_cache_max_bytes);
+    midge.configure_row_cache_budget(limits.row_cache_max_bytes);
+    midge
+        .configure_repeatable_history_budgets(
+            limits.repeatable_read_history_memory_budget_bytes,
+            limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
+        )
+        .map_err(CassieError::from)
 }
 
 impl Cassie {
@@ -244,13 +259,7 @@ impl Cassie {
             limits,
             ..
         } = runtime_config;
-        midge.install_value_hooks(crate::midge::adapter::engine_storage_value_hooks())?;
-        midge.configure_lane_cache_budget(limits.lane_cache_max_bytes);
-        midge.configure_row_cache_budget(limits.row_cache_max_bytes);
-        midge.configure_repeatable_history_budgets(
-            limits.repeatable_read_history_memory_budget_bytes,
-            limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
-        )?;
+        configure_engine_storage(&midge, &limits)?;
         let runtime = Arc::new(RuntimeState::new(limits)?);
         let vector_search_result_cache = Arc::new(Mutex::new(
             super::vector_search::VectorResultCache::default(),

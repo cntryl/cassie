@@ -278,6 +278,11 @@ the scalar evaluation order. Check nullable operands, lazy branches, empty
 groups and the output descriptor independently. New argument forms do not
 extend the predicate language. Decline unsupported plans before reading rows.
 Keep the existing memory, cancellation, timeout and fallback obligations.
+When two checked expressions can raise different errors, evaluating a page
+at a time can expose a later expression's error before the first expression
+has visited every row. Keep ordinary execution when the newly admitted
+expressions cannot prove error precedence. Admission includes the owned
+temporary values during final projection.
 
 ### Diagnostic reuse contract
 
@@ -301,6 +306,27 @@ shared limits, admit exposure locally and preserve reclamation. Decline
 before use on a failed proof or optional admission. Do not replay after
 observable work. No engine changes to Midge, persistent data or public SQL
 are required.
+
+The diagnostic holds one entry of at most 256 groups. It requires the
+result cache to be off and the input memory pool to be available. Account
+for scratch space to reconstruct the partial rows before committing to
+replay. Use the original input when a test pause needs every detail row.
+
+To exercise the private diagnostic on the seed-42 sales fixture, run the
+following from a checkout with no other bench settings.
+
+```sh
+CASSIE_STORAGE_MODE=memory BENCH_APPLICATION_PARTIALS=1 \
+  BENCH_APPLICATION_WARMUPS=5 BENCH_APPLICATION_SAMPLES=100 \
+  cargo bench --locked -p cassie-e2e --features replay-benchmark-observation \
+  --bench tier3_application_queries
+```
+
+Both instances execute the same unfiltered producer. Only the enabled
+instance can retain its states. The benchmark checks the original regional
+rollup and monthly trend against their fixture answers. It measures the
+producer separately, reports first and repeated reads and checks memory
+release after eviction and shutdown.
 
 Measure construction separately from reuse. Check two consumers with different
 predicates, corrections to each source, a pinned view across a commit, memory

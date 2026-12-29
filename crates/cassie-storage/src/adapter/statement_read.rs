@@ -131,6 +131,12 @@ impl<'a> StorageRequestContext<'a> {
         )
     }
 
+    /// A controlled cursor must still visit each entry even when a cached
+    /// threshold could otherwise decide the answer.
+    pub(super) const fn has_scan_control(&self) -> bool {
+        self.scan_control.is_some()
+    }
+
     pub(super) const fn with_heap_decode_refusal(mut self, enabled: bool) -> Self {
         self.retain_heap_decode_refusal = enabled;
         self

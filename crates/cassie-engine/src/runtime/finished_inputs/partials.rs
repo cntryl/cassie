@@ -107,7 +107,7 @@ impl FinishedInputs {
         if !(1..=MAX_GROUPS).contains(&groups) {
             return None;
         }
-        let bytes = size_of::<Capture>() + 2 * size_of::<usize>() + groups * size_of::<Group>();
+        let bytes = size_of::<Capture>() + 2 * size_of::<usize>() + std::mem::size_of_val(input);
         let resident = self.capacity.reserve_optional(bytes)?;
         let physical = controls.request_memory().reserve_optional(bytes)?;
         let mut rows = Vec::new();

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use cassie::types::Value;
+use cassie_core::request::RequestMemory;
 use cassie_runtime::QueryResult;
 use serde_json::json;
 
@@ -67,7 +68,7 @@ fn check_producer(result: &QueryResult, expected: &Groups) {
     assert_eq!(&seen, expected);
 }
 
-fn produce(db: &Database, expected: &Groups, enabled: bool) {
+fn produce(db: &Database, expected: &Groups, enabled: bool) -> RequestMemory {
     assert_eq!(db.cassie.partial_group_observations(), (0, 0, 0));
     if enabled {
         db.cassie.enable_partial_groups_for_diagnostics();
@@ -80,7 +81,10 @@ fn produce(db: &Database, expected: &Groups, enabled: bool) {
     check_producer(&result, expected);
     let result_bytes = result.admission().bytes();
     drop(result);
-    assert_eq!(memory.current_bytes(), 0);
+    // An enabled capture can own physical bytes until the entry is retired.
+    let resident = db.cassie.partial_group_bytes();
+    assert_eq!(resident > 0, enabled);
+    assert!(memory.current_bytes() >= resident);
     let work = work::delta(&before, &after, &memory, result_bytes).expect("producer work");
     let observations = db.cassie.partial_group_observations();
     let groups = if enabled { expected.len() } else { 0 };
@@ -91,8 +95,11 @@ fn produce(db: &Database, expected: &Groups, enabled: bool) {
             "event": "partial_group_build", "enabled": enabled, "sql": PRODUCER,
             "verified_groups": expected.len(), "observations": observations,
             "elapsed_ns": elapsed, "work": work,
+            "resident_bytes": resident,
+            "live_request_bytes": memory.current_bytes(),
         })
     );
+    memory
 }
 
 fn consume(db: &Database, query: &Query, enabled: bool) -> (u128, serde_json::Value) {
@@ -173,10 +180,11 @@ pub(super) fn run(workloads: &[Workload], settings: &Settings) {
             "warmups": settings.warmups, "samples": settings.samples,
         })
     );
-    for (i, db) in arms.iter().enumerate() {
+    let producers = [0, 1].map(|i| {
+        let db = &arms[i];
         assert!(db.cassie.runtime().limits().lane_cache_max_bytes > 0);
-        produce(db, &expected, i == 1);
-    }
+        produce(db, &expected, i == 1)
+    });
     for name in ["regional_quarter_rollup", "monthly_sales_trend"] {
         let query = sales
             .queries
@@ -185,4 +193,23 @@ pub(super) fn run(workloads: &[Workload], settings: &Settings) {
             .expect("consumer");
         compare([&arms[0], &arms[1]], query, settings);
     }
+    let live = producers.each_ref().map(RequestMemory::current_bytes);
+    let resident = arms[1].cassie.partial_group_bytes();
+    assert!(resident > 0);
+    arms[1].cassie.retire_partial_groups_for_diagnostics();
+    let after_eviction = producers.each_ref().map(RequestMemory::current_bytes);
+    assert_eq!(live[1].checked_sub(after_eviction[1]), Some(resident));
+    assert_eq!(arms[1].cassie.partial_group_bytes(), 0);
+    assert_eq!(arms[1].cassie.partial_group_observations().2, 0);
+    drop(arms);
+    let retired = producers.each_ref().map(RequestMemory::current_bytes);
+    assert_eq!(retired, [0, 0]);
+    println!(
+        "{}",
+        json!({
+            "event": "partial_group_retirement", "live_request_bytes": live,
+            "resident_bytes": resident, "after_eviction_bytes": after_eviction,
+            "retired_request_bytes": retired,
+        })
+    );
 }

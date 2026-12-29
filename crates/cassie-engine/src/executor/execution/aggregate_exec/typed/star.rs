@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::program::{Output, Program};
 use super::{
     check_controls, eligible, input_calls_routine_subquery, input_supported, predicate, QueryError,
     Spec, State,
@@ -30,14 +31,16 @@ use crate::sql::functions::{is_aggregate_function, projection_or_order_has_aggre
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::semantic_index::KeyedSet;
-use crate::types::{ColumnName, DataType, Value};
-use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use crate::types::{ColumnName, DataType};
+use cassie_runtime::memory::retained::{add, mul};
 
 mod dimension;
 use dimension::load;
 mod fold;
 use fold::{filter, fold, qualify};
 mod executable;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+pub(super) mod partials;
 pub(super) mod pull;
 
 #[cfg(test)]
@@ -99,11 +102,6 @@ struct Edge {
     domain: NumericComparisonDomain,
 }
 
-enum Output {
-    Aggregate(usize),
-    Expression { expr: Expr, name: ColumnName },
-}
-
 struct Definition {
     function: String,
     name: ColumnName,
@@ -123,10 +121,7 @@ pub(super) struct StarJoin {
 struct Star {
     join: StarJoin,
     specs: Vec<Definition>,
-    /// Specs whose finished values an output expression reads by signature.
-    hidden: Vec<usize>,
-    outputs: Vec<Output>,
-    inputs: Option<super::shared::Inputs>,
+    program: Program,
 }
 
 pub(in crate::executor::execution) fn try_execute(
@@ -502,9 +497,7 @@ impl Star {
         let mut star = Self {
             join,
             specs: Vec::new(),
-            hidden: Vec::new(),
-            outputs: Vec::new(),
-            inputs: None,
+            program: Program::default(),
         };
         let types = star.join.types();
         for item in &plan.projection {
@@ -566,7 +559,9 @@ impl Star {
                     return false;
                 };
                 self.specs.push(spec);
-                self.outputs.push(Output::Aggregate(self.specs.len() - 1));
+                self.program
+                    .outputs
+                    .push(Output::Aggregate(self.specs.len() - 1));
                 true
             }
             SelectItem::Function { function, .. } => {
@@ -598,6 +593,7 @@ impl Star {
         for function in calls {
             let signature = aggregate_signature(&function);
             if self
+                .program
                 .hidden
                 .iter()
                 .any(|index| self.specs[*index].name == signature)
@@ -608,19 +604,20 @@ impl Star {
                 return false;
             };
             self.specs.push(spec);
-            self.hidden.push(self.specs.len() - 1);
+            self.program.hidden.push(self.specs.len() - 1);
         }
         let outer = super::super::rewrite_aggregate_expr(expr, &[]);
         let reads_only_aggregates = !outer.any_descendant_or_self(&mut |node| match node {
             Expr::Exists(_) | Expr::Subquery(_) => true,
             Expr::Column(name) => !self
+                .program
                 .hidden
                 .iter()
                 .any(|index| &self.specs[*index].name == name),
             _ => false,
         });
         if reads_only_aggregates {
-            self.outputs.push(Output::Expression {
+            self.program.outputs.push(Output::Expression {
                 expr: outer,
                 name: name.into(),
             });
@@ -674,8 +671,8 @@ impl Star {
         })
     }
 
-    fn bind(&self) -> Vec<Spec<&Expr>> {
-        self.specs
+    fn bind(specs: &[Definition]) -> Vec<Spec<&Expr>> {
+        specs
             .iter()
             .map(|spec| Spec {
                 column: None,
@@ -694,9 +691,9 @@ impl Star {
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-        let mut specs = self.bind();
+        let mut specs = Self::bind(&self.specs);
         let ordinary;
-        let inputs = if let Some(inputs) = &self.inputs {
+        let inputs = if let Some(inputs) = &self.program.inputs {
             inputs
         } else {
             ordinary = super::shared::Inputs::prepare(&specs, env.controls);
@@ -728,55 +725,12 @@ impl Star {
             )
             .into());
         }
-        let mut names = Vec::with_capacity(self.specs.len());
-        let mut values = Vec::with_capacity(self.specs.len());
-        for (template, spec) in self.specs.iter().zip(specs) {
-            names.push(template.name.clone());
-            values.push(spec.state.finish()?);
-        }
-        let hidden = BatchRow::from_projected_values(
-            self.hidden
-                .iter()
-                .map(|index| (names[*index].clone(), values[*index].clone()))
-                .collect(),
-        );
-        let mut entries = Vec::with_capacity(self.outputs.len());
-        for output in &self.outputs {
-            entries.push(match output {
-                Output::Aggregate(index) => (names[*index].clone(), values[*index].clone()),
-                Output::Expression { expr, name } => {
-                    let value = crate::executor::filter::evaluate_expr_value(
-                        &hidden,
-                        expr,
-                        env.params,
-                        None,
-                        env.user_functions,
-                        env.session,
-                        None,
-                    )?;
-                    (name.clone(), value)
-                }
-            });
-        }
-        let bytes = entries.iter().try_fold(
-            add(
-                size_of::<BatchRow>(),
-                mul(entries.len(), size_of::<(ColumnName, Value)>())?,
-            )?,
-            |bytes, (name, value)| {
-                add(
-                    bytes,
-                    add(
-                        ColumnName::text_bytes(name.len()),
-                        value_clone_bytes(value)?,
-                    )?,
-                )
-            },
-        )?;
-        let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
-        Ok(vec![
-            BatchRow::from_projected_values(entries).with_query_memory(Some(memory))
-        ])
+        let states = self
+            .specs
+            .iter()
+            .zip(specs)
+            .map(|(template, spec)| (template.name.clone(), spec.state));
+        self.program.finish(env, states).map(|row| vec![row])
     }
 }
 

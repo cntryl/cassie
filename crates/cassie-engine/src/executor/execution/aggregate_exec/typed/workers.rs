@@ -28,6 +28,7 @@ struct Partial {
 pub(super) fn consume_stream(
     cassie: &Cassie,
     mut stream: TypedScanStream<'_>,
+    inputs: &super::shared::Inputs,
     specs: &mut [Spec],
     predicate: Option<&crate::sql::ast::Expr>,
     scope: Scope<'_>,
@@ -38,7 +39,7 @@ pub(super) fn consume_stream(
     match stream.partitioning(requested)? {
         Some(Partitioning::Parallel(scan)) => {
             return super::vector_waves::consume_ungrouped(
-                &scan, specs, predicate, scope, controls,
+                &scan, inputs, specs, predicate, scope, controls,
             );
         }
         // A column-vector scan that stays serial is not also folded in waves.
@@ -72,7 +73,6 @@ pub(super) fn consume_stream(
         fallback,
     };
     let mut input = WhereFilter::new(Scan::new(stream), predicate, scope, controls);
-    let inputs = super::shared::Inputs::prepare(specs, controls);
     loop {
         let wave = read_wave(&mut input, workers, &mut diagnostic)?;
         if wave.is_empty() {

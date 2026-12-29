@@ -260,3 +260,76 @@ Jev (`jev-latest`, 2026-12-13, request and response under
 
 1. Whether the row pipeline remains as a test-only oracle after M6.
 2. Parallel execution placement (exchange operator vs today's worker waves).
+
+## Shared scalar aggregates and diagnostic partial groups
+
+[Workload tracking #1864](https://github.com/cntryl/cassie/issues/1864) and
+[typed aggregates #1851](https://github.com/cntryl/cassie/issues/1851) share
+the following implementation contract.
+
+### Scalar program
+
+Keep the existing scan and join operators. Both can bind aggregate inputs,
+update typed states and evaluate a final expression over finished values.
+Keep the direct integer lane kernels. A table read may use this program for
+a supported integer sum with a zero default, a checked column difference or
+a supported conditional difference. Bind at the declared widths and preserve
+the scalar evaluation order. Check nullable operands, lazy branches, empty
+groups and the output descriptor independently. New argument forms do not
+extend the predicate language. Decline unsupported plans before reading rows.
+Keep the existing memory, cancellation, timeout and fallback obligations.
+When two checked expressions can raise different errors, evaluating a page
+at a time can expose a later expression's error before the first expression
+has visited every row. Keep ordinary execution when the newly admitted
+expressions cannot prove error precedence. Admission includes the owned
+temporary values during final projection.
+
+### Diagnostic reuse contract
+
+An explicitly enabled diagnostic instance can test a bounded aggregate
+intermediate across statements. Ordinary execution keeps its existing grouped
+path. Require a complete unfiltered producer over a proved integer equality
+join. Its key contains an attribute of the joined dimension and a separate
+fact key. Its state represents exact integer sums and counts. Consumers may
+restrict those keys, join the surviving key to a visible dimension and
+regroup. Final projections, grouping totals, ordering and windows still
+belong to each consumer. A consumer must never infer a calendar, use a
+relation absent from its query or depend on the producer's SQL spelling.
+
+Check access on every statement. Prove database family, physical relations,
+schema, columns, key roles, multiplicity, full coverage and snapshot-visible
+versions of all contributing inputs. An unproved view, a staged change,
+a partial scan or an unsupported expression stays on ordinary execution.
+Only a complete immutable state may be published. Keep it separate from
+unfiltered finished inputs. Charge retained and pinned storage against the
+shared limits, admit exposure locally and preserve reclamation. Decline
+before use on a failed proof or optional admission. Do not replay after
+observable work. No engine changes to Midge, persistent data or public SQL
+are required.
+
+The diagnostic holds one entry of at most 256 groups. It requires the
+result cache to be off and the input memory pool to be available. Account
+for scratch space to reconstruct the partial rows before committing to
+replay. Use the original input when a test pause needs every detail row.
+
+To exercise the private diagnostic on the seed-42 sales fixture, run the
+following from a checkout with no other bench settings.
+
+```sh
+CASSIE_STORAGE_MODE=memory BENCH_APPLICATION_PARTIALS=1 \
+  BENCH_APPLICATION_WARMUPS=5 BENCH_APPLICATION_SAMPLES=100 \
+  cargo bench --locked -p cassie-e2e --features replay-benchmark-observation \
+  --bench tier3_application_queries
+```
+
+Both instances execute the same unfiltered producer. Only the enabled
+instance can retain its states. The benchmark checks the original regional
+rollup and monthly trend against their fixture answers. It measures the
+producer separately, reports first and repeated reads and checks memory
+release after eviction and shutdown.
+
+Measure construction separately from reuse. Check two consumers with different
+predicates, corrections to each source, a pinned view across a commit, memory
+pressure and ordinary execution with the diagnostic off. Unchanged Docker
+parity remains the release comparison. Diagnostic measurements alone cannot
+justify enabling cross-statement reuse by default.

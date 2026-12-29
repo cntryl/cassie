@@ -8,6 +8,8 @@
 //! `BENCH_APPLICATION_PROFILE=<directory>` then profiles each query in a
 //! separate loop and reports where its CPU time goes by stage and function.
 //! `BENCH_APPLICATION_OBSERVE=1` runs a separate embedded work diagnostic.
+//! With `replay-benchmark-observation`, `BENCH_APPLICATION_PARTIALS=1`
+//! compares ordinary and diagnostic grouped reads in fresh embedded databases.
 
 use std::time::Instant;
 
@@ -26,6 +28,9 @@ mod fixture;
 mod fixture_dir;
 #[path = "tier3_application_queries/observation.rs"]
 mod observation;
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "tier3_application_queries/partial_groups.rs"]
+mod partial_groups;
 #[path = "support/pgwire_listener.rs"]
 mod pgwire_listener;
 #[cfg(unix)]
@@ -156,6 +161,14 @@ fn main() {
     let settings = Settings::from_env();
     let started = Instant::now();
     let selected = workloads(settings.filter.as_deref());
+    match setting("BENCH_APPLICATION_PARTIALS").as_deref() {
+        None | Some("0") => {}
+        #[cfg(feature = "replay-benchmark-observation")]
+        Some("1") => return partial_groups::run(&selected, &settings),
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        Some("1") => panic!("BENCH_APPLICATION_PARTIALS requires replay-benchmark-observation"),
+        Some(_) => panic!("BENCH_APPLICATION_PARTIALS must be 0 or 1"),
+    }
     if settings.observe {
         observe(&selected, &settings);
         return;
@@ -268,6 +281,14 @@ fn percentiles(samples: &[u128]) -> (u128, u128) {
 }
 
 fn checked_request(db: &Database, query: &Query) -> (u128, Value) {
+    let (elapsed, work, _) = checked_request_with_memory(db, query);
+    (elapsed, work)
+}
+
+fn checked_request_with_memory(
+    db: &Database,
+    query: &Query,
+) -> (u128, Value, cassie_core::request::RequestMemory) {
     let before = db.cassie.runtime().snapshot();
     let started = Instant::now();
     let (result, memory) = std::hint::black_box(db.request(&query.sql));
@@ -280,7 +301,7 @@ fn checked_request(db: &Database, query: &Query) -> (u128, Value) {
     drop(result);
     let observed = work::delta(&before, &after, &memory, result_bytes)
         .unwrap_or_else(|error| panic!("{}: {error}", query.name));
-    (elapsed, observed)
+    (elapsed, observed, memory)
 }
 
 fn measure(db: &Database, wire: Option<&Wire>, workload: &str, query: &Query, settings: &Settings) {

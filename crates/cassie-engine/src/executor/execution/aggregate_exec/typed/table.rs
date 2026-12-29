@@ -103,7 +103,7 @@ fn execute_selected_table(
     if !plan.group_by.is_empty() {
         return grouped::execute(cassie, plan, &schema, scope, controls);
     }
-    let Some(mut prepared) = prepare_specs(plan, &schema, controls)? else {
+    let Some((mut prepared, mut program)) = prepare_specs(plan, &schema, controls)? else {
         work.record_typed_decline_reason(TypedDecline::UnsupportedProjection);
         return Ok(None);
     };
@@ -123,9 +123,11 @@ fn execute_selected_table(
         &|field| crate::executor::scan::field_data_type(Some(&schema), field).cloned(),
     );
     configure_cached_filter(cassie, plan, &prepared.specs, &mut stream);
+    program.prepare_inputs(&prepared.specs, controls);
     let diagnostic = workers::consume_stream(
         cassie,
         stream,
+        program.inputs.as_ref().expect("prepared scalar inputs"),
         &mut prepared.specs,
         plan.filter.as_ref(),
         scope,
@@ -138,7 +140,7 @@ fn execute_selected_table(
         )
         .into());
     }
-    let output = vec![finish_row(prepared.specs, controls)?];
+    let output = vec![finish_projection(env, &program, prepared.specs)?];
     check_controls(controls)?;
     record_workers(cassie, &diagnostic);
     // Operator completion is separate from the enclosing SQL result publication.
@@ -149,6 +151,18 @@ fn execute_selected_table(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(output))
+}
+
+fn finish_projection(
+    env: &SourceExecutionEnv<'_>,
+    program: &super::program::Program,
+    specs: Vec<Spec>,
+) -> Result<BatchRow, QueryError> {
+    if program.outputs.is_empty() {
+        return finish_row(specs, env.controls);
+    }
+    let states = specs.into_iter().map(|spec| (spec.name.into(), spec.state));
+    program.finish(env, states)
 }
 
 fn record_workers(cassie: &Cassie, diagnostic: &workers::Diagnostics) {

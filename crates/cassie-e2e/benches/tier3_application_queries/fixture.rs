@@ -211,12 +211,22 @@ pub(super) struct Database {
 
 impl Database {
     pub(super) fn seed(workload: &Workload, storage_mode: &str, budget_bytes: usize) -> Self {
+        Self::seed_with_shared_budget(workload, storage_mode, budget_bytes, None)
+    }
+
+    pub(super) fn seed_with_shared_budget(
+        workload: &Workload,
+        storage_mode: &str,
+        budget_bytes: usize,
+        shared: Option<std::num::NonZeroUsize>,
+    ) -> Self {
         let path = (storage_mode == "local").then(|| {
             std::env::temp_dir().join(format!("cassie-application-{}", uuid::Uuid::new_v4()))
         });
         let cleanup = path.as_ref().map(|path| FixtureDir::new(path.clone()));
         let mut config = CassieRuntimeConfig::default();
         config.limits.query_memory_budget_bytes = budget_bytes;
+        config.limits.shared_query_memory_budget_bytes = shared;
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
         // A fresh secret per run authenticates the optional pgwire client.
         config.password = uuid::Uuid::new_v4().simple().to_string();

@@ -505849,7 +505849,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 995,
-      "sha256": "f74acd499e2ae0b1e704c2e5c40519eabcf4a1a2dce57da30ee6d5d92a451096",
+      "sha256": "67a18fa861d76ac6507fd524f17c15614a6a15150fd114751f50459340bd28d3",
       "test_declarations": 28,
       "registered_suites": [
         "sql_queries"

@@ -974,7 +974,7 @@ fn should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join()
     let table = "SELECT COALESCE(SUM(credit - debit), 0) AS total, \
                  SUM(CASE WHEN credit > 0 THEN credit - debit ELSE 0 END) AS eligible, \
                  COUNT(*) AS lines FROM postings";
-    let joined = format!("{table} JOIN accounts ON accounts.id = postings.account_id");
+    let joined = format!("{table} AS p JOIN accounts AS a ON a.id = p.account_id");
 
     // Act
     let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {table}"));

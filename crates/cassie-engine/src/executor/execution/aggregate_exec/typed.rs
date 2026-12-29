@@ -532,11 +532,16 @@ fn prepare_specs(
     schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<Option<(PreparedSpecs, program::Program)>, QueryError> {
-    let wrapped = plan
+    let has_zero_defaults = plan
         .projection
         .iter()
         .any(|item| program::wrapped_sum(item).is_some());
-    if !program::permits_table(&plan.projection, schema, plan.filter.as_ref(), wrapped) {
+    if !program::permits_table(
+        &plan.projection,
+        schema,
+        plan.filter.as_ref(),
+        has_zero_defaults,
+    ) {
         return Ok(None);
     }
     let mut memory = controls.reserve_query_memory(mul(
@@ -546,7 +551,7 @@ fn prepare_specs(
     let mut specs = Vec::with_capacity(plan.projection.len());
     let mut fields = Vec::with_capacity(plan.projection.len());
     let mut program = program::Program::default();
-    if wrapped {
+    if has_zero_defaults {
         // Finished names and values remain live alongside output slots.
         // Integer sums may promote their i128 accumulator to an owned
         // numeric. Reserve its backing before finalization moves the value.
@@ -571,7 +576,7 @@ fn prepare_specs(
         };
         if let Some((outer, _)) = wrapper {
             program.bind_wrapper(outer, item, specs.len(), &mut memory, controls)?;
-        } else if wrapped {
+        } else if has_zero_defaults {
             program
                 .outputs
                 .push(program::Output::OwnedAggregate(specs.len()));
@@ -708,10 +713,10 @@ fn prepare_expression(
     memory.try_grow(crate::sql::parse_analysis::expression_clone_bytes(
         expression, 0, controls,
     )?)?;
-    if !predicate::collect_fields(expression, schema, fields, memory)?
-        && !(matches!(state, State::Sum { .. })
-            && program::collect_difference(expression, schema, fields, memory)?)
-    {
+    let supported = predicate::collect_fields(expression, schema, fields, memory)?
+        || (matches!(state, State::Sum { .. })
+            && program::collect_difference(expression, schema, fields, memory)?);
+    if !supported {
         return Ok(None);
     }
     let source_schema = crate::types::Schema::from_iter(

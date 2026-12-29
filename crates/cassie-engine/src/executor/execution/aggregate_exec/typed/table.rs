@@ -140,16 +140,7 @@ fn execute_selected_table(
         )
         .into());
     }
-    let output = if program.outputs.is_empty() {
-        finish_row(prepared.specs, controls)?
-    } else {
-        let states = prepared
-            .specs
-            .into_iter()
-            .map(|spec| (spec.name.into(), spec.state));
-        program.finish(env, states)?
-    };
-    let output = vec![output];
+    let output = vec![finish_projection(env, &program, prepared.specs)?];
     check_controls(controls)?;
     record_workers(cassie, &diagnostic);
     // Operator completion is separate from the enclosing SQL result publication.
@@ -160,6 +151,18 @@ fn execute_selected_table(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(output))
+}
+
+fn finish_projection(
+    env: &SourceExecutionEnv<'_>,
+    program: &super::program::Program,
+    specs: Vec<Spec>,
+) -> Result<BatchRow, QueryError> {
+    if program.outputs.is_empty() {
+        return finish_row(specs, env.controls);
+    }
+    let states = specs.into_iter().map(|spec| (spec.name.into(), spec.state));
+    program.finish(env, states)
 }
 
 fn record_workers(cassie: &Cassie, diagnostic: &workers::Diagnostics) {

@@ -8,6 +8,36 @@ exchanges on a warm connection against fresh in-process Cassie servers.
 python3 tools/projection_write_diagnose.py
 ```
 
+## Storage work before native publication
+
+The [single-commit change](https://github.com/cntryl/cassie/pull/2698)
+leaves the buffered WAL append, row and index preparation, and the pgwire
+exchanges on the request path. A macOS sampling run used the built server
+from that change, a warm connection, and 8,000 indexed row-plus-checkpoint
+transactions. The client verified all resulting rows and the checkpoint.
+Median exchange times were 105 µs for `BEGIN`, 112 µs for `SET LOCAL`,
+152 µs for `INSERT`, 171 µs for `UPDATE`, and 286 µs for `COMMIT`. The
+sampled stacks include write descriptor construction, point reads and
+scans for table metadata, and the adapter's native mutation staging. These
+are local diagnostic observations under sampling.
+
+The next [#1630](https://github.com/cntryl/cassie/issues/1630) increment
+shares the fresh metadata reader used for a table's validation schema and
+physical storage mode. Descriptors and other metadata keep the read
+authority chosen for the statement or transaction, including Repeatable
+Read and staged DDL. Within a native transaction, the adapter can move
+already-owned write buffers into Midge. Staging that also feeds a private
+overlay retains its own copy. Index invalidation and row history still
+follow successful native staging. Compare work per publication first and
+alternate the same warmed workload on the two builds for latency.
+
+Jev selected these two changes together at 0.95 and flagged a wholesale
+snapshot substitution at 0.90. The cases to verify are effective schema
+visibility, current descriptors under Repeatable Read, and staged writes
+that roll back or publish in a later transaction.
+
+## Reading the diagnostic
+
 Cargo builds the optimized observer once and reuses its cache on subsequent
 runs. Each of four cases uses two warmups and five measured transactions. It
 uses real Midge in memory and on local disk, each with either zero or 512 rows

@@ -31,6 +31,9 @@ use crate::types::semantic_index::KeyedMap;
 use crate::types::{ColumnName, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
+#[cfg(test)]
+mod memo_tests;
+
 /// One aggregate the group rows carry, in `aggregate_specs` order.
 struct Input {
     /// The canonical joined column read directly, when available.

@@ -9,6 +9,7 @@ const TABLE: &str = " FROM amounts";
 
 fn fixture() -> (Cassie, CassieSession) {
     let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.parallel_aggregation_workers = 1;
     config.limits.execution_result_cache_enabled =
         crate::config::ExecutionResultCacheEnabled::disabled();
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
@@ -123,28 +124,25 @@ fn should_fold_the_same_wrapped_sum_over_both_sources() {
 fn should_fold_integer_differences_at_the_bound_width_on_both_sources() {
     // Arrange
     let (cassie, session) = fixture();
-    let projection = "SUM(n - m), SUM(wide - m), COUNT(n), COUNT(*)";
-    let expected = [
-        Value::Int64(6),
-        Value::Int64(20),
-        Value::Int64(2),
-        Value::Int64(3),
-    ];
-    input_work::take();
+    for (difference, total) in [("n - m", 6), ("wide - m", 20)] {
+        let projection = format!("SUM({difference}), COUNT(n), COUNT(*)");
+        let expected = [Value::Int64(total), Value::Int64(2), Value::Int64(3)];
+        input_work::take();
 
-    // Act
-    let flat = table(&cassie, &session, &format!("SELECT {projection}{TABLE}")).unwrap();
-    let flat_work = input_work::take();
-    let (joined, joins) =
-        super::star_tests::answer(&cassie, &session, &format!("SELECT {projection}{JOIN}"));
-    let joined_work = input_work::take();
+        // Act
+        let flat = table(&cassie, &session, &format!("SELECT {projection}{TABLE}")).unwrap();
+        let flat_work = input_work::take();
+        let (joined, joins) =
+            super::star_tests::answer(&cassie, &session, &format!("SELECT {projection}{JOIN}"));
+        let joined_work = input_work::take();
 
-    // Assert
-    assert_eq!(joined, [expected.to_vec()]);
-    assert_eq!(joins, 0);
-    assert_eq!(flat.as_deref(), Some(expected.as_slice()));
-    assert!(flat_work.arithmetic > 0 || flat_work.chunks > 0);
-    assert!(joined_work.arithmetic > 0 || joined_work.chunks > 0);
+        // Assert
+        assert_eq!(joined, [expected.to_vec()]);
+        assert_eq!(joins, 0);
+        assert_eq!(flat.as_deref(), Some(expected.as_slice()));
+        assert!(flat_work.arithmetic > 0 || flat_work.chunks > 0);
+        assert!(joined_work.arithmetic > 0 || joined_work.chunks > 0);
+    }
 }
 
 /// Refs #1864
@@ -314,25 +312,85 @@ fn should_fold_qualified_conditional_differences_given_date_text_guards() {
 
 /// Refs #1864
 #[test]
-fn should_keep_the_first_aggregate_error_given_competing_integer_widths() {
+fn should_preserve_aggregate_error_priority_when_checked_widths_differ() {
     // Arrange
     let (cassie, session) = fixture();
     cassie
         .execute_sql(
             &session,
-            "INSERT INTO amounts VALUES \
-        (1, 1, 1, TRUE, -9223372036854775808), (2, 2147483647, -1, TRUE, 1)",
+            "CREATE TABLE ordered_amounts (id INTEGER PRIMARY KEY, n INTEGER, m INTEGER, wide BIGINT)",
             vec![],
         )
         .unwrap();
-    let sql = "SELECT SUM(n - m), SUM(wide - m) FROM amounts";
+    let sql = "SELECT SUM(n - m), SUM(wide - m) FROM ordered_amounts";
+    for count in [257, 2] {
+        cassie
+            .execute_sql(&session, "DELETE FROM ordered_amounts", vec![])
+            .unwrap();
+        let rows = (0..count)
+            .map(|index| {
+                let id = 1000 + index;
+                if index == 0 {
+                    format!("({id}, 1, 1, -9223372036854775808)")
+                } else if index + 1 == count {
+                    format!("({id}, 2147483647, -1, 0)")
+                } else {
+                    format!("({id}, 0, 0, 0)")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        cassie
+            .execute_sql(
+                &session,
+                &format!("INSERT INTO ordered_amounts VALUES {rows}"),
+                vec![],
+            )
+            .unwrap();
+
+        // Act
+        let typed = table(&cassie, &session, sql);
+        let error = cassie
+            .execute_sql(&session, sql, vec![])
+            .expect_err("ordinary error");
+
+        // Assert
+        assert_eq!(error.to_string(), "integer out of range");
+        assert!(matches!(typed, Ok(None)), "{count} rows: {typed:?}");
+    }
+}
+
+/// Refs #1864
+#[test]
+fn should_decline_a_wrapped_sum_with_unproved_sibling_output() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE label_totals (n INTEGER, name TEXT)",
+            vec![],
+        )
+        .unwrap();
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO label_totals VALUES (5, 'a'), (2, 'b')",
+            vec![],
+        )
+        .unwrap();
+    let sql = "SELECT COALESCE(SUM(n), 0), MIN(name) FROM label_totals";
 
     // Act
-    let error = table(&cassie, &session, sql);
+    let typed = table(&cassie, &session, sql).expect("controlled decline");
+    let result = cassie
+        .execute_sql(&session, sql, vec![])
+        .expect("ordinary SQL");
 
     // Assert
+    assert!(typed.is_none());
     assert_eq!(
-        error.expect_err("checked aggregate inputs").to_string(),
-        "integer out of range"
+        result.rows(),
+        &[vec![Value::Int64(7), Value::String("a".into())]]
     );
 }

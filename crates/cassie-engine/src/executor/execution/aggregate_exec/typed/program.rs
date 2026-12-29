@@ -12,7 +12,16 @@ use std::sync::Arc;
 
 pub(super) enum Output {
     Aggregate(usize),
-    Expression { expr: Expr, name: ColumnName },
+    OwnedAggregate(usize),
+    Zero {
+        index: usize,
+        default: Expr,
+        name: ColumnName,
+    },
+    Expression {
+        expr: Expr,
+        name: ColumnName,
+    },
 }
 
 #[derive(Default)]
@@ -83,7 +92,10 @@ fn integer(expr: &Expr, schema: &CollectionSchema) -> Option<IntegerWidth> {
     IntegerWidth::from_data_type(field_type(expr, schema)?)
 }
 
-fn difference<'a>(expr: &'a Expr, schema: &CollectionSchema) -> Option<[&'a Expr; 2]> {
+fn difference<'a>(
+    expr: &'a Expr,
+    schema: &CollectionSchema,
+) -> Option<([&'a Expr; 2], IntegerWidth)> {
     let Expr::Binary {
         op:
             BinaryOp::Integer {
@@ -96,7 +108,8 @@ fn difference<'a>(expr: &'a Expr, schema: &CollectionSchema) -> Option<[&'a Expr
     else {
         return None;
     };
-    (integer(left, schema)?.max(integer(right, schema)?) == *width).then_some([left, right])
+    (integer(left, schema)?.max(integer(right, schema)?) == *width)
+        .then_some(([left, right], *width))
 }
 
 fn canonical_date(text: &str) -> bool {
@@ -118,6 +131,8 @@ const fn comparison(op: &BinaryOp) -> bool {
 fn guard(expr: &Expr, schema: &CollectionSchema) -> bool {
     match expr {
         Expr::Column(_) => field_type(expr, schema) == Some(&DataType::Boolean),
+        Expr::BoolLiteral(_) | Expr::Null => true,
+        Expr::IsNull { expr, .. } => field_type(expr, schema).is_some(),
         Expr::Not { expr } => guard(expr, schema),
         Expr::Binary {
             left,
@@ -185,7 +200,7 @@ fn conditional<'a>(expr: &'a Expr, schema: &CollectionSchema) -> Option<(&'a Exp
 }
 
 /// Proof for a zero-default sum and for a newly admitted difference.
-pub(super) fn integer_sum(expr: &Expr, schema: &CollectionSchema) -> bool {
+fn integer_sum(expr: &Expr, schema: &CollectionSchema) -> bool {
     if integer(expr, schema).is_some() || difference(expr, schema).is_some() {
         return true;
     }
@@ -203,7 +218,7 @@ pub(super) fn collect_difference(
 ) -> Result<bool, QueryError> {
     let (when, value) =
         conditional(expr, schema).map_or((None, expr), |(when, value)| (Some(when), value));
-    let Some([left, right]) = difference(value, schema) else {
+    let Some(([left, right], _)) = difference(value, schema) else {
         return Ok(false);
     };
     if let Some(when) = when {
@@ -215,6 +230,70 @@ pub(super) fn collect_difference(
         && predicate::collect_fields(right, schema, fields, memory)?)
 }
 
+fn checked_width(expr: &Expr, schema: &CollectionSchema) -> Option<IntegerWidth> {
+    let value = conditional(expr, schema).map_or(expr, |(_, then)| then);
+    difference(value, schema).map(|(_, width)| width)
+}
+
+fn aggregate_item(item: &SelectItem) -> Option<&FunctionCall> {
+    if let Some((_, sum)) = wrapped_sum(item) {
+        return Some(sum);
+    }
+    match item {
+        SelectItem::Function { function, .. } => Some(function),
+        _ => None,
+    }
+}
+
+fn allowed_sibling(function: &FunctionCall, schema: &CollectionSchema) -> bool {
+    if function.is_distinct()
+        || !function.order_by.is_empty()
+        || function
+            .filter
+            .as_deref()
+            .is_some_and(|filter| !guard(filter, schema))
+    {
+        return false;
+    }
+    let [argument] = function.args.as_slice() else {
+        return false;
+    };
+    if function.name.eq_ignore_ascii_case("count") {
+        return matches!(argument, Expr::Column(_));
+    }
+    function.name.eq_ignore_ascii_case("sum") && integer_sum(argument, schema)
+}
+
+/// A batch fold can encounter a later spec's error before the first spec
+/// reaches a later batch. Each admitted checked width has one overflow
+/// result. Keep other expressions or competing widths in spec-order folds.
+pub(super) fn permits_table(
+    projection: &[SelectItem],
+    schema: &CollectionSchema,
+    predicate: Option<&Expr>,
+    wrapped: bool,
+) -> bool {
+    let mut widths = projection.iter().filter_map(|item| {
+        let function = aggregate_item(item)?;
+        let [expression] = function.args.as_slice() else {
+            return None;
+        };
+        if !function.name.eq_ignore_ascii_case("sum") {
+            return None;
+        }
+        checked_width(expression, schema)
+    });
+    let width = widths.next();
+    if width.is_none() && !wrapped {
+        return true;
+    }
+    widths.all(|next| Some(next) == width)
+        && predicate.is_none_or(|predicate| guard(predicate, schema))
+        && projection.iter().all(|item| {
+            aggregate_item(item).is_some_and(|function| allowed_sibling(function, schema))
+        })
+}
+
 impl Program {
     pub(super) fn prepare_inputs<E: Borrow<Expr>>(
         &mut self,
@@ -224,41 +303,33 @@ impl Program {
         self.inputs = Some(super::shared::Inputs::prepare(specs, controls));
     }
 
-    /// Preserve user-visible names independently from the hidden aggregate keys.
-    /// Both paths evaluate the original bound final expression, including casts.
+    /// A guarded COALESCE reads one finished slot and the already-bound
+    /// alternative. Keep SQL labels out of the slot identity.
     pub(super) fn bind_wrapper(
         &mut self,
         function: &FunctionCall,
-        sum: &FunctionCall,
         item: &SelectItem,
-        slot: usize,
+        index: usize,
         memory: &mut QueryMemoryReservation,
         controls: &QueryExecutionControls,
-    ) -> Result<String, QueryError> {
-        let mut scratch = add(size_of::<FunctionCall>(), function.name.len())?;
-        for arg in &function.args {
-            scratch = add(
-                scratch,
-                crate::sql::parse_analysis::expression_clone_bytes(arg, 0, controls)?,
-            )?;
-        }
-        // The clone and rewritten expression overlap while the aggregate key
-        // is built. Reserve both and its name before taking ownership.
+    ) -> Result<(), QueryError> {
         let label = match item {
             SelectItem::Expr { alias, .. } | SelectItem::Function { alias, .. } => {
                 alias.as_deref().unwrap_or(function.name.as_str())
             }
             _ => unreachable!("wrapper is a function"),
         };
-        memory.try_grow(add(mul(scratch, 3)?, ColumnName::text_bytes(label.len()))?)?;
-        let expr = Expr::Function(Box::new(function.clone()));
-        let name = crate::executor::execution::aggregate_signature(sum);
-        self.hidden.push(slot);
-        self.outputs.push(Output::Expression {
-            expr: super::super::rewrite_aggregate_expr(&expr, &[]),
+        let default = &function.args[1];
+        memory.try_grow(add(
+            crate::sql::parse_analysis::expression_clone_bytes(default, 0, controls)?,
+            ColumnName::text_bytes(label.len()),
+        )?)?;
+        self.outputs.push(Output::Zero {
+            index,
+            default: default.clone(),
             name: label.into(),
         });
-        Ok(name)
+        Ok(())
     }
 
     pub(super) fn finish(
@@ -282,6 +353,31 @@ impl Program {
         for output in &self.outputs {
             entries.push(match output {
                 Output::Aggregate(index) => (names[*index].clone(), values[*index].clone()),
+                Output::OwnedAggregate(index) => (
+                    names[*index].clone(),
+                    std::mem::replace(&mut values[*index], Value::Null),
+                ),
+                Output::Zero {
+                    index,
+                    default,
+                    name,
+                } => {
+                    let sum = std::mem::replace(&mut values[*index], Value::Null);
+                    let value = if matches!(sum, Value::Null) {
+                        crate::executor::filter::evaluate_expr_value(
+                            &hidden,
+                            default,
+                            env.params,
+                            None,
+                            env.user_functions,
+                            env.session,
+                            None,
+                        )?
+                    } else {
+                        sum
+                    };
+                    (name.clone(), value)
+                }
                 Output::Expression { expr, name } => {
                     let value = crate::executor::filter::evaluate_expr_value(
                         &hidden,
@@ -296,19 +392,29 @@ impl Program {
                 }
             });
         }
+        let integer_outputs = self
+            .outputs
+            .iter()
+            .any(|output| matches!(output, Output::Zero { .. }));
         let bytes = entries.iter().try_fold(
             add(
                 size_of::<BatchRow>(),
                 mul(entries.len(), size_of::<(ColumnName, Value)>())?,
             )?,
             |bytes, (name, value)| {
-                add(
-                    bytes,
-                    add(
-                        ColumnName::text_bytes(name.len()),
-                        value_clone_bytes(value)?,
-                    )?,
-                )
+                let payload = value_clone_bytes(value)?;
+                let payload = if integer_outputs
+                    && matches!(
+                        value,
+                        Value::Typed(crate::types::typed::TypedValue::Numeric(_))
+                    ) {
+                    // The integer sum owns up to two u64 digits even when
+                    // its high digit holds only part of a byte.
+                    payload.max(size_of::<i128>())
+                } else {
+                    payload
+                };
+                add(bytes, add(ColumnName::text_bytes(name.len()), payload)?)
             },
         )?;
         let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);

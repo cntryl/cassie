@@ -532,6 +532,13 @@ fn prepare_specs(
     schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<Option<(PreparedSpecs, program::Program)>, QueryError> {
+    let wrapped = plan
+        .projection
+        .iter()
+        .any(|item| program::wrapped_sum(item).is_some());
+    if !program::permits_table(&plan.projection, schema, plan.filter.as_ref(), wrapped) {
+        return Ok(None);
+    }
     let mut memory = controls.reserve_query_memory(mul(
         plan.projection.len(),
         add(size_of::<Spec>(), size_of::<String>())?,
@@ -539,49 +546,35 @@ fn prepare_specs(
     let mut specs = Vec::with_capacity(plan.projection.len());
     let mut fields = Vec::with_capacity(plan.projection.len());
     let mut program = program::Program::default();
-    let wrapped = plan
-        .projection
-        .iter()
-        .any(|item| program::wrapped_sum(item).is_some());
     if wrapped {
-        // The program owns its projection and hidden directory. The names,
-        // finished values and the hidden row can all live until evaluation.
-        let slots = add(size_of::<program::Output>(), size_of::<usize>())?;
-        let scratch = mul(2, size_of::<(ColumnName, Value)>())?;
+        // Finished names and values remain live alongside output slots.
+        // Integer sums may promote their i128 accumulator to an owned
+        // numeric. Reserve its backing before finalization moves the value.
+        let slots = size_of::<program::Output>();
+        let scratch = add(mul(2, size_of::<(ColumnName, Value)>())?, size_of::<i128>())?;
         memory.try_grow(add(
             size_of::<BatchRow>(),
             mul(plan.projection.len(), add(slots, scratch)?)?,
         )?)?;
         program.outputs.reserve_exact(plan.projection.len());
-        program.hidden.reserve_exact(plan.projection.len());
     }
     for item in &plan.projection {
         let wrapper = program::wrapped_sum(item);
         let (function, alias) = match (wrapper, item) {
-            (Some((_, sum)), _) => {
-                let [argument] = sum.args.as_slice() else {
-                    return Ok(None);
-                };
-                if !program::integer_sum(argument, schema) {
-                    return Ok(None);
-                }
-                (sum, None)
-            }
+            (Some((_, sum)), _) => (sum, None),
             (None, SelectItem::Function { function, alias }) => (function, alias.as_deref()),
             _ => return Ok(None),
         };
-        let Some(mut spec) =
-            prepare_spec(function, alias, schema, controls, &mut fields, &mut memory)?
+        let Some(spec) = prepare_spec(function, alias, schema, controls, &mut fields, &mut memory)?
         else {
             return Ok(None);
         };
-        if let Some((outer, sum)) = wrapper {
-            spec.name =
-                program.bind_wrapper(outer, sum, item, specs.len(), &mut memory, controls)?;
+        if let Some((outer, _)) = wrapper {
+            program.bind_wrapper(outer, item, specs.len(), &mut memory, controls)?;
         } else if wrapped {
             program
                 .outputs
-                .push(program::Output::Aggregate(specs.len()));
+                .push(program::Output::OwnedAggregate(specs.len()));
         }
         specs.push(spec);
     }

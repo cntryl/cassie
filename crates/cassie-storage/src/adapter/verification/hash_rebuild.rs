@@ -5,7 +5,9 @@ use std::ops::ControlFlow;
 
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
-use crate::adapter::{key_encoding, maintenance::ObservedHashDebt};
+use crate::adapter::{
+    collect_scan, key_encoding, maintenance::ObservedHashDebt, DocumentRef, RawStorageEntry,
+};
 
 use super::hash_metadata::{HashChanges, HashPublication};
 use super::storage::{
@@ -13,11 +15,12 @@ use super::storage::{
 };
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
-    compute_row_hash_record, row_record, CassieError, Midge, ProjectionOutputFailurePoint, Query,
-    RangeHashRecord, RootHashRecord, RowHashRecord, PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
+    compute_row_hash_record, row_record, AdapterTransaction, CassieError, Midge,
+    ProjectionOutputFailurePoint, Query, RangeHashRecord, RootHashRecord, RowHashRecord, RowSchema,
+    PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
 };
 
-const EAGER_HASH_REBUILD_ROW_LIMIT: u64 = 512;
+const EAGER_HASH_REBUILD_ROW_LIMIT: u16 = 512;
 
 pub(in crate::adapter) struct BufferedHashFinish {
     pub(in crate::adapter) relation: u64,
@@ -47,6 +50,52 @@ impl From<HashRefreshError> for CassieError {
     fn from(failure: HashRefreshError) -> Self {
         match failure {
             HashRefreshError::RecordFailure(error) | HashRefreshError::PreserveDebt(error) => error,
+        }
+    }
+}
+
+struct ComputedHashes {
+    live_ids: BTreeSet<String>,
+    rows: Vec<RowHashRecord>,
+    ranges: Vec<RangeHashRecord>,
+    root: RootHashRecord,
+}
+
+impl ComputedHashes {
+    fn from_documents(
+        collection: &str,
+        row_schema: &RowSchema,
+        generation: u64,
+        documents: Vec<DocumentRef>,
+    ) -> Self {
+        let mut live_ids = BTreeSet::new();
+        let mut rows = Vec::with_capacity(documents.len());
+        for document in documents {
+            live_ids.insert(document.id.clone());
+            rows.push(compute_row_hash_record(
+                collection,
+                collection,
+                None,
+                row_schema,
+                &document.id,
+                &document.payload,
+            ));
+        }
+        rows.sort_by_key(|record| record.row_id.clone());
+        let ranges = build_range_hash_records(collection, None, row_schema.schema_version, &rows);
+        let root = build_root_hash_record(
+            collection,
+            None,
+            row_schema.schema_version,
+            generation,
+            &rows,
+            &ranges,
+        );
+        Self {
+            live_ids,
+            rows,
+            ranges,
+            root,
         }
     }
 }
@@ -118,41 +167,15 @@ impl Midge {
         }
         let generation = self.collection_generation(&collection)?;
         let documents = self.scan_documents(&collection)?;
-        let mut live_ids = BTreeSet::new();
-        let mut records = Vec::with_capacity(documents.len());
-        for document in documents {
-            live_ids.insert(document.id.clone());
-            records.push(compute_row_hash_record(
-                &collection,
-                &collection,
-                None,
-                &row_schema,
-                &document.id,
-                &document.payload,
-            ));
-        }
-        records.sort_by_key(|record| record.row_id.clone());
-
-        let ranges =
-            build_range_hash_records(&collection, None, row_schema.schema_version, &records);
-        let root = build_root_hash_record(
-            &collection,
-            None,
-            row_schema.schema_version,
-            generation,
-            &records,
-            &ranges,
-        );
-
-        let mut obsolete_keys = Vec::new();
-        let rows = self.changed_row_hashes(&collection, &records, &live_ids, &mut obsolete_keys)?;
-        let changed_ranges = self.changed_range_hashes(&collection, &ranges, &mut obsolete_keys)?;
-        let changes = HashChanges {
-            obsolete_keys,
-            rows,
-            ranges: changed_ranges,
-        };
-        let contents = (records.as_slice(), ranges.as_slice());
+        let hashes =
+            ComputedHashes::from_documents(&collection, &row_schema, generation, documents);
+        let stored_rows =
+            self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
+        let stored_ranges = self
+            .raw_scan_prefix_for_collection(&collection, &Self::range_hash_prefix(&collection))?;
+        let changes = self.hash_changes(&collection, &hashes, stored_rows, stored_ranges);
+        let root = &hashes.root;
+        let contents = (hashes.rows.as_slice(), hashes.ranges.as_slice());
         if let Some(finish) = finish {
             // A write that has removed the root leaves nothing to read until this
             // one commit replaces all hashes. A root that is still there goes
@@ -168,11 +191,11 @@ impl Midge {
                     finish,
                     HashPublication::Eager {
                         contents,
-                        root: &root,
+                        root,
                         changes: &changes,
                     },
                 )? {
-                    return Ok((root, cleanup));
+                    return Ok((hashes.root, cleanup));
                 }
             }
         }
@@ -185,16 +208,95 @@ impl Midge {
                 finish,
                 HashPublication::Eager {
                     contents,
-                    root: &root,
+                    root,
                     changes: &HashChanges::default(),
                 },
             )? {
-                return Ok((root, cleanup));
+                return Ok((hashes.root, cleanup));
             }
         }
-        self.publish_legacy_hash_root(&collection, &root)?;
-        self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
-        Ok((root, HashDebtCleanup::Separate))
+        self.publish_legacy_hash_root(&collection, root)?;
+        self.update_projection_hash_metadata(&collection, &hashes.rows, &hashes.ranges, root)?;
+        Ok((hashes.root, HashDebtCleanup::Separate))
+    }
+
+    pub(in crate::adapter) fn publish_deferred_hashes(
+        &self,
+        collection: &str,
+        tx: AdapterTransaction,
+        row_schema: &RowSchema,
+        finish: &BufferedHashFinish,
+        (base_rows, current_rows): (u64, u64),
+    ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
+        let stale = HashPublication::Stale {
+            row_count: current_rows,
+            retire_against_count: Some(base_rows),
+        };
+        if current_rows > u64::from(EAGER_HASH_REBUILD_ROW_LIMIT) {
+            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale);
+        }
+        if !Self::deferred_hash_rows_fit(&tx, collection, row_schema)? {
+            return Ok(None);
+        }
+        let documents = self.scan_documents_from_tx(&tx, collection, row_schema)?;
+        if u64::try_from(documents.len()).ok() != Some(current_rows) {
+            return Ok(None);
+        }
+
+        // A small current table can still own a large number of old hashes
+        // after deletes. Switch to stale coverage without rebuilding those keys.
+        let limit = PROJECTION_OUTPUT_WRITE_BATCH_SIZE + 1;
+        let scan = |prefix: Vec<u8>| {
+            let query = Query::new().prefix(prefix.into()).limit(limit);
+            collect_scan(tx.scan(&query).map_err(CassieError::from)?)
+        };
+        let stored_rows = scan(Self::row_hash_prefix(collection))?;
+        let stored_ranges = scan(Self::range_hash_prefix(collection))?;
+        if stored_rows.len() + stored_ranges.len() >= limit {
+            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale);
+        }
+
+        let generation = Self::load_collection_generation_from_tx(&tx, collection)?;
+        let hashes = ComputedHashes::from_documents(collection, row_schema, generation, documents);
+        let changes = self.hash_changes(collection, &hashes, stored_rows, stored_ranges);
+        if changes.len() >= limit {
+            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale);
+        }
+        check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
+        self.publish_buffered_hashes_in_tx(
+            tx,
+            collection,
+            finish,
+            HashPublication::Eager {
+                contents: (&hashes.rows, &hashes.ranges),
+                root: &hashes.root,
+                changes: &changes,
+            },
+        )
+    }
+
+    fn deferred_hash_rows_fit(
+        tx: &AdapterTransaction,
+        collection: &str,
+        row_schema: &RowSchema,
+    ) -> Result<bool, CassieError> {
+        let column_store = Self::load_collection_metadata_from_tx(tx, collection)?
+            .is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage());
+        let limit = usize::from(EAGER_HASH_REBUILD_ROW_LIMIT) + 1;
+        let prefix_fits = |prefix: Vec<u8>| {
+            let query = Query::new().prefix(prefix.into()).limit(limit);
+            tx.try_fold_scan::<_, CassieError>(&query, 0, |count, _, _| {
+                Ok(ControlFlow::Continue(count + 1))
+            })
+            .map(|count| count < limit)
+        };
+        if column_store {
+            Self::reject_row_store_keys_for_column_authority(tx, collection, row_schema)?;
+            prefix_fits(Self::column_store_row_prefix(row_schema.relation_id))
+        } else {
+            Ok(prefix_fits(Self::row_prefix(row_schema.relation_id))?
+                && prefix_fits(Self::doc_prefix(collection))?)
+        }
     }
 
     fn has_stored_root(&self, collection: &str) -> Result<bool, CassieError> {
@@ -242,24 +344,44 @@ impl Midge {
         Ok(())
     }
 
+    fn hash_changes<'a>(
+        &self,
+        collection: &str,
+        hashes: &'a ComputedHashes,
+        stored_rows: Vec<RawStorageEntry>,
+        stored_ranges: Vec<RawStorageEntry>,
+    ) -> HashChanges<'a> {
+        let mut obsolete_keys = Vec::new();
+        let rows = self.changed_row_hashes(collection, hashes, stored_rows, &mut obsolete_keys);
+        let ranges = self.changed_range_hashes(
+            collection,
+            &hashes.ranges,
+            stored_ranges,
+            &mut obsolete_keys,
+        );
+        HashChanges {
+            obsolete_keys,
+            rows,
+            ranges,
+        }
+    }
+
     /// The row hashes that storage does not hold yet. Keys of rows outside
     /// `live_ids` are added to `obsolete_keys`.
     fn changed_row_hashes<'a>(
         &self,
         collection: &str,
-        records: &'a [RowHashRecord],
-        live_ids: &BTreeSet<String>,
+        hashes: &'a ComputedHashes,
+        entries: Vec<RawStorageEntry>,
         obsolete_keys: &mut Vec<Vec<u8>>,
-    ) -> Result<Vec<&'a RowHashRecord>, CassieError> {
+    ) -> Vec<&'a RowHashRecord> {
         let keep_current = self.keeps_current_hashes();
         let mut stored = HashMap::new();
-        for (key, value) in
-            self.raw_scan_prefix_for_collection(collection, &Self::row_hash_prefix(collection))?
-        {
+        for (key, value) in entries {
             let Some(row_id) = row_record::row_id(collection, &key) else {
                 continue;
             };
-            if !live_ids.contains(row_id) {
+            if !hashes.live_ids.contains(row_id) {
                 obsolete_keys.push(key);
             } else if keep_current {
                 if let Some(record) = row_record::decode(collection, row_id, &value) {
@@ -267,14 +389,15 @@ impl Midge {
                 }
             }
         }
-        Ok(records
+        hashes
+            .rows
             .iter()
             .filter(|record| {
                 !stored
                     .get(&record.row_id)
                     .is_some_and(|stored| is_same_row_hash(stored, record))
             })
-            .collect())
+            .collect()
     }
 
     /// The range hashes that storage does not hold yet. Keys of ranges that
@@ -283,13 +406,11 @@ impl Midge {
         &self,
         collection: &str,
         ranges: &'a [RangeHashRecord],
+        entries: Vec<RawStorageEntry>,
         obsolete_keys: &mut Vec<Vec<u8>>,
-    ) -> Result<Vec<&'a RangeHashRecord>, CassieError> {
+    ) -> Vec<&'a RangeHashRecord> {
         let keep_current = self.keeps_current_hashes();
-        let mut stored = self
-            .raw_scan_prefix_for_collection(collection, &Self::range_hash_prefix(collection))?
-            .into_iter()
-            .collect::<HashMap<_, _>>();
+        let mut stored = entries.into_iter().collect::<HashMap<_, _>>();
         let mut changed = Vec::new();
         for range in ranges {
             let value = stored.remove(&Self::range_hash_key(collection, range.range_id));
@@ -300,7 +421,7 @@ impl Midge {
             }
         }
         obsolete_keys.extend(stored.into_keys());
-        Ok(changed)
+        changed
     }
 
     /// A staged schema change can hold newer hashes than a scan returns, so
@@ -376,7 +497,7 @@ impl Midge {
                 .max(0)
                 .unsigned_abs()
         };
-        if current_rows <= EAGER_HASH_REBUILD_ROW_LIMIT {
+        if current_rows <= u64::from(EAGER_HASH_REBUILD_ROW_LIMIT) {
             return self
                 .rebuild_projection_hashes_with_finish(
                     collection,

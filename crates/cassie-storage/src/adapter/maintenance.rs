@@ -3,6 +3,7 @@ use std::cell::Cell;
 use serde::{Deserialize, Serialize};
 
 mod column_debt;
+mod deferred_hash;
 mod hash_debt;
 pub(super) use column_debt::ColumnChanges;
 pub(super) use hash_debt::ObservedHashDebt;
@@ -673,6 +674,23 @@ impl Midge {
         replayable_relation: Option<u64>,
     ) -> Result<(), CassieError> {
         let generation = self.collection_generation(collection)?;
+        let column_batches =
+            self.refresh_column_maintenance_after_commit(collection, generation, changed_ids);
+        let projection_hashes = self.complete_projection_hash_maintenance_inner(
+            collection,
+            generation,
+            row_delta,
+            HashFinish::Acknowledged(replayable_relation),
+        );
+        column_batches.and(projection_hashes)
+    }
+
+    fn refresh_column_maintenance_after_commit(
+        &self,
+        collection: &str,
+        generation: u64,
+        changed_ids: &[String],
+    ) -> Result<(), CassieError> {
         if self
             .collection_uses_column_store(collection)
             .unwrap_or(false)
@@ -681,15 +699,7 @@ impl Midge {
             // refresh only costs skipped segments, never correctness.
             let _ = self.refresh_column_store_summaries(collection, Some(changed_ids));
         }
-        let column_batches =
-            self.complete_column_batch_maintenance(collection, generation, Some(changed_ids));
-        let projection_hashes = self.complete_projection_hash_maintenance_inner(
-            collection,
-            generation,
-            row_delta,
-            HashFinish::Acknowledged(replayable_relation),
-        );
-        column_batches.and(projection_hashes)
+        self.complete_column_batch_maintenance(collection, generation, Some(changed_ids))
     }
 
     ///

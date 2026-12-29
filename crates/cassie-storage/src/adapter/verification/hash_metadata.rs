@@ -6,8 +6,8 @@ use crate::adapter::native_metrics::HashCommitStage;
 use crate::adapter::transactions::HashStageTransaction;
 
 use super::{
-    hash_algorithm_metadata, BufferedHashFinish, CassieError, HashDebtCleanup, HashRefreshError,
-    Midge, ProjectionMeta, RangeHashRecord, RootHashRecord, RowHashRecord,
+    hash_algorithm_metadata, AdapterTransaction, BufferedHashFinish, CassieError, HashDebtCleanup,
+    HashRefreshError, Midge, ProjectionMeta, RangeHashRecord, RootHashRecord, RowHashRecord,
 };
 
 #[cfg(feature = "storage-test-hooks")]
@@ -210,6 +210,16 @@ impl Midge {
         publication: HashPublication<'_>,
     ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         let tx = self.begin_data_rw_tx_for(collection)?;
+        self.publish_buffered_hashes_in_tx(tx, collection, finish, publication)
+    }
+
+    pub(super) fn publish_buffered_hashes_in_tx(
+        &self,
+        tx: AdapterTransaction,
+        collection: &str,
+        finish: &BufferedHashFinish,
+        publication: HashPublication<'_>,
+    ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         if !tx.publishes_natively() {
             return Ok(None);
         }

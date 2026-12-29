@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 
 use super::{Cassie, CassieSession, QueryStatement, SessionTransactionStatus};
 use crate::catalog::{is_temporary_schema, parse_name, ParsedName};
-use crate::sql::ast::TemporaryTableEnd;
+use crate::sql::ast::{ParsedStatement, TemporaryTableEnd};
 use cassie_runtime::CassieError;
 
 #[cfg(test)]
@@ -140,15 +140,15 @@ impl Cassie {
     pub(super) fn with_temporary_tables<T>(
         &self,
         session: &CassieSession,
-        statement: &QueryStatement,
-        run: impl FnOnce() -> Result<T, CassieError>,
+        parsed: ParsedStatement,
+        run: impl FnOnce(ParsedStatement) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
         #[cfg(test)]
-        tests::inspect(statement);
+        tests::inspect(&parsed.statement);
         let Some(tables) = session.temporary.get() else {
-            return run();
+            return run(parsed);
         };
-        let created = match statement {
+        let created = match &parsed.statement {
             QueryStatement::CreateTable(create) => create.temporary.map(|end| {
                 tables.used.store(true, Ordering::Release);
                 let name = create.table.parsed_name().map(|name| match name {
@@ -161,13 +161,14 @@ impl Cassie {
             _ => None,
         };
         if !tables.is_used() {
-            return run();
+            return run(parsed);
         }
         let before = created
             .as_ref()
             .and_then(|(name, _)| self.temporary_identity(session, tables, name));
         let (running, outermost) = Running::enter(tables);
-        let result = run();
+        let writes = !reads_only(&parsed.statement);
+        let result = run(parsed);
         if result.is_ok() {
             if let Some((name, end)) = created.filter(|_| before.is_none()) {
                 if let Some(identity) = self.temporary_identity(session, tables, &name) {
@@ -177,7 +178,7 @@ impl Cassie {
                 }
             }
         }
-        if !reads_only(statement) {
+        if writes {
             tables.touched.store(true, Ordering::Release);
         }
         drop(running);

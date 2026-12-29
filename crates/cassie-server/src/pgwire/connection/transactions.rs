@@ -11,7 +11,7 @@ use super::result_frames::OwnedFrameStorage;
 use super::state::SessionState;
 #[cfg(test)]
 use crate::app::SessionTransactionStatus;
-use crate::app::{Cassie, CassieSession};
+use crate::app::{Cassie, CassieSession, PreflightStatement};
 use crate::runtime::{PgwireBackendRegistration, PgwireQueryCancellationGuard, RuntimeState};
 use crate::sql::ast::{ParsedStatement, QueryStatement, StatementFamily};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -307,7 +307,7 @@ pub(super) fn eligible(
 
 /// The statements of a message. One that names what an earlier schema statement of
 /// the message may still create keeps its error until its turn comes.
-pub(super) type MessageStatements = Vec<Result<ParsedStatement, CassieError>>;
+pub(super) type MessageStatements = Vec<Result<PreflightStatement, CassieError>>;
 
 pub(super) fn preflight(
     cassie: &crate::app::Cassie,
@@ -319,16 +319,23 @@ pub(super) fn preflight(
     let mut parsed = MessageStatements::with_capacity(statements.len());
     let mut changes_schema = false;
     for (sql, offset) in statements.iter().zip(character_offsets) {
-        let statement = cassie
-            .parse_statement_for_session(Some(session), sql)
-            .map_err(|mut error| {
-                if let CassieError::Diagnostic(diagnostic) = &mut error {
-                    if let Some(position) = &mut diagnostic.position {
-                        *position += offset;
-                    }
+        // Keep the batch path separately owned. A batch may invalidate its
+        // earlier cache entries before it reaches its last statement.
+        let statement = if statements.len() == 1 {
+            cassie.preflight_statement_for_session(session, sql)
+        } else {
+            cassie
+                .parse_statement_for_session(Some(session), sql)
+                .map(Into::into)
+        };
+        let statement = statement.map_err(|mut error| {
+            if let CassieError::Diagnostic(diagnostic) = &mut error {
+                if let Some(position) = &mut diagnostic.position {
+                    *position += offset;
                 }
-                error
-            });
+            }
+            error
+        });
         match statement {
             Err(error) if !changes_schema || !names_missing_object(&error) => return Err(error),
             Ok(statement)

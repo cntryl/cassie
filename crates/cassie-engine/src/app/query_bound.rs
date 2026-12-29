@@ -191,9 +191,8 @@ impl Cassie {
         if session.is_statement_transaction()
             && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
         {
-            let statement = parsed.statement.clone();
             return self
-                .with_temporary_tables(session, &statement, || {
+                .with_temporary_tables(session, parsed, |parsed| {
                     self.execute_serialized_implicit_ddl_for_operation(
                         session,
                         parsed,
@@ -246,8 +245,7 @@ impl Cassie {
     ) -> Result<PreparedPortalOutput, CassieError> {
         #[cfg(test)]
         super::temporary_tables::tests::observe(&parsed.statement);
-        let statement = parsed.statement.clone();
-        self.with_temporary_tables(session, &statement, || {
+        self.with_temporary_tables(session, parsed, |parsed| {
             self.execute_bound_statement_in_session(
                 session,
                 parsed,

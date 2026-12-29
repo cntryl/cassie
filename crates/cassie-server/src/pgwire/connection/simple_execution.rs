@@ -79,6 +79,7 @@ pub(super) async fn run_batch(
         let parsed = parsed.or_else(|error| {
             cassie
                 .parse_statement_for_session(Some(session), &statement)
+                .map(Into::into)
                 .map_err(|_| error)
         });
         operation = session.with_new_wire_operation();
@@ -153,8 +154,8 @@ async fn report_parse_error(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    parsed: Result<ParsedStatement, CassieError>,
-) -> Result<Option<ParsedStatement>, ()> {
+    parsed: Result<crate::app::PreflightStatement, CassieError>,
+) -> Result<Option<crate::app::PreflightStatement>, ()> {
     match parsed {
         Ok(parsed) => Ok(Some(parsed)),
         Err(error) => {
@@ -634,6 +635,9 @@ pub(super) fn statement_notice(
     parsed: &ParsedStatement,
     standalone: bool,
 ) -> Option<WireNotice> {
+    if matches!(parsed.statement, QueryStatement::Select(_)) {
+        return None;
+    }
     #[cfg(test)]
     NOTICE_CHECKS.set(NOTICE_CHECKS.get() + 1);
     missing_relation_notice(cassie, session, parsed)

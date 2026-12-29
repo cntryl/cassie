@@ -59,7 +59,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -1203,7 +1202,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -1247,13 +1245,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.11.2"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12fc3814f6c126fd6a2b43e2bf382eb9a86ee63f8edc57aea5990079f89b8fb3"
+checksum = "1a0dfb44702e951ada9930c5087c272fa93e09e1972d5218c86f541d1ac9d3ad"
 dependencies = [
  "arc-swap",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "cntryl-midge-durability",
  "cntryl-midge-storage",
@@ -1266,11 +1263,13 @@ dependencies = [
  "libc",
  "opentelemetry",
  "parking_lot 0.13.0",
+ "rand 0.10.4",
  "serde",
  "serde_json",
  "sha2",
  "sysinfo",
  "tempfile",
+ "time",
  "tracing",
  "uuid",
  "winapi",
@@ -1278,9 +1277,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.11.2"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1bcb394d7a56d6602aa30081ae5aee71cdd5f4396dcf8f75197135d319e2b0"
+checksum = "4881b4caf69c7c33e10321067618ba864c5cd4c0541e28b44dafe2533c9603c3"
 dependencies = [
  "bytes",
  "crc32c",
@@ -1291,6 +1290,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "serde",
  "thiserror",
+ "time",
  "tracing",
  "winapi",
  "zstd",
@@ -1298,13 +1298,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.11.2"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62902b77f57199046b942e6d44433f6dda0c4f0f9e74c8b34b2a35930d707d4e"
+checksum = "bc8602966376fa712c3745b80229ae6860aaa9d2be0c902e3e758741ef42feb3"
 dependencies = [
  "arc-swap",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "cntryl-midge-storage",
  "cntryl-midge-table",
@@ -1319,6 +1318,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "time",
  "tracing",
  "uuid",
  "xxhash-rust",
@@ -1326,13 +1326,12 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.11.2"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f7e58c2d2e72b067f16ca0df53b99746800566236e1e4d9d938c994fd2d0800"
+checksum = "335d4f0bb529afef8bfe419027d5b40cdaff10e56dab52c380fcc0433e8f7175"
 dependencies = [
  "base64 0.23.1",
  "bytes",
- "chrono",
  "cntryl-midge-core",
  "crc32c",
  "crossbeam",
@@ -1350,6 +1349,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -1360,9 +1360,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.11.2"
+version = "0.11.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9044a5d1cd1190787be17ed584a7960118270bb9595b5aa79f08fda51df09891"
+checksum = "65eb9ce3be74f098e1ebb658a7b2d3323475baec5e210ed420f279e2a6f3acbb"
 dependencies = [
  "arc-swap",
  "bytes",

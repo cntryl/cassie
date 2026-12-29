@@ -105,9 +105,13 @@ impl OwnedExpanded {
         let mut pending = PendingFlatten { rows, memory };
         for batch in std::mem::take(&mut self.batches) {
             for row in batch {
+                #[cfg(test)]
+                tests::MOVE_CLOCKS.set(tests::MOVE_CLOCKS.get() + 1);
                 controls.check_interruption()?;
                 pending.rows.push(row);
                 observe(Progress::FlattenMove);
+                #[cfg(test)]
+                tests::MOVE_CLOCKS.set(tests::MOVE_CLOCKS.get() + 1);
                 controls.check_interruption()?;
             }
         }

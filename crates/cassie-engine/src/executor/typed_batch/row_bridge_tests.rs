@@ -11,7 +11,7 @@ use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 use cassie_runtime::CassieError;
 
 thread_local! {
-    static CLOCKS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static CLOCKS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub(super) fn record_clock() {

@@ -819,3 +819,30 @@ fn should_release_provisional_join_maps_after_a_budget_refusal() {
     drop(admitted);
     assert_eq!(sufficient.current_query_memory_bytes(), 0);
 }
+
+/// Refs #1864
+#[test]
+fn should_bound_join_output_column_clocks_without_skipping_view_checks() {
+    // Arrange
+    let controls = controls();
+    for (width, clocks) in [(3, 1), (257, 2)] {
+        let schema = (0..width)
+            .map(|column| (format!("c{column}").into(), DataType::BigInt))
+            .collect::<Vec<_>>();
+        let values = vec![vec![Value::Int64(1)]; width];
+        let input = TypedBatch::from_columns(&controls, &schema, &values, 1, None).unwrap();
+        let retained = controls.current_query_memory_bytes();
+        crate::executor::typed_batch::row_bridge_tests::CLOCKS.set(0);
+
+        // Act
+        let output = super::gather_output(&controls, &input, &input, &[0], &[Some(0)]).unwrap();
+        let observed = crate::executor::typed_batch::row_bridge_tests::CLOCKS.take();
+
+        // Assert
+        assert_eq!(output.schema().len(), width * 2);
+        // Both column loops, one check per view, and the two from_views boundaries.
+        assert_eq!(observed, clocks * 2 + width * 2 + 2);
+        drop(output);
+        assert_eq!(controls.current_query_memory_bytes(), retained);
+    }
+}

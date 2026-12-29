@@ -72,6 +72,12 @@ impl TypedBatch {
             })
     }
 
+    /// The charge still borrowed by a qualified view after dropping the
+    /// original batch's name and column directories.
+    pub(crate) fn retained_column_bytes(&self, finished_bytes: usize) -> usize {
+        finished_bytes - self.schema.accounted_bytes() - self.columns.accounted_bytes()
+    }
+
     pub(crate) fn from_columns(
         controls: &QueryExecutionControls,
         schema: &[(ColumnName, DataType)],

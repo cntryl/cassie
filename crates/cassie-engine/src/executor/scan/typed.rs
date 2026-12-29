@@ -61,6 +61,18 @@ impl<'a> TypedScanStream<'a> {
                 .is_some_and(SessionRowCursor::finished_input_exhausted)
     }
 
+    /// A proven heap dimension can retain only pages returned by the lane
+    /// cursor. Report even one late fallback before the next read can reset
+    /// the field-slot cache.
+    pub(crate) fn next_dimension_page(&mut self) -> Result<(Option<TypedBatch>, bool), QueryError> {
+        conversion::check_controls(self.controls)?;
+        match self.next_lane_batch(DEFAULT_BATCH_SIZE)? {
+            LaneRead::Batch(page) => Ok((Some(page), true)),
+            LaneRead::Exhausted => Ok((None, self.finished_input_exhausted())),
+            LaneRead::Declined => Ok((self.next_document_batch(DEFAULT_BATCH_SIZE)?, false)),
+        }
+    }
+
     /// Lets a column-table source skip segments that a conjunctive filter
     /// excludes. The caller still applies the filter to every row it receives.
     pub(crate) fn set_column_pruning(

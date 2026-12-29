@@ -180,3 +180,211 @@ fn should_avoid_mandatory_refusal_telemetry_for_optional_dimension_retention() {
     assert_eq!(memory.budget_refusal_revision(), before);
     assert_eq!(cache.capacity.current_bytes(), 0);
 }
+
+/// Refs #1875
+#[test]
+fn should_reclaim_a_second_capture_at_an_exact_local_limit() {
+    // Arrange
+    let budget = 16 * 1024;
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            query_memory_budget_bytes: budget,
+            shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    let controls = runtime.query_controls(Instant::now());
+    let cache = &runtime.finished_inputs;
+    let version = (1, 2, 3, 4);
+    drop(runtime.capture_dimension(version, &controls).unwrap());
+    let mut capture = runtime.capture_dimension(version, &controls).unwrap();
+    let page = TypedBatch::from_columns(
+        &controls,
+        &[("k".into(), DataType::Int)],
+        &[vec![Value::Int64(1)]],
+        1,
+        None,
+    )
+    .unwrap();
+    assert!(capture.append(&page, &controls));
+    drop(page);
+    let directory = cache.entries.lock().unwrap();
+
+    // Act
+    let mandatory = controls
+        .reserve_query_memory(budget)
+        .expect("exact local admission");
+    drop(directory);
+    capture.publish();
+
+    // Assert
+    assert_eq!(controls.current_query_memory_bytes(), budget);
+    assert_eq!(cache.capacity.current_bytes(), 0);
+    assert_eq!(controls.request_memory().budget_refusal_revision(), 0);
+    drop(mandatory);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1875
+#[test]
+fn should_keep_the_new_owner_of_a_reclaimed_dimension_slot() {
+    // Arrange
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    runtime.install_shared_cache_reclaimer(|| false);
+    let producer = runtime.query_controls(Instant::now());
+    let cache = &runtime.finished_inputs;
+    let stale = runtime.capture_dimension((1, 2, 3, 4), &producer).unwrap();
+    let pool = runtime.shared_query_memory_for_sort_test();
+    drop(
+        pool.reserve(pool.budget())
+            .expect("retire provisional slot"),
+    );
+    let mut next = runtime.capture_dimension((1, 2, 3, 5), &producer).unwrap();
+    let page = TypedBatch::from_columns(
+        &producer,
+        &[("k".into(), DataType::Int)],
+        &[vec![Value::Int64(1)]],
+        1,
+        None,
+    )
+    .unwrap();
+    assert!(next.append(&page, &producer));
+
+    // Act
+    stale.publish();
+    drop(stale);
+    next.publish();
+    let view = cache
+        .lookup_dimension((1, 2, 3, 5), page.schema(), &producer)
+        .unwrap();
+
+    // Assert
+    assert!(view.is_some());
+    assert!(cache.capacity.current_bytes() > 0);
+    drop((next, view, page));
+    assert!(cache.try_reclaim());
+    assert_eq!(pool.current_bytes(), 0);
+}
+
+/// Refs #1875
+#[test]
+fn should_release_rejected_page_exposure_before_acquiring_the_next_page() {
+    // Arrange
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    let cache = &runtime.finished_inputs;
+    let producer = runtime.query_controls(Instant::now());
+    let consumer = runtime.query_controls(Instant::now());
+    let version = (1, 2, 3, 4);
+    let schema = [("k".into(), DataType::Int)];
+    let mut capture = runtime.capture_dimension(version, &producer).unwrap();
+    let mut bytes = 0;
+    for value in [1, 2] {
+        let page =
+            TypedBatch::from_columns(&producer, &schema, &[vec![Value::Int64(value)]], 1, None)
+                .unwrap();
+        bytes = page.finished_bytes(&producer).unwrap().0;
+        assert!(capture.append(&page, &producer));
+    }
+    capture.publish();
+    let mut input = cache
+        .lookup_dimension(version, &schema, &consumer)
+        .unwrap()
+        .unwrap();
+    let pool = runtime.shared_query_memory_for_sort_test();
+    let resident = cache.capacity.current_bytes();
+
+    // Act
+    let _ = input.page(0, &consumer).unwrap().unwrap();
+    let exposed = consumer.current_query_memory_bytes();
+    input.finish_page(0, false);
+    let rejected = consumer.current_query_memory_bytes();
+    let last = input
+        .page(1, &consumer)
+        .unwrap()
+        .unwrap()
+        .value(0, 0)
+        .unwrap();
+    input.finish_page(1, true);
+    let surviving = consumer.current_query_memory_bytes();
+    cache.try_reclaim();
+
+    // Assert
+    assert_eq!(exposed, bytes);
+    assert_eq!(rejected, 0);
+    assert_eq!(last, Value::Int64(2));
+    assert!((1..bytes).contains(&surviving));
+    assert_eq!(pool.current_bytes(), resident);
+    drop(input);
+    assert_eq!(pool.current_bytes(), 0);
+    assert_eq!(consumer.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1875
+#[test]
+fn should_hold_surviving_dimension_pages_through_concat_refusal() {
+    // Arrange
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+            query_memory_budget_bytes: 16 * 1024,
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    let producer = runtime.query_controls(Instant::now());
+    let reader = runtime.query_controls(Instant::now());
+    let cache = &runtime.finished_inputs;
+    let version = (1, 2, 3, 4);
+    let schema = [("k".into(), DataType::Int)];
+    let mut capture = runtime.capture_dimension(version, &producer).unwrap();
+    for value in [1, 2] {
+        let page =
+            TypedBatch::from_columns(&producer, &schema, &[vec![Value::Int64(value)]], 1, None)
+                .unwrap();
+        assert!(capture.append(&page, &producer));
+    }
+    capture.publish();
+    let mut input = cache
+        .lookup_dimension(version, &schema, &reader)
+        .unwrap()
+        .unwrap();
+    let mut parts = Vec::new();
+    for index in 0..2 {
+        let page = input.page(index, &reader).unwrap().unwrap();
+        parts.push(page.renamed(&reader, vec!["k".to_owned()]).unwrap());
+        input.finish_page(index, true);
+    }
+    let memory = reader.request_memory();
+    let held = memory
+        .reserve(memory.budget() - memory.current_bytes())
+        .unwrap();
+    let resident = cache.capacity.current_bytes();
+
+    // Act
+    let refused = TypedBatch::concat_dimension(&reader, &schema, &parts);
+    cache.try_reclaim();
+
+    // Assert
+    assert!(matches!(
+        refused.map_err(CassieError::from),
+        Err(CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(cache.capacity.current_bytes(), resident);
+    assert_eq!(reader.current_query_memory_bytes(), memory.budget());
+    drop((held, parts, input));
+    assert_eq!(cache.capacity.current_bytes(), 0);
+    assert_eq!(reader.current_query_memory_bytes(), 0);
+}

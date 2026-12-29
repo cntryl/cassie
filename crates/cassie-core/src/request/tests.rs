@@ -349,6 +349,86 @@ fn should_observe_request_headroom_without_mutating_any_tracker() {
     drop(own);
 }
 
+/// Refs #1875
+#[test]
+fn should_admit_optional_owners_without_reclaiming_or_recording_a_refusal() {
+    // Arrange
+    use super::MemoryDenialObservation;
+    use std::sync::Arc;
+
+    let shared = RequestMemory::new(10);
+    let request = RequestMemory::with_shared_budget(20, &shared);
+    let denied = Arc::new(MemoryDenialObservation::default());
+    request.observe_denials(&denied);
+    shared.install_pressure_reclaimer(|| panic!("optional claim must bypass reclamation"));
+    let existing = shared.reserve(6).expect("prior claim");
+
+    // Act
+    let refused = request.reserve_optional(5);
+    let exact = request.reserve_optional(4).expect("exact admission");
+    let peak = request.peak_bytes();
+
+    // Assert
+    assert!(refused.is_none());
+    assert_eq!(request.budget_refusal_revision(), 0);
+    assert!(denied.snapshot().is_none());
+    assert_eq!(peak, 4);
+    assert_eq!(shared.current_bytes(), 10);
+    drop((existing, exact));
+    assert_eq!(shared.current_bytes(), 0);
+}
+
+/// Refs #1875
+#[test]
+fn should_reclaim_the_optional_owner_alongside_a_prepared_input() {
+    // Arrange
+    use std::sync::{Arc, Mutex};
+
+    let request = RequestMemory::new(10);
+    let first = Arc::new(Mutex::new(Some(request.reserve(4).unwrap())));
+    let second = Arc::new(Mutex::new(Some(request.reserve(5).unwrap())));
+    let a = Arc::downgrade(&first);
+    let b = Arc::downgrade(&second);
+    request.install_pressure_reclaimer(move || {
+        a.upgrade()
+            .is_some_and(|slot| slot.try_lock().unwrap().take().is_some())
+    });
+    request.install_optional_reclaimer(move |_| {
+        b.upgrade()
+            .is_some_and(|slot| slot.try_lock().unwrap().take().is_some())
+    });
+
+    // Act
+    let admitted = request.reserve(10).expect("both reclaimed");
+
+    // Assert
+    assert_eq!(request.current_bytes(), admitted.bytes());
+    assert!(first.lock().unwrap().is_none());
+    assert!(second.lock().unwrap().is_none());
+    assert_eq!(request.budget_refusal_revision(), 0);
+}
+
+/// Refs #1875
+#[test]
+fn should_shrink_local_page_exposure_without_retiring_shared_backing() {
+    // Arrange
+    let shared = RequestMemory::new(10);
+    let producer = RequestMemory::with_shared_budget(10, &shared);
+    let consumer = RequestMemory::with_shared_budget(10, &shared);
+    let owner = producer.reserve(10).unwrap();
+    let mut page = consumer.reserve_shared_exposure(&owner).unwrap().unwrap();
+
+    // Act
+    page.shrink_to(4);
+
+    // Assert
+    assert_eq!(consumer.current_bytes(), 4);
+    assert_eq!(shared.current_bytes(), 10);
+    drop((page, owner));
+    assert_eq!(consumer.current_bytes(), 0);
+    assert_eq!(shared.current_bytes(), 0);
+}
+
 /// Refs #1864
 #[test]
 fn should_reject_overflow_in_an_ancestor_headroom_check() {

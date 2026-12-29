@@ -20,6 +20,18 @@ statement; bind and authorize each statement at its turn against current state.
 The existing Midge mutation stage remains the sole transaction storage owner.
 READ COMMITTED is supported; unsupported isolation remains rejected.
 
+For one statement, Simple Query preflight may share the immutable parsed
+statement from the existing bounded statement cache through classification
+and dispatch. The worker independently resolves the SQL in its current type
+context after admission. Preflight holds no execution authority and its view
+ends with the message. Batches keep their own parses, including errors deferred
+until a preceding statement creates a name.
+
+Temporary-table handling reads creation details and the read-only classification
+before handing the parsed statement to execution. This preserves the distinction
+between a plain SELECT and a SELECT with a CTE for transaction cleanup. SELECT
+has no statement notice in either protocol.
+
 | Operation | Selected boundary |
 | --- | --- |
 | Supported reads and DML | One implicit transaction per Simple Query or extended segment through Sync. |

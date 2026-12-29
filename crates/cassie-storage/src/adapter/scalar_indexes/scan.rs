@@ -29,11 +29,11 @@ fn id_hit<E: From<CassieError>>(
     index: &IndexMeta,
     key: &[u8],
     raw_value: &[u8],
-    visit: &mut impl FnMut(String) -> Result<bool, E>,
+    visit: &mut impl FnMut(&str) -> Result<bool, E>,
 ) -> Result<bool, E> {
     let _memory =
         controls.reserve_query_memory(scalar_index_hit_variable_bytes(key, raw_value)?)?;
-    let id = decode_scalar_index_id(index, key)?;
+    let id = decode_scalar_index_id_ref(index, key)?;
     if !raw_value.is_empty() && !integer_covering_fields(raw_value) {
         decode_covering_fields(raw_value)?;
     }
@@ -126,7 +126,9 @@ impl Midge {
         mut visit: impl FnMut(String) -> Result<bool, E>,
     ) -> Result<(), E> {
         self.visit_scalar_entries(index, request, None, controls, |index, key, raw_value| {
-            id_hit(controls, index, key, raw_value, &mut visit)
+            id_hit(controls, index, key, raw_value, &mut |id| {
+                visit(id.to_owned())
+            })
         })
     }
 
@@ -218,6 +220,45 @@ impl Midge {
         self.visit_prepared_scalar_index_ids_with_staged(prepared, request, None, controls, visit)
     }
 
+    /// The prepared, unstaged path for one integer equality component. The
+    /// callback borrows the current entry's ID only while its lease is held.
+    ///
+    /// # Errors
+    /// Returns the same read, request-control, decode and visitor errors as
+    /// [`Self::visit_prepared_scalar_index_ids`].
+    #[doc(hidden)]
+    pub fn visit_prepared_scalar_integer_ids<E: From<CassieError>>(
+        &self,
+        prepared: &PreparedScalarIndexScan,
+        value: i64,
+        controls: &StorageRequestContext<'_>,
+        mut visit: impl FnMut(&str) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        check_controls(controls)?;
+        let tx = self.begin_database_readonly_tx(&prepared.database)?;
+        let index = &prepared.index;
+        let request = || ScalarIndexScanRequest {
+            equality_prefix: vec![value.into()],
+            ..ScalarIndexScanRequest::default()
+        };
+        let visitor = |index: &IndexMeta, key: &[u8], raw_value: &[u8]| {
+            id_hit(controls, index, key, raw_value, &mut visit)
+        };
+        if tx.heap_snapshot().is_none() || tx.checkpoint_storage().is_some() {
+            return self.scan_resolved_entries(&tx, index, &request(), controls, visitor);
+        }
+        let (relation, id) = Self::scalar_index_storage_ids(index)?;
+        let key = probe_cache::integer_key(relation, id, value);
+        self.scan_with_key(
+            &tx,
+            index,
+            controls,
+            Some((relation, &key)),
+            || Self::scalar_index_query(index, &request()),
+            visitor,
+        )
+    }
+
     /// As [`Self::visit_prepared_scalar_index_ids`], with the rows a
     /// transaction has staged in place of the stored versions of them.
     ///
@@ -236,7 +277,9 @@ impl Midge {
         let tx = self.begin_database_readonly_tx(&prepared.database)?;
         let index = &prepared.index;
         let visit = |index: &IndexMeta, key: &[u8], raw_value: &[u8]| {
-            id_hit(controls, index, key, raw_value, &mut visit)
+            id_hit(controls, index, key, raw_value, &mut |id| {
+                visit(id.to_owned())
+            })
         };
         match staged {
             Some(staged) => self.scan_staged_entries(&tx, index, request, staged, controls, visit),
@@ -306,15 +349,31 @@ impl Midge {
         request: &ScalarIndexScanRequest,
         controls: &StorageRequestContext<'_>,
         probe: Option<&ProbeKey>,
+        visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        self.scan_with_key(
+            tx,
+            index,
+            controls,
+            probe.map(|probe| (probe.relation, probe.key.as_slice())),
+            || Self::scalar_index_query(index, request),
+            visit,
+        )
+    }
+
+    fn scan_with_key<E: From<CassieError>>(
+        &self,
+        tx: &crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        controls: &StorageRequestContext<'_>,
+        probe: Option<(u64, &[u8])>,
+        query: impl FnOnce() -> Result<Query, CassieError>,
         mut visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
         let snapshot = tx.heap_snapshot();
-        if let (Some((epochs, epoch)), Some(probe)) = (snapshot, probe) {
+        if let (Some((epochs, epoch)), Some((relation, key))) = (snapshot, probe) {
             check_controls(controls)?;
-            if let Some(recorded) =
-                self.index_probe_cache
-                    .lookup(epochs, probe.relation, &probe.key, epoch)
-            {
+            if let Some(recorded) = self.index_probe_cache.lookup(epochs, relation, key, epoch) {
                 let mut visited = 0_usize;
                 probe_cache::replay(&recorded, |key, raw_value| {
                     self.visit_entry(controls, &mut visited, index, key, raw_value, &mut visit)
@@ -325,7 +384,7 @@ impl Midge {
                 return Ok(());
             }
         }
-        let query = Self::scalar_index_query(index, request)?;
+        let query = query()?;
         check_controls(controls)?;
         let mut recorder = probe.map(|_| probe_cache::Recorder::default());
         let mut complete = true;
@@ -341,14 +400,14 @@ impl Midge {
         })
         .map_err(Folded::into_error)?;
         check_controls(controls)?;
-        if let (true, Some((epochs, epoch)), Some(probe), Some(recorded)) = (
+        if let (true, Some((epochs, epoch)), Some((relation, key)), Some(recorded)) = (
             complete,
             snapshot,
             probe,
             recorder.and_then(probe_cache::Recorder::finish),
         ) {
             self.index_probe_cache
-                .fill(epochs, probe.relation, &probe.key, epoch, &recorded);
+                .fill(epochs, relation, key, epoch, &recorded);
         }
         Ok(())
     }
@@ -470,7 +529,14 @@ impl ScanKeys {
 }
 
 pub(super) fn decode_scalar_index_id(index: &IndexMeta, key: &[u8]) -> Result<String, CassieError> {
-    key_encoding::utf8_last_component(key)
+    decode_scalar_index_id_ref(index, key).map(ToOwned::to_owned)
+}
+
+fn decode_scalar_index_id_ref<'a>(
+    index: &IndexMeta,
+    key: &'a [u8],
+) -> Result<&'a str, CassieError> {
+    key_encoding::utf8_last_component_ref(key)
         .ok_or_else(|| CassieError::Parse(format!("invalid scalar index key for '{}'", index.name)))
 }
 

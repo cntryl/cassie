@@ -6,6 +6,112 @@ use super::Value;
 
 thread_local! {
     static QUALIFICATIONS: Cell<usize> = const { Cell::new(0) };
+    static OWNED_REQUESTS: Cell<usize> = const { Cell::new(0) };
+    static OWNED_IDS: Cell<usize> = const { Cell::new(0) };
+    static ALIAS_BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn owned_request() {
+    OWNED_REQUESTS.set(OWNED_REQUESTS.get() + 1);
+}
+
+pub(super) fn owned_id() {
+    OWNED_IDS.set(OWNED_IDS.get() + 1);
+}
+
+pub(super) fn alias_build() {
+    ALIAS_BUILDS.set(ALIAS_BUILDS.get() + 1);
+}
+
+fn work() -> (usize, usize, usize) {
+    (OWNED_REQUESTS.take(), OWNED_IDS.take(), ALIAS_BUILDS.take())
+}
+
+/// Refs #1864
+#[test]
+fn should_reuse_borrowed_id_visits_with_one_terminal_shape_per_execution() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.runtime.snapshot().read_paths;
+    work();
+
+    // Act
+    let first = cassie
+        .execute_sql(&session, REVERSE, vec![])
+        .expect("first");
+    let cold = work();
+    let second = cassie
+        .execute_sql(&session, REVERSE, vec![])
+        .expect("repeat");
+    let warm = work();
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        first.rows(),
+        &[
+            vec![Value::Int64(1), Value::String("Ada".into())],
+            vec![Value::Int64(2), Value::String("Bea".into())],
+        ]
+    );
+    assert_eq!(first.rows(), second.rows());
+    assert_eq!(after.index_seek_scans - before.index_seek_scans, 16);
+    assert_eq!(cold, (0, 0, 1));
+    assert_eq!(warm, (0, 0, 1));
+}
+
+/// Refs #1864
+#[test]
+fn should_share_a_wide_terminal_lookup_for_projected_aliases() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE wide_labels (k INT, a INT, b TEXT, c INT, d TEXT, e INT, f TEXT)",
+        "CREATE INDEX wide_labels_k ON wide_labels (k)",
+        "INSERT INTO wide_labels VALUES (101, 3, 'x', 2, 'y', 1, NULL), (101, 1, NULL, 2, 'z', 3, 'late')",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).unwrap();
+    }
+    let sql = "SELECT DISTINCT t.f AS tail, t.k, t.b, t.a, t.c, t.d, t.e
+        FROM chain_users AS u JOIN chain_memberships AS m ON m.user_id = u.id
+        JOIN chain_group_roles AS g ON g.group_id = m.group_id
+        JOIN chain_grants AS a ON a.role_id = g.role_id
+        JOIN chain_permissions AS p ON p.id = a.permission_id
+        JOIN wide_labels AS t ON t.k = p.id
+        WHERE u.id = 1 ORDER BY t.a";
+    work();
+
+    // Act
+    let result = cassie
+        .execute_sql(&session, sql, vec![])
+        .expect("wide join");
+    let (_, _, aliases) = work();
+
+    // Assert
+    assert_eq!(aliases, 1);
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![
+                Value::String("late".into()),
+                Value::Int64(101),
+                Value::Null,
+                Value::Int64(1),
+                Value::Int64(2),
+                Value::String("z".into()),
+                Value::Int64(3)
+            ],
+            vec![
+                Value::Null,
+                Value::Int64(101),
+                Value::String("x".into()),
+                Value::Int64(3),
+                Value::Int64(2),
+                Value::String("y".into()),
+                Value::Int64(1)
+            ],
+        ]
+    );
 }
 
 pub(super) fn qualified() {

@@ -11,6 +11,11 @@ use super::{
     SourceExecutionEnv, Value,
 };
 
+#[cfg(test)]
+thread_local! {
+    static TEXT_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn finish_retained_join(
     env: &SourceExecutionEnv<'_>,
     joined: JoinResult,
@@ -79,7 +84,7 @@ fn controlled_text_fields(
         .controls
         .reserve_query_memory(add(512, mul(longest_name, 32)?)?)?;
     let mut keys = HashSet::<String>::new();
-    let mut fields = Vec::new();
+    let mut fields = Vec::<String>::new();
     let mut table_bytes = 0;
     let mut key_heap = 0;
     for row in rows {
@@ -88,6 +93,12 @@ fn controlled_text_fields(
             if !matches!(value, Value::String(_) | Value::Json(_)) {
                 continue;
             }
+            // The last retained spelling is already in the canonical set.
+            if fields.last().is_some_and(|field| field == name.as_str()) {
+                continue;
+            }
+            #[cfg(test)]
+            TEXT_KEYS.set(TEXT_KEYS.get() + 1);
             let key = crate::sql::ColumnIdentifierPath::stored_row_lookup_key(name);
             if keys.contains(&key) {
                 continue;
@@ -139,4 +150,43 @@ fn chunk_rows_exact(rows: Vec<BatchRow>) -> Result<Vec<Batch>, QueryError> {
 
 fn allocation_error(error: &std::collections::TryReserveError) -> QueryError {
     CassieError::ResourceLimit(format!("unable to retain joined output: {error}")).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{controlled_text_fields, BatchRow, Value, TEXT_KEYS};
+    use crate::app::Cassie;
+    use crate::config::CassieRuntimeConfig;
+    use crate::executor::execution::source::source_execution_env;
+    use std::collections::HashMap;
+    use std::time::Instant;
+
+    /// Refs #1864
+    #[test]
+    fn should_discover_late_text_fields_without_reparsing_identical_labels() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        let controls = cassie.runtime.query_controls(Instant::now());
+        let functions = HashMap::new();
+        let env = source_execution_env(&cassie, None, &functions, &[], &controls);
+        let mut memory = controls.reserve_query_memory(0).unwrap();
+        let rows = [
+            BatchRow::new(vec![("u.a".into(), Value::Null)]),
+            BatchRow::new(vec![("u.a".into(), Value::String("late".into()))]),
+            BatchRow::new(vec![("u.a".into(), Value::String("next".into()))]),
+            BatchRow::new(vec![(r#"u."a""#.into(), Value::String("quoted".into()))]),
+            BatchRow::new(vec![("u.a".into(), Value::String("again".into()))]),
+            BatchRow::new(vec![("b".into(), Value::Json(serde_json::json!({"n": 1})))]),
+            BatchRow::new(vec![("b".into(), Value::String("different".into()))]),
+        ];
+        TEXT_KEYS.take();
+
+        // Act
+        let fields = controlled_text_fields(&env, &rows, &mut memory).unwrap();
+
+        // Assert
+        assert_eq!(fields, ["u.a", "b"]);
+        assert_eq!(TEXT_KEYS.take(), 3);
+        assert_eq!(controls.current_query_memory_bytes(), memory.bytes());
+    }
 }

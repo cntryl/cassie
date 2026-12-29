@@ -41,10 +41,10 @@ pub fn append_scalar_value(
     key: &mut Vec<u8>,
     value: &serde_json::Value,
 ) -> Result<(), crate::StorageCodecError> {
-    let mut encoder = Encoder::with_capacity(10);
     match value {
         serde_json::Value::Null => key.extend_from_slice(&[0x10, LexKey::SEPARATOR]),
         serde_json::Value::Bool(value) => {
+            let mut encoder = Encoder::with_capacity(10);
             key.push(0x20);
             encoder.encode_u8_into(u8::from(*value));
             key.extend_from_slice(encoder.as_slice());
@@ -55,10 +55,7 @@ pub fn append_scalar_value(
                 .as_i64()
                 .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
             {
-                key.push(0x30);
-                encoder.encode_i64_into(integer);
-                key.extend_from_slice(encoder.as_slice());
-                key.push(LexKey::SEPARATOR);
+                key.extend_from_slice(&scalar_integer_bytes(integer));
             } else if let Some(float) = number.as_f64() {
                 if !float.is_finite() {
                     return Err(crate::StorageCodecError::UnsupportedValue(
@@ -66,6 +63,7 @@ pub fn append_scalar_value(
                     ));
                 }
                 key.push(0x40);
+                let mut encoder = Encoder::with_capacity(10);
                 // PostgreSQL treats `-0` and `0` as equal.
                 encoder.encode_f64_into(if float == 0.0 { 0.0 } else { float });
                 key.extend_from_slice(encoder.as_slice());
@@ -90,6 +88,17 @@ pub fn append_scalar_value(
         }
     }
     Ok(())
+}
+
+/// The fixed integer component in the published `LexKey` 0.1.1 encoding.
+/// The sign bit flips before big-endian serialization. Both the ordinary
+/// scalar key and a prepared equality probe use this exact component.
+pub(crate) fn scalar_integer_bytes(value: i64) -> [u8; 10] {
+    let mut bytes = [0; 10];
+    bytes[0] = 0x30;
+    bytes[1..9].copy_from_slice(&(value.cast_unsigned() ^ (1_u64 << 63)).to_be_bytes());
+    bytes[9] = LexKey::SEPARATOR;
+    bytes
 }
 
 fn append_json_composite(

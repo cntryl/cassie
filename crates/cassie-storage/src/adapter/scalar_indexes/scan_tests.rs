@@ -349,3 +349,72 @@ fn should_stop_an_index_visit_where_its_visitor_decides() {
     assert_eq!(failed, ["a"]);
     assert_eq!(error, VisitorStop("a".to_owned()));
 }
+
+/// Refs #1864
+#[test]
+fn should_validate_borrowed_index_ids_only_after_the_full_hit_is_admitted() {
+    // Arrange
+    let (midge, index) = fixture();
+    let mut entry = key(&index, "r");
+    let id = entry.len() - 2;
+    entry[id] = 0xff;
+    let record = b"SIC1\x01\x01\xff\x03\x00\x00\x00\x00\x00\x00\x00\x00";
+    midge.raw_put(StorageFamily::Data, &entry, record).unwrap();
+    let charge = scalar_index_hit_variable_bytes(&entry, record).unwrap();
+    let short = TestRequest::with_budget(charge - 1);
+    let exact = TestRequest::with_budget(charge);
+    let prepared = midge.prepare_scalar_index_scan(&index).unwrap();
+    let check = |owner: &TestRequest| {
+        midge.visit_prepared_scalar_integer_ids(&prepared, 7, &owner.context(), |_| {
+            panic!("an invalid hit cannot reach the callback")
+        })
+    };
+
+    // Act
+    let denied: Result<(), CassieError> = check(&short);
+    let invalid: Result<(), CassieError> = check(&exact);
+
+    // Assert
+    assert!(matches!(denied, Err(CassieError::ResourceLimit(_))));
+    assert!(
+        matches!(invalid, Err(CassieError::Parse(message)) if message.contains("invalid scalar index key"))
+    );
+    assert_eq!(midge.index_probe_cache_metrics().fills, 0);
+    assert_eq!(short.current_query_memory_bytes(), 0);
+    assert_eq!(exact.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1864
+#[test]
+fn should_enforce_controlled_cancellation_during_a_borrowed_index_replay() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let (midge, index) = fixture();
+    for id in ["a", "b"] {
+        midge
+            .raw_put(StorageFamily::Data, &key(&index, id), b"")
+            .unwrap();
+    }
+    let request = TestRequest::default();
+    let prepared = midge.prepare_scalar_index_scan(&index).unwrap();
+    midge
+        .visit_prepared_scalar_integer_ids(&prepared, 7, &request.context(), |_| {
+            Ok::<_, CassieError>(true)
+        })
+        .unwrap();
+    let mut ids = Vec::new();
+    set_query_scan_cancellation_after_entries(Some(2));
+
+    // Act
+    let canceled =
+        midge.visit_prepared_scalar_integer_ids(&prepared, 7, &request.context(), |id| {
+            ids.push(id.to_owned());
+            Ok::<_, CassieError>(true)
+        });
+
+    // Assert
+    assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+    assert_eq!(ids, ["a"]);
+    assert_eq!(midge.index_probe_cache_metrics().hits, 1);
+    assert_eq!(request.current_query_memory_bytes(), 0);
+}

@@ -30,6 +30,18 @@ pub(super) struct ProbeKey {
     pub(super) key: Vec<u8>,
 }
 
+/// The ordinary payload namespace for exactly one i64 equality component,
+/// without bounds, reversal or a request limit.
+pub(super) fn integer_key(relation: u64, index: u64, value: i64) -> [u8; 39] {
+    let mut key = [0; 39];
+    key[1..9].copy_from_slice(&relation.to_be_bytes());
+    key[9..17].copy_from_slice(&index.to_be_bytes());
+    key[17..21].copy_from_slice(&1_u32.to_be_bytes());
+    key[21..25].copy_from_slice(&10_u32.to_be_bytes());
+    key[25..35].copy_from_slice(&crate::key_codec::scalar_integer_bytes(value));
+    key
+}
+
 impl ProbeKey {
     /// `None` when a bound has no scalar key encoding; the scan reports that.
     pub(super) fn new(relation: u64, index: u64, request: &ScalarIndexScanRequest) -> Option<Self> {

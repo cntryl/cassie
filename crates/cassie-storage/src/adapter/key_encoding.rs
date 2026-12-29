@@ -802,11 +802,10 @@ pub(super) fn utf8_first_component_after_prefix(key: &[u8], prefix: &[u8]) -> Op
     std::str::from_utf8(component).ok().map(ToString::to_string)
 }
 
-pub(super) fn utf8_last_component(key: &[u8]) -> Option<String> {
+pub(super) fn utf8_last_component_ref(key: &[u8]) -> Option<&str> {
     key.split(|byte| *byte == LexKey::SEPARATOR)
         .rfind(|component| !component.is_empty())
         .and_then(|component| std::str::from_utf8(component).ok())
-        .map(ToString::to_string)
 }
 
 pub(super) fn scalar_index_entry_key(

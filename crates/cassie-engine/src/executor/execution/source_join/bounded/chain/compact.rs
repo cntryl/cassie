@@ -5,6 +5,7 @@ use crate::types::ColumnName;
 use std::mem::size_of;
 
 use crate::types::row_identity::is_row_identity_column;
+use cassie_executor::batch::ShapeCache;
 use cassie_executor::typed_read_policy::ProvenLayout;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul};
@@ -19,15 +20,15 @@ use super::{
 
 pub(super) enum Shape {
     General,
-    Link {
-        incoming: usize,
-        outgoing: usize,
-    },
-    Terminal {
-        incoming: usize,
-        fields: AccountedVec<usize>,
-        fixed: usize,
-    },
+    Link { incoming: usize, outgoing: usize },
+    Terminal { incoming: usize, output: Terminal },
+}
+
+pub(super) struct Terminal {
+    fields: AccountedVec<(usize, ColumnName)>,
+    aliases: ShapeCache,
+    fixed: usize,
+    first_charge: usize,
 }
 
 pub(super) enum Action {
@@ -105,7 +106,7 @@ impl Shape {
             }) else {
                 return Ok(Self::General);
             };
-            fields.try_push_with(0, || index)?;
+            fields.try_push_with(ColumnName::text_bytes(name.len()), || (index, name.into()))?;
             let alias = add(add(relation.qualifier.len(), 1)?, name.len())?;
             names = add(names, add(name.len(), alias)?)?;
         }
@@ -117,15 +118,28 @@ impl Shape {
             add(slots, names)?,
             lookup_bytes(mul(2, fields.len())?, names)?,
         )?;
+        // The shared shape keeps the name vector and alias owners. The
+        // original fixed charge already covers the full lookup directory.
+        let first_charge = add(
+            BatchRow::SHAPE_BYTES,
+            mul(
+                fields.len(),
+                size_of::<ColumnName>() + 2 * size_of::<usize>(),
+            )?,
+        )?;
         Ok(Self::Terminal {
             incoming,
-            fields,
-            fixed,
+            output: Terminal {
+                fields,
+                aliases: ShapeCache::new(),
+                fixed,
+                first_charge,
+            },
         })
     }
 
     pub(super) fn apply(
-        &self,
+        &mut self,
         relation: &Relation<'_>,
         hit: &mut Hit<'_>,
         key: i64,
@@ -151,13 +165,12 @@ impl Shape {
             (
                 Self::Terminal {
                     incoming,
-                    fields,
-                    fixed,
+                    output: terminal,
                 },
                 Hit::Proven(values, layout),
             ) => match values[layout.lane(*incoming)] {
                 ProvenValue::Integer(actual) if actual == key => {
-                    return emit(relation, values, layout, fields.as_slice(), *fixed, output);
+                    return terminal.emit(relation, values, layout, output);
                 }
                 ProvenValue::Integer(_) | ProvenValue::Null => Action::Done,
                 _ => Action::Qualify,
@@ -192,47 +205,58 @@ fn follow(right: &ProvenValue, next: &ProvenValue, key: i64) -> Action {
     }
 }
 
-/// Verify the whole output before moving any value. The join admission
-/// covers the text allocation after the point reader's reservation drops.
-fn emit(
-    relation: &Relation<'_>,
-    values: &mut [ProvenValue],
-    layout: &ProvenLayout,
-    fields: &[usize],
-    mut bytes: usize,
-    output: &mut JoinRows,
-) -> Result<Action, QueryError> {
-    for &index in fields {
-        let kind = &relation.schema.fields[index].data_type;
-        match &values[layout.lane(index)] {
-            ProvenValue::Null => {}
-            ProvenValue::Integer(_) if integer_type(kind) => {}
-            ProvenValue::Text(text) if *kind == DataType::Text => {
-                bytes = add(bytes, text.capacity())?;
+impl Terminal {
+    /// Verify the whole output before moving any value. Keep the original
+    /// per-output admission, including deferred lookup and text backing.
+    fn emit(
+        &mut self,
+        relation: &Relation<'_>,
+        values: &mut [ProvenValue],
+        layout: &ProvenLayout,
+        output: &mut JoinRows,
+    ) -> Result<Action, QueryError> {
+        let mut bytes = add(self.fixed, self.first_charge)?;
+        for (index, _) in self.fields.as_slice() {
+            let kind = &relation.schema.fields[*index].data_type;
+            match &values[layout.lane(*index)] {
+                ProvenValue::Null => {}
+                ProvenValue::Integer(_) if integer_type(kind) => {}
+                ProvenValue::Text(text) if *kind == DataType::Text => {
+                    bytes = add(bytes, text.capacity())?;
+                }
+                _ => return Ok(Action::Qualify),
             }
-            _ => return Ok(Action::Qualify),
         }
+        output.try_push_payload(bytes, || {
+            let mut entries = Vec::with_capacity(self.fields.len());
+            for (index, name) in self.fields.as_slice() {
+                let slot = &mut values[layout.lane(*index)];
+                let value = match std::mem::replace(slot, ProvenValue::Null) {
+                    ProvenValue::Integer(value) => Value::Int64(value),
+                    ProvenValue::Text(text) => Value::String(text),
+                    ProvenValue::Null => Value::Null,
+                    ProvenValue::Boolean(_) => unreachable!("verified integer or text"),
+                };
+                entries.push((name.clone(), value));
+            }
+            self.aliases.realias(BatchRow::new(entries), |entries, _| {
+                #[cfg(test)]
+                super::compact_tests::alias_build();
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(position, (name, _))| {
+                        let mut alias =
+                            String::with_capacity(relation.qualifier.len() + 1 + name.len());
+                        alias.push_str(&relation.qualifier);
+                        alias.push('.');
+                        alias.push_str(name);
+                        (alias.into(), position)
+                    })
+                    .collect()
+            })
+        })?;
+        self.first_charge = 0;
+        Ok(Action::Done)
     }
-    output.try_push_payload(bytes, || {
-        let mut entries = Vec::with_capacity(fields.len());
-        let mut aliases = Vec::with_capacity(fields.len());
-        for &index in fields {
-            let name = &relation.schema.fields[index].name;
-            let value = match std::mem::replace(&mut values[layout.lane(index)], ProvenValue::Null)
-            {
-                ProvenValue::Integer(value) => Value::Int64(value),
-                ProvenValue::Text(text) => Value::String(text),
-                ProvenValue::Null => Value::Null,
-                ProvenValue::Boolean(_) => unreachable!("verified integer or text"),
-            };
-            let mut alias = String::with_capacity(relation.qualifier.len() + 1 + name.len());
-            alias.push_str(&relation.qualifier);
-            alias.push('.');
-            alias.push_str(name);
-            aliases.push((alias.into(), entries.len()));
-            entries.push((name.into(), value));
-        }
-        BatchRow::with_aliases(entries, aliases)
-    })?;
-    Ok(Action::Done)
 }

@@ -91,6 +91,8 @@ mod virtual_views_operations;
 mod virtual_views_pg;
 use cassie_catalog::virtual_views::procedures as virtual_views_procedures;
 use cassie_catalog::virtual_views::projections as virtual_views_projections;
+#[path = "virtual_views_projection_hashes.rs"]
+mod virtual_views_projection_hashes;
 use virtual_views_pg::row_sort_key;
 #[path = "virtual_views_property_graphs.rs"]
 mod virtual_views_property_graphs;
@@ -199,6 +201,7 @@ fn rows_for_database(
     }
     let rows = view
         .rows()
+        .or_else(|| virtual_views_projection_hashes::rows(&view))
         .or_else(|| own_rows(catalog, midge, &name, session, current_database))?;
     Some(rows.map(|rows| view.complete(rows)))
 }

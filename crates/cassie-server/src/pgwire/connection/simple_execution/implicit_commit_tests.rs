@@ -5,8 +5,11 @@ use super::{run_batch, Arc, Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 
 fn fixture() -> (Arc<Cassie>, CassieSession, SessionState) {
-    let cassie =
-        Arc::new(Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap());
+    fixture_with_config(CassieRuntimeConfig::default())
+}
+
+fn fixture_with_config(config: CassieRuntimeConfig) -> (Arc<Cassie>, CassieSession, SessionState) {
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config).unwrap());
     cassie.startup().unwrap();
     let session = cassie.create_session("root", None);
     cassie
@@ -87,7 +90,11 @@ fn ready_state(output: &[u8]) -> u8 {
 #[test]
 fn should_share_one_preflight_parse_until_a_type_changes() {
     // Arrange
-    let (cassie, session, mut state) = fixture();
+    // The result cache would keep the producer's output lease alive.
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let (cassie, session, mut state) = fixture_with_config(config);
     let sql = "SELECT ('(1,2)'::pair).b AS b";
     cassie
         .execute_sql(&session, "CREATE TYPE pair AS (a INT, b INT)", vec![])
@@ -116,14 +123,9 @@ fn should_share_one_preflight_parse_until_a_type_changes() {
     let row = b"D\0\0\0\x0b\0\x01\0\0\0\x011";
     assert!(output.windows(row.len()).any(|frame| frame == row));
     assert_eq!(ready_state(&output), b'I');
-    assert_eq!(
-        cassie
-            .runtime()
-            .snapshot()
-            .query
-            .current_accounted_memory_bytes,
-        0
-    );
+    let metrics = cassie.runtime().snapshot();
+    assert_eq!(metrics.execution_result_cache.entries, 0);
+    assert_eq!(metrics.query.current_accounted_memory_bytes, 0);
     assert!(!same_after_change);
     assert!(shared);
 }

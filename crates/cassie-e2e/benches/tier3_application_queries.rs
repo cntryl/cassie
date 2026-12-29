@@ -165,6 +165,7 @@ fn main() {
         None | Some("0") => {}
         #[cfg(feature = "replay-benchmark-observation")]
         Some("1") => return partial_groups::run(&selected, &settings),
+        #[cfg(not(feature = "replay-benchmark-observation"))]
         Some("1") => panic!("BENCH_APPLICATION_PARTIALS requires replay-benchmark-observation"),
         Some(_) => panic!("BENCH_APPLICATION_PARTIALS must be 0 or 1"),
     }

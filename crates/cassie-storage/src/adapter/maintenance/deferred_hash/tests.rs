@@ -157,6 +157,36 @@ fn should_page_hash_debt_past_other_artifacts_and_a_retired_cursor() {
 
 /// Refs #1630.
 #[test]
+fn should_find_and_repair_hash_debt_in_a_quoted_database() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let database = "TenantCase";
+    midge.create_database(database, None).unwrap();
+    let collection = collection_with_current_hash(&midge, "\"TenantCase\".public.repair_check");
+    write_deferred_row(&midge, &collection, "row", 7);
+    let generation = midge.collection_generation(&collection).unwrap();
+
+    // Act
+    let (collections, continuation) = midge
+        .scan_projection_hash_debt_page(database, None, 1)
+        .unwrap();
+    let mut metadata = None;
+    let finished = midge
+        .try_finish_deferred_projection_hashes(&collections[0], |current| metadata = Some(current))
+        .unwrap();
+    let root = midge.root_hash(&collection).unwrap();
+
+    // Assert
+    assert_eq!(collections, [collection]);
+    assert!(continuation.is_none());
+    assert!(finished);
+    let root = root.unwrap();
+    assert_eq!(root.built_generation, generation);
+    assert_eq!(metadata.unwrap().hashes.root.digest, Some(root.digest));
+}
+
+/// Refs #1630.
+#[test]
 fn should_leave_hash_debt_pending_when_a_writer_owns_the_collection_gate() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();

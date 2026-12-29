@@ -32,6 +32,7 @@ impl Midge {
 
     /// Returns projection hash debt from a page of at most `limit` maintenance keys.
     ///
+    /// Pass the stored database name, including the original case of quoted names.
     /// A page can contain no hash debt and still have an exclusive continuation.
     ///
     /// # Errors
@@ -150,7 +151,7 @@ fn hash_collection(database: &str, key_suffix: &[u8]) -> Option<String> {
         return None;
     }
     Some(canonical_relation_name(
-        &database.to_ascii_lowercase(),
+        database,
         std::str::from_utf8(schema).ok()?,
         std::str::from_utf8(name).ok()?,
     ))

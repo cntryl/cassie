@@ -9,6 +9,11 @@ use std::sync::atomic::AtomicBool;
 
 pub(crate) const MAX_GROUPS: usize = 256;
 
+/// Require room for the entire bounded decode before exposing the slot.
+/// This is a conservative admission floor, never an extra physical charge.
+/// Individual allocations retain their normal owners on the request.
+pub(crate) const DECODE_HEADROOM: usize = 256 * 1024;
+
 /// Ordinals name fields inside the exact physical row schema in each version.
 /// Qualifiers, labels, and the spelling of a query never identify a state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,7 +188,9 @@ impl Partials {
             .cloned()?;
         let memory = controls.request_memory();
         let available = memory.budget().checked_sub(memory.current_bytes())?;
-        if entry.physical.bytes() > available || !memory.has_headroom(available) {
+        if entry.physical.bytes().checked_add(DECODE_HEADROOM)? > available
+            || !memory.has_headroom(available)
+        {
             return None;
         }
         let exposure = memory.reserve_shared_exposure(&entry.physical).ok()??;

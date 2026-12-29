@@ -251,3 +251,70 @@ fn should_reclaim_optional_partial_groups_from_the_producer_request() {
     drop(pressure);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #1864
+#[test]
+fn should_keep_detail_input_pauses_on_the_ordinary_fold() {
+    // Arrange
+    let (db, session) = prepared();
+    let mut cancel = cassie_runtime::controls::QueryCancellationHandle::new();
+    let (selected, resume) =
+        cassie_runtime::controls::test_pause::aggregate::pause_direct_handle_after_aggregate_input(
+            &mut cancel,
+        );
+    let controls = db
+        .runtime
+        .query_controls_with_cancellation(std::time::Instant::now(), cancel);
+    resume.send(()).unwrap();
+
+    // Act
+    let result = db
+        .execute_sql_with_controls(
+            &session,
+            TREND,
+            vec![],
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
+            &controls,
+        )
+        .unwrap();
+
+    // Assert
+    selected.try_recv().expect("retained detail input");
+    assert_eq!(result.rows()[1][1], Value::Int64(10));
+    assert_eq!(db.partial_group_observations(), (1, 0, 5));
+}
+
+/// Refs #1864
+#[test]
+fn should_run_a_filtered_query_once_without_room_for_partial_decoding() {
+    // Arrange
+    let (db, session) = prepared();
+    let controls = db.runtime.query_controls(std::time::Instant::now());
+    let memory = controls.request_memory();
+    let held = controls
+        .reserve_query_memory(memory.budget() - (256 * 1024 - 1))
+        .unwrap();
+    let before = memory.budget_refusal_revision();
+
+    // Act
+    let rows = db
+        .execute_sql_with_controls(
+            &session,
+            TREND,
+            vec![],
+            cassie_runtime::cache::ExecutionMode::SimpleQuery,
+            &controls,
+        )
+        .unwrap()
+        .rows()
+        .to_vec();
+    let constrained = db.partial_group_observations();
+    drop(held);
+    let (unconstrained, _) = answer(&db, &session, TREND);
+
+    // Assert
+    assert_eq!(before, memory.budget_refusal_revision());
+    assert_eq!(constrained, (1, 0, 5));
+    assert_eq!(rows, unconstrained);
+    assert_eq!(db.partial_group_observations(), (1, 1, 5));
+}

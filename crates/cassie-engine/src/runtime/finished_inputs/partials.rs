@@ -222,3 +222,62 @@ impl View {
         &self.entry.groups
     }
 }
+
+/// Refs #1864
+#[cfg(test)]
+#[test]
+fn should_allow_partial_exposure_only_with_room_for_the_decoded_batch() {
+    // Arrange
+    use crate::config::CassieRuntimeLimits;
+    use crate::runtime::RuntimeState;
+    use std::num::NonZeroUsize;
+    use std::time::Instant;
+
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            query_memory_budget_bytes: 1024 * 1024,
+            shared_query_memory_budget_bytes: NonZeroUsize::new(4 * 1024 * 1024),
+            lane_cache_max_bytes: 1024 * 1024,
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    let cache = &runtime.finished_inputs;
+    let producer = runtime.query_controls(Instant::now());
+    let identity = Identity {
+        fact: (1, 2, 3, 4),
+        dimension: (1, 3, 1, 2),
+        probe: 0,
+        build: 0,
+        attribute: 1,
+        key: 1,
+        measure: 2,
+    };
+    let rows = [Group {
+        count: 1,
+        ..Group::default()
+    }; MAX_GROUPS];
+    let capture = cache.capture_groups(identity, &rows, &producer).unwrap();
+    let charge = capture.physical.bytes();
+    cache.partials.publish(capture, &runtime, &producer);
+    let consumer = runtime.query_controls(Instant::now());
+    let memory = consumer.request_memory();
+    let held = consumer
+        .reserve_query_memory(memory.budget() - charge - 256 * 1024)
+        .unwrap();
+    let one = consumer.reserve_query_memory(1).unwrap();
+    let before = memory.budget_refusal_revision();
+
+    // Act
+    let short = cache.partials.lookup(identity, &consumer);
+    drop(one);
+    let exact = cache.partials.lookup(identity, &consumer);
+
+    // Assert
+    assert!(short.is_none());
+    assert!(exact.is_some());
+    assert_eq!(before, memory.budget_refusal_revision());
+    drop(exact);
+    drop(held);
+    assert_eq!(memory.current_bytes(), 0);
+}

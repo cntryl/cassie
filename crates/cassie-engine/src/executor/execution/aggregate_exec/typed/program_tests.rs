@@ -268,3 +268,71 @@ fn should_decline_unproved_wrapped_inputs_before_the_table_scan() {
     assert!(result.is_none());
     assert_eq!(rows.rows(), &[vec![Value::Int64(20)]]);
 }
+
+/// Refs #1864
+#[test]
+fn should_fold_qualified_conditional_differences_given_date_text_guards() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE projected (link INTEGER, debit INTEGER, credit INTEGER, booked DATE, kind TEXT, cash BOOLEAN)",
+        "INSERT INTO projected VALUES (1, 80, 30, DATE '2025-06-01', 'asset', TRUE), \
+         (2, 0, 70, DATE '2025-08-01', 'income', TRUE), \
+         (2, 20, 0, DATE '2025-09-01', 'expense', TRUE), \
+         (1, 2147483647, -1, DATE '2025-10-01', 'asset', TRUE), \
+         (1, 15, 1, DATE '2025-08-01', NULL, FALSE)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).unwrap();
+    }
+    let projection = "SELECT COALESCE(SUM(CASE WHEN p.booked < DATE '2025-07-01' \
+           THEN p.debit - p.credit ELSE 0 END), 0) AS opening, \
+        COALESCE(SUM(CASE WHEN p.booked >= DATE '2025-07-01' AND p.kind = 'income' \
+           THEN p.debit - p.credit ELSE 0 END), 0) AS income, \
+        COALESCE(SUM(CASE WHEN p.kind IN ('income', 'expense') \
+           THEN p.credit - p.debit ELSE 0 END), 0) AS net, \
+        COALESCE(SUM(p.debit - p.credit), 0) AS closing FROM projected p";
+    let filter = " WHERE p.booked < DATE '2025-10-01' AND p.cash";
+    let expected = [
+        Value::Int64(50),
+        Value::Int64(-70),
+        Value::Int64(50),
+        Value::Int64(0),
+    ];
+
+    // Act
+    let flat = table(&cassie, &session, &format!("{projection}{filter}")).unwrap();
+    let joined = super::star_tests::answer(
+        &cassie,
+        &session,
+        &format!("{projection} JOIN dimensions d ON d.id = p.link{filter}"),
+    );
+
+    // Assert
+    assert_eq!(joined, (vec![expected.to_vec()], 0));
+    assert_eq!(flat.as_deref(), Some(expected.as_slice()));
+}
+
+/// Refs #1864
+#[test]
+fn should_keep_the_first_aggregate_error_given_competing_integer_widths() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO amounts VALUES \
+        (1, 1, 1, TRUE, -9223372036854775808), (2, 2147483647, -1, TRUE, 1)",
+            vec![],
+        )
+        .unwrap();
+    let sql = "SELECT SUM(n - m), SUM(wide - m) FROM amounts";
+
+    // Act
+    let error = table(&cassie, &session, sql);
+
+    // Assert
+    assert_eq!(
+        error.expect_err("checked aggregate inputs").to_string(),
+        "integer out of range"
+    );
+}

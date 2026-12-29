@@ -332,6 +332,14 @@ it with the last view. `typed_join_output_maps` counts each retained left map
 once in `left_map_owners` and each newly copied set of positions once in
 `retained_entries_copied`.
 
+The grouped star fold remembers group positions only within one batch.
+A single raw lane identity from 0 through 15 uses a direct slot. Larger
+identities, the NULL sentinel and composite keys use the existing map.
+Both paths share the 1,024-entry limit and admit the same bytes per new
+identity before publishing a position. Each first occurrence still uses
+the semantic group key. Selection, duplicate matches, aggregate updates,
+ROLLUP totals and interruption checks follow the original lane order.
+
 When several filtered star dimension pages survive, the integer, DATE and
 TEXT projection can be assembled one column at a time. The assembler borrows
 cells in each page's selected order, including repeated positions, and admits

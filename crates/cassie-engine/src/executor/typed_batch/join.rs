@@ -477,6 +477,45 @@ struct OutputPositions {
     shared: Option<Arc<Accounted<Vec<usize>>>>,
 }
 
+/// Only the preceding compatible run can reuse this map. Both the inner
+/// owner and the outer positions stay live and immutable for this output.
+struct Composed<'a> {
+    inner: &'a Arc<Accounted<Vec<usize>>>,
+    parent_len: usize,
+    map: Arc<Accounted<Vec<usize>>>,
+}
+
+impl<'a> Composed<'a> {
+    fn new(
+        controls: &QueryExecutionControls,
+        inner: &'a Arc<Accounted<Vec<usize>>>,
+        parent_len: usize,
+        outer: &[usize],
+    ) -> Result<Self, QueryError> {
+        let bytes = owner_bytes::<Vec<usize>>(mul(outer.len(), size_of::<usize>())?)?;
+        let memory = controls.reserve_query_memory(bytes)?;
+        let mut positions = Vec::new();
+        positions
+            .try_reserve_exact(outer.len())
+            .map_err(|error| allocation_error(&error))?;
+        for (lane, &index) in outer.iter().enumerate() {
+            check_lane_controls(controls, lane)?;
+            let position = inner
+                .get()
+                .get(index)
+                .copied()
+                .filter(|&position| position < parent_len)
+                .ok_or_else(|| invalid("gather code is outside parent domain"))?;
+            positions.push(position);
+        }
+        Ok(Self {
+            inner,
+            parent_len,
+            map: Arc::new(Accounted::from_admitted(positions, memory)),
+        })
+    }
+}
+
 impl OutputPositions {
     fn read(
         controls: &QueryExecutionControls,
@@ -527,6 +566,44 @@ impl OutputPositions {
         self.shared = Some(Arc::clone(&owner));
         Ok(owner)
     }
+
+    /// Return the view and whether this column copied a new retained map.
+    fn gather_left<'a>(
+        &mut self,
+        controls: &QueryExecutionControls,
+        column: &'a Column,
+        previous: &mut Option<Composed<'a>>,
+    ) -> Result<(Column, bool), QueryError> {
+        if self.as_slice().is_empty() {
+            return Ok((column.gather(controls, self.as_slice())?, true));
+        }
+        if let Some((parent, inner)) = column.composable_join_gather() {
+            if column.len() != self.domain {
+                return Err(invalid("join position map and column domain disagree"));
+            }
+            if let Some(shared) = previous.as_ref().filter(|shared| {
+                shared.parent_len == parent.len() && Arc::ptr_eq(shared.inner, inner)
+            }) {
+                return Ok((
+                    parent.gather_with_join_map(controls, Arc::clone(&shared.map))?,
+                    false,
+                ));
+            }
+            let composed = Composed::new(controls, inner, parent.len(), self.as_slice())?;
+            let view = parent.gather_with_join_map(controls, Arc::clone(&composed.map))?;
+            *previous = Some(composed);
+            return Ok((view, true));
+        }
+        *previous = None;
+        if column.can_share_join_gather() {
+            Ok((
+                column.gather_with_join_map(controls, self.share_for(column)?)?,
+                false,
+            ))
+        } else {
+            Ok((column.gather(controls, self.as_slice())?, true))
+        }
+    }
 }
 
 fn gather_output(
@@ -566,17 +643,13 @@ fn gather_output(
     };
     let observe = tracing::enabled!(target: "cassie::typed_profile", tracing::Level::TRACE);
     let mut left_map_copies = 0;
+    let mut composed = None;
     let mut columns = Vec::with_capacity(width);
     for column in left.columns.get() {
         check_controls(controls)?;
-        columns.push(
-            if !left_lanes.is_empty() && column.can_share_join_gather() {
-                column.gather_with_join_map(controls, left_positions.share_for(column)?)?
-            } else {
-                left_map_copies += usize::from(observe);
-                column.gather(controls, left_positions.as_slice())?
-            },
-        );
+        let (view, copied) = left_positions.gather_left(controls, column, &mut composed)?;
+        left_map_copies += usize::from(observe && copied);
+        columns.push(view);
     }
     for column in right.columns.get() {
         check_controls(controls)?;

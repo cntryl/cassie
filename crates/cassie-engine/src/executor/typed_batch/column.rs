@@ -450,6 +450,18 @@ impl Column {
         )
     }
 
+    /// Only an all-valid view over a direct parent can shed this gather layer.
+    pub(super) fn composable_join_gather(&self) -> Option<(&Self, &Arc<Accounted<Vec<usize>>>)> {
+        let data = self.0.get();
+        let Storage::Gather { parent, positions } = &data.storage else {
+            return None;
+        };
+        (matches!(data.validity, Validity::AllValid)
+            && positions.get().len() == data.domain
+            && parent.can_share_join_gather())
+        .then_some((parent, positions))
+    }
+
     /// Retains the map whose domain the join checked against this column.
     pub(super) fn gather_with_join_map(
         &self,

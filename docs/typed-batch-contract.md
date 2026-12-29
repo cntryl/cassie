@@ -323,6 +323,15 @@ before reading each value. The build links duplicates by logical lane in
 input order. Other key representations and comparison domains keep the
 cell path. This lookup creates no dictionary or validity owner.
 
+A typed join output shares its checked left positions across direct columns.
+For consecutive all-valid gathers over direct parents, it composes those
+positions with the shared inner map once per run. Reuse requires the same live
+inner owner and equal parent domains. Each view keeps its own original parent
+and validity. The query admits the composed map before allocation and releases
+it with the last view. `typed_join_output_maps` counts each retained left map
+once in `left_map_owners` and each newly copied set of positions once in
+`retained_entries_copied`.
+
 When several filtered star dimension pages survive, the integer, DATE and
 TEXT projection can be assembled one column at a time. The assembler borrows
 cells in each page's selected order, including repeated positions, and admits

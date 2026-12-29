@@ -181,6 +181,7 @@ fn command_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         output_memo: PlanOutputMemo::default(),
         wire_output_memo: PlanOutputMemo::default(),
         result_cache_memo: PlanOutputMemo::default(),
+        execution_memo: PlanOutputMemo::default(),
     }
 }
 
@@ -387,6 +388,7 @@ fn query_physical_plan<A: Clone + std::fmt::Debug, Schema>(
         output_memo: PlanOutputMemo::default(),
         wire_output_memo: PlanOutputMemo::default(),
         result_cache_memo: PlanOutputMemo::default(),
+        execution_memo: PlanOutputMemo::default(),
     }
 }
 

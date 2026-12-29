@@ -557,7 +557,7 @@ fn finish_row(
 }
 
 /// The canonical joined column a plain column reference names.
-fn column(join: &mut StarJoin<'_>, expr: &Expr) -> Option<String> {
+fn column(join: &mut StarJoin, expr: &Expr) -> Option<String> {
     let Expr::Column(_) = expr else {
         return None;
     };
@@ -569,7 +569,7 @@ fn column(join: &mut StarJoin<'_>, expr: &Expr) -> Option<String> {
 
 fn input(
     env: &SourceExecutionEnv<'_>,
-    join: &mut StarJoin<'_>,
+    join: &mut StarJoin,
     spec: &AggregateSpec,
     types: &crate::types::Schema,
     plan: &LogicalPlan,

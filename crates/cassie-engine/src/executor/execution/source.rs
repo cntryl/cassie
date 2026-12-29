@@ -62,14 +62,18 @@ use super::{
     CassieSession, CteContext, ExistsResolutionContext, Expr, FunctionMeta, HashMap, HashSet,
     Instant, JoinKind, LogicalPlan, PlanExecutionEnv, QueryError, QuerySource, Value,
 };
+use crate::planner::physical::PhysicalPlan;
 use cassie_runtime::controls::QueryExecutionControls;
 pub(super) use source_values::scratch_bytes as values_scratch_bytes;
+use std::sync::Arc;
 
 #[path = "source_join.rs"]
 mod source_join;
 pub(super) use source_join::indexes_that_can_name_joined_rows;
 pub(super) use source_join::{authoritative_fact_join_eligible, try_execute_indexed_owner_top_k};
-pub(in crate::executor::execution) use source_join::{selective_first_relation_rows, SelectedRows};
+pub(in crate::executor::execution) use source_join::{
+    excludes_anchor, selective_first_relation_rows, SelectedRows,
+};
 
 #[path = "source_materialized_projection.rs"]
 mod materialized_source;
@@ -521,8 +525,9 @@ pub(super) use source_rows::{legacy_rollup_aggregate_alias, legacy_rollup_expres
 fn try_typed_aggregate(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
+    owner: Option<&Arc<PhysicalPlan>>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-    if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan)? {
+    if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan, owner)? {
         return Ok(Some(rows));
     }
     aggregate_exec::typed::try_execute_table(env, plan)
@@ -534,6 +539,7 @@ fn try_aggregate_shortcuts(
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
+    owner: Option<&Arc<PhysicalPlan>>,
 ) -> Result<Option<super::owned_rows::OwnedRows>, QueryError> {
     if let Some(rows) = aggregate_accel::try_execute_column_batch_aggregate(
         env.cassie,
@@ -548,7 +554,7 @@ fn try_aggregate_shortcuts(
     if outer_row.is_some() {
         return Ok(None);
     }
-    if let Some(rows) = try_typed_aggregate(env, plan)? {
+    if let Some(rows) = try_typed_aggregate(env, plan, owner)? {
         return Ok(Some(super::owned_rows::OwnedRows::untracked(rows)));
     }
     star_groups::try_execute(env, plan, cte_context)
@@ -559,6 +565,7 @@ pub(super) fn execute_source_query_with_outer_row(
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
+    owner: Option<&Arc<PhysicalPlan>>,
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
     check_timeout(env.controls)?;
     let columns = SourceColumns::of(plan, env.params);
@@ -581,7 +588,7 @@ pub(super) fn execute_source_query_with_outer_row(
     if let Some(rows) = source_pull::try_execute(env, plan, cte_context, outer_row)? {
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
-    if let Some(rows) = try_aggregate_shortcuts(env, plan, cte_context, outer_row)? {
+    if let Some(rows) = try_aggregate_shortcuts(env, plan, cte_context, outer_row, owner)? {
         return Ok(rows);
     }
     let loaded = source_vector_exact::load(env, plan, cte_context, outer_row)?;

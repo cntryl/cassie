@@ -7,6 +7,7 @@ use super::{
 use crate::executor::typed_batch::IntegerMemo;
 use crate::sql::ast::{BinaryOp, Expr};
 use cassie_runtime::controls::QueryMemoryReservation;
+use std::borrow::Borrow;
 
 const MAX_SPECS: usize = 16;
 
@@ -32,7 +33,7 @@ fn pair(expr: &Expr) -> bool {
         if matches!(left.as_ref(), Expr::Column(_)) && matches!(right.as_ref(), Expr::Column(_)))
 }
 
-fn key(spec: &Spec) -> Option<Key<'_>> {
+fn key<E: Borrow<Expr>>(spec: &Spec<E>) -> Option<Key<'_>> {
     if spec.distinct.is_some()
         || !matches!(
             spec.state,
@@ -41,7 +42,7 @@ fn key(spec: &Spec) -> Option<Key<'_>> {
     {
         return None;
     }
-    let expr = spec.expression.as_ref()?;
+    let expr = spec.expression.as_ref()?.borrow();
     if pair(expr) {
         return Some(Key {
             expr,
@@ -136,7 +137,10 @@ fn same(left: &Expr, right: &Expr) -> bool {
 }
 
 impl Inputs {
-    pub(super) fn prepare(specs: &[Spec], controls: &QueryExecutionControls) -> Self {
+    pub(super) fn prepare<E: Borrow<Expr>>(
+        specs: &[Spec<E>],
+        controls: &QueryExecutionControls,
+    ) -> Self {
         let mut entries = [Entry::Barrier; MAX_SPECS];
         let mut shared = false;
         if (2..=MAX_SPECS).contains(&specs.len()) && !controls.pauses_aggregate_input() {
@@ -174,10 +178,11 @@ impl Inputs {
                 .zip(specs)
                 .filter(|(entry, _)| !matches!(entry, Entry::Barrier))
                 .try_fold(0_usize, |peak, (_, spec)| {
-                    let expression = TypedBatch::input_floor(spec.expression.as_ref()?)?;
+                    let expression = TypedBatch::input_floor(spec.expression.as_ref()?.borrow())?;
                     let filter = spec
                         .filter
                         .as_ref()
+                        .map(Borrow::borrow)
                         .map_or(Some(0), TypedBatch::input_floor)?;
                     Some(peak.max(expression).max(filter))
                 })
@@ -187,9 +192,9 @@ impl Inputs {
         Self { entries, floor }
     }
 
-    pub(super) fn consume(
+    pub(super) fn consume<E: Borrow<Expr>>(
         &self,
-        specs: &mut [Spec],
+        specs: &mut [Spec<E>],
         batch: &TypedBatch,
         scope: predicate::Scope<'_>,
         controls: &QueryExecutionControls,
@@ -220,12 +225,13 @@ impl Inputs {
                         let memo = slots[slot].get_or_insert_with(|| batch.input_memo());
                         let filtered;
                         let input = if let Some(filter) = &spec.filter {
-                            filtered = predicate::filter_batch(batch, filter, scope, controls)?;
+                            filtered =
+                                predicate::filter_batch(batch, filter.borrow(), scope, controls)?;
                             &filtered
                         } else {
                             batch
                         };
-                        let expr = spec.expression.as_ref().expect("shared input");
+                        let expr = spec.expression.as_ref().expect("shared input").borrow();
                         memo.visit(input, controls, expr, scope.params, branch, |visit| {
                             fold_integer_visit(&mut spec.state, controls, visit)
                         })?;
@@ -245,9 +251,9 @@ impl Inputs {
 
 /// Leave room for the largest mandatory fold, including any selection.
 /// Once a filter or input has run there is no replay or retry.
-fn admit(
+fn admit<E: Borrow<Expr>>(
     entries: &[Entry],
-    specs: &[Spec],
+    specs: &[Spec<E>],
     batch: &TypedBatch,
     scope: predicate::Scope<'_>,
     controls: &QueryExecutionControls,
@@ -260,8 +266,8 @@ fn admit(
             used[slot] = true;
         }
         selection = selection.max(batch.input_selection_bytes(
-            spec.expression.as_ref()?,
-            spec.filter.as_ref(),
+            spec.expression.as_ref()?.borrow(),
+            spec.filter.as_ref().map(Borrow::borrow),
             scope.params,
         )?);
     }
@@ -279,8 +285,8 @@ fn admit(
     tracker.has_headroom(workspace).then_some(memory)
 }
 
-fn ordinary(
-    specs: &mut [Spec],
+fn ordinary<E: Borrow<Expr>>(
+    specs: &mut [Spec<E>],
     batch: &TypedBatch,
     scope: predicate::Scope<'_>,
     controls: &QueryExecutionControls,

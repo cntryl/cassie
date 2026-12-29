@@ -98,6 +98,16 @@ That version belongs to the tables a statement reads, followed through views, jo
 
 Cached query plans outlive writes. Rows change which plan is cheapest, not whether a plan is right, so a plan records the row count and sample generation that its estimates used for each table in its `FROM` clause. Both the in-process and the stored plan cache reuse it until one of those tables gains or loses more than 50 rows plus a tenth of its planned row count, or its statistics are built again. Startup builds statistics again for a table written since they were last built, so its stored plans are made again from the new samples. Schema, role, feedback and settings changes invalidate plans as before.
 
+The #1864 scalar star experiment keeps at most one executable descriptor per
+shared physical plan. Its checked ownership bound is 64 KiB including retained
+strings, expressions, schema fields and allocation metadata. Oversized or
+unproved descriptors run ordinary preparation. The memo expires with the plan
+and carries no query reservations, session references, rows, parameters,
+errors or mutable aggregate state. Regular request admissions still apply.
+Trace-only `typed_plan_work` observations identify phase, outcome, elapsed
+nanoseconds, work count and retained descriptor bytes. Timed comparisons run
+with tracing and result caching off.
+
 For #1871, the planner follows live FROM subqueries, set branches and CTE
 definitions when recording dependencies. It uses the existing scope and
 reachability rules, excludes unused SELECT definitions and resolves physical

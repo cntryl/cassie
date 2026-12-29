@@ -3,7 +3,7 @@
 use crate::app::{Cassie, CassieSession};
 use crate::types::Value;
 
-const LEDGER: &str = "SELECT COALESCE(SUM(CASE WHEN a.kind = 'revenue' \
+pub(super) const LEDGER: &str = "SELECT COALESCE(SUM(CASE WHEN a.kind = 'revenue' \
         THEN p.credit - p.debit ELSE 0 END), 0) AS revenue, \
     COALESCE(SUM(CASE WHEN a.kind = 'expense' \
         THEN p.debit - p.credit ELSE 0 END), 0) AS expense, \

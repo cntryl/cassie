@@ -203,6 +203,9 @@ pub struct PhysicalPlan<A = (), Schema = ()> {
     /// Whether results of this plan may be replayed, under one catalog binding.
     #[serde(skip)]
     pub result_cache_memo: PlanOutputMemo,
+    /// Optional immutable execution bindings for this exact shared plan.
+    #[serde(skip)]
+    pub execution_memo: PlanOutputMemo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

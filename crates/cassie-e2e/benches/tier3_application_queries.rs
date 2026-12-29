@@ -202,7 +202,7 @@ fn observe(workloads: &[Workload], settings: &Settings) {
             "filter": settings.filter,
             "selected_queries": workloads.iter().map(|w| w.queries.len()).sum::<usize>(),
             "warmups": settings.warmups,
-            "observed_requests_per_query": 1,
+            "observed_requests_per_query": 2,
             "query_budget_bytes": settings.budget_bytes,
             "result_cache": "disabled",
         })
@@ -210,12 +210,10 @@ fn observe(workloads: &[Workload], settings: &Settings) {
     for workload in workloads {
         let db = Database::seed(workload, &settings.storage_mode, settings.budget_bytes);
         for query in &workload.queries {
-            for _ in 0..settings.warmups {
-                query
-                    .verify(&db.execute(&query.sql))
-                    .unwrap_or_else(|error| panic!("{error}"));
-            }
-            println!("{}", observation::receipt(&db, &workload.name, query));
+            println!(
+                "{}",
+                observation::receipt(&db, &workload.name, query, settings.warmups)
+            );
         }
     }
 }

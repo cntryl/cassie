@@ -39,6 +39,8 @@ use dimension::load;
 mod fold;
 use fold::{filter, fold, qualify};
 mod executable;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+pub(super) mod partials;
 pub(super) mod pull;
 
 #[cfg(test)]

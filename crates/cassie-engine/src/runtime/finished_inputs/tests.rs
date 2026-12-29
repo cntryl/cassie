@@ -280,6 +280,7 @@ fn should_release_rejected_page_exposure_before_acquiring_the_next_page() {
     let runtime = Arc::new(
         RuntimeState::new(CassieRuntimeLimits {
             shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+            query_memory_budget_bytes: 16 * 1024,
             ..CassieRuntimeLimits::default()
         })
         .unwrap(),
@@ -386,5 +387,55 @@ fn should_hold_surviving_dimension_pages_through_concat_refusal() {
     assert_eq!(reader.current_query_memory_bytes(), memory.budget());
     drop((held, parts, input));
     assert_eq!(cache.capacity.current_bytes(), 0);
+    assert_eq!(reader.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1875
+#[test]
+fn should_require_aggregate_shared_headroom_before_exposing_dimension_pages() {
+    // Arrange
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+            query_memory_budget_bytes: 16 * 1024,
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    let producer = runtime.query_controls(Instant::now());
+    let reader = runtime.query_controls(Instant::now());
+    let cache = &runtime.finished_inputs;
+    let version = (1, 2, 3, 4);
+    let schema = [("k".into(), DataType::Int)];
+    let mut capture = runtime.capture_dimension(version, &producer).unwrap();
+    for value in [1, 2] {
+        let page =
+            TypedBatch::from_columns(&producer, &schema, &[vec![Value::Int64(value)]], 1, None)
+                .unwrap();
+        assert!(capture.append(&page, &producer));
+    }
+    capture.publish();
+    let pool = runtime.shared_query_memory_for_sort_test();
+    let memory = reader.request_memory();
+    let mandatory = memory.reserve(1024).unwrap();
+    let remaining = memory.budget() - memory.current_bytes();
+    let pressure = pool
+        .reserve(pool.budget() - pool.current_bytes() - remaining)
+        .unwrap();
+    let extra = pool.reserve(1).unwrap();
+
+    // Act
+    let short = cache.lookup_dimension(version, &schema, &reader).unwrap();
+    let hits = cache.metrics()["hits"].clone();
+    drop(extra);
+    let exact = cache.lookup_dimension(version, &schema, &reader).unwrap();
+
+    // Assert
+    assert!(short.is_none());
+    assert_eq!(hits, 0);
+    assert!(exact.is_some());
+    assert_eq!(cache.metrics()["hits"], 1);
+    assert_eq!(memory.budget_refusal_revision(), 0);
+    drop((pressure, mandatory, exact));
     assert_eq!(reader.current_query_memory_bytes(), 0);
 }

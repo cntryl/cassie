@@ -9,7 +9,12 @@ const FIRST: &str = "SELECT COUNT(*) FROM facts f JOIN dims d ON f.k = d.k WHERE
 const LAST: &str = "SELECT COUNT(*) FROM facts f JOIN dims d ON f.k = d.k WHERE d.mark = 257";
 
 fn fixture(rows: usize) -> (Cassie, CassieSession) {
+    fixture_with_budget(rows, 16 * 1024 * 1024)
+}
+
+fn fixture_with_budget(rows: usize, budget: usize) -> (Cassie, CassieSession) {
     let mut config = CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = budget;
     config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(64 * 1024 * 1024);
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
@@ -98,6 +103,43 @@ fn should_reapply_the_current_filter_to_every_original_dimension_page() {
     assert_eq!([first, last, none, all, again], [1, 1, 0, 257, 1]);
     assert_eq!(cache.metrics()["hits"], 4);
     assert_eq!(cache.metrics()["dimension_rows"], 257);
+}
+
+/// Refs #1875
+#[test]
+fn should_bypass_multi_page_reuse_when_the_pool_cannot_cover_the_remaining_request() {
+    // Arrange
+    let (cassie, session) = fixture_with_budget(257, 256 * 1024 * 1024);
+    let cache = &cassie.runtime.finished_inputs;
+    let first = run(&cassie, &session, FIRST);
+    let resident = cache.metrics()["retained_bytes"].as_u64().unwrap();
+
+    // Act
+    let second = run(&cassie, &session, LAST);
+
+    // Assert
+    assert_eq!((first, second), (1, 1));
+    assert!(resident > 0);
+    assert_eq!(cache.metrics()["hits"], 0);
+    assert_eq!(cache.metrics()["dimension_rows"], 514);
+    assert_eq!(cache.metrics()["retained_bytes"], resident);
+}
+
+/// Refs #1875
+#[test]
+fn should_preserve_single_page_reuse_given_a_larger_local_budget() {
+    // Arrange
+    let (cassie, session) = fixture_with_budget(255, 256 * 1024 * 1024);
+    let cache = &cassie.runtime.finished_inputs;
+    let first = run(&cassie, &session, FIRST);
+
+    // Act
+    let repeated = run(&cassie, &session, FIRST);
+
+    // Assert
+    assert_eq!((first, repeated), (1, 1));
+    assert_eq!(cache.metrics()["hits"], 1);
+    assert_eq!(cache.metrics()["dimension_rows"], 255);
 }
 
 /// Refs #1875

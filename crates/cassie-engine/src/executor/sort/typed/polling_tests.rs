@@ -68,13 +68,22 @@ fn should_restart_sort_clock_cadence_per_column_across_batch_splits() {
     // Arrange
     let controls = controls();
     let order = order();
-    for (count, clocks) in [(255, 1), (256, 1), (257, 2)] {
-        let mut left = rows(count);
-        let right = left.split_off(3);
+    for (left, right, batch_clocks, column_clocks) in [
+        (1, 1, 2, 1),
+        (255, 0, 1, 1),
+        (256, 0, 1, 1),
+        (257, 0, 2, 2),
+        (128, 129, 2, 2),
+        (3, 254, 2, 2),
+        (256, 1, 2, 2),
+        (257, 1, 3, 2),
+    ] {
+        let count = left + right;
+        let batches = vec![rows(left), rows(right)];
         take();
 
         // Act
-        let flat = flatten(vec![left, right], &controls).expect("flatten");
+        let flat = flatten(batches, &controls).expect("flatten");
         let flatten_polls = take();
         let columns = direct_columns(&flat, &order, &controls).expect("columns");
         let column_polls = take();
@@ -82,8 +91,8 @@ fn should_restart_sort_clock_cadence_per_column_across_batch_splits() {
         // Assert
         assert_eq!(flat.len(), count);
         assert_eq!(columns, Some(vec![0, 1]));
-        assert_eq!(flatten_polls, (count + 1, clocks + 1));
-        assert_eq!(column_polls, (count * 2, clocks * 2));
+        assert_eq!(flatten_polls, (count + 1, batch_clocks + 1));
+        assert_eq!(column_polls, (count * 2, column_clocks * 2));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }

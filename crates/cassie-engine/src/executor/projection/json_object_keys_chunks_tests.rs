@@ -33,23 +33,30 @@ thread_local! {
 
 /// Refs #1864
 #[test]
-fn should_use_one_clock_cadence_across_owned_batch_moves() {
+fn should_restart_clock_cadence_at_each_owned_batch_move() {
     // Arrange
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
-    let mut batches = OwnedExpanded::untracked(vec![
-        vec![BatchRow::new(Vec::new())],
-        (1..257).map(|_| BatchRow::new(Vec::new())).collect(),
-    ]);
-    batches.require_accounted_flatten(&controls).unwrap();
-    MOVE_CLOCKS.set(0);
+    for (left, right, clocks) in [
+        (1, 1, 2),
+        (257, 0, 2),
+        (128, 129, 2),
+        (256, 1, 2),
+        (3, 254, 2),
+        (257, 1, 3),
+    ] {
+        let batch = |count: usize| (0..count).map(|_| BatchRow::new(Vec::new())).collect();
+        let mut batches = OwnedExpanded::untracked(vec![batch(left), batch(right)]);
+        batches.require_accounted_flatten(&controls).unwrap();
+        MOVE_CLOCKS.set(0);
 
-    // Act
-    let rows = batches.flatten(&controls).unwrap();
+        // Act
+        let rows = batches.flatten(&controls).unwrap();
 
-    // Assert
-    assert_eq!(rows.len(), 257);
-    assert_eq!(MOVE_CLOCKS.take(), 2);
-    drop(rows);
-    assert_eq!(controls.current_query_memory_bytes(), 0);
+        // Assert
+        assert_eq!(rows.len(), left + right);
+        assert_eq!(MOVE_CLOCKS.take(), clocks);
+        drop(rows);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
 }

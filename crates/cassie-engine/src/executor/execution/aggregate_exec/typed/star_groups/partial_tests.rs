@@ -177,3 +177,77 @@ fn should_skip_partial_retention_without_full_input_admission_and_opt_in() {
         assert_eq!(db.partial_group_observations(), (0, 0, 0));
     }
 }
+
+/// Refs #1864
+#[test]
+fn should_release_pinned_partial_groups_on_cancellation_under_shared_pressure() {
+    // Arrange
+    let (db, session) = prepared();
+    let db = Arc::new(db);
+    let first = db.partial_group_bytes();
+    let cancel = cassie_runtime::controls::QueryCancellationHandle::new();
+    let controls = db
+        .runtime
+        .query_controls_with_cancellation(std::time::Instant::now(), cancel.clone());
+    let owner = Arc::clone(&db);
+    let hook = crate::executor::JoinReadProbe::install(move || {
+        let pool = owner.runtime.shared_query_memory_for_sort_test();
+        assert!(pool.reserve(pool.budget()).is_err());
+        assert_eq!(owner.partial_group_bytes(), 0);
+        assert_eq!(
+            owner.runtime.finished_inputs.metrics()["retained_bytes"],
+            first
+        );
+        cancel.cancel();
+    });
+
+    // Act
+    let result = db.execute_sql_with_controls(
+        &session,
+        TREND,
+        vec![],
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
+        &controls,
+    );
+    drop(hook);
+
+    // Assert
+    assert!(first > 0);
+    assert!(matches!(
+        result,
+        Err(cassie_runtime::CassieError::QueryCanceled)
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(db.runtime.finished_inputs.metrics()["retained_bytes"], 0);
+    assert_eq!(db.partial_group_observations(), (1, 0, 0));
+}
+
+/// Refs #1864
+#[test]
+fn should_reclaim_optional_partial_groups_from_the_producer_request() {
+    // Arrange
+    let (db, session) = fixture(1024 * 1024);
+    db.enable_partial_groups_for_diagnostics();
+    // Warm the ordinary dimension on a different request.
+    answer(&db, &session, TREND);
+    let controls = db.runtime.query_controls(std::time::Instant::now());
+    db.execute_sql_with_controls(
+        &session,
+        SEED,
+        vec![],
+        cassie_runtime::cache::ExecutionMode::SimpleQuery,
+        &controls,
+    )
+    .unwrap();
+    let held = db.partial_group_bytes();
+
+    // Act
+    let pressure = controls.reserve_query_memory(controls.request_memory().budget());
+
+    // Assert
+    assert!(held > 0);
+    assert!(pressure.is_ok());
+    assert_eq!(db.partial_group_bytes(), 0);
+    drop(pressure);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

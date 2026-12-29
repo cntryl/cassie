@@ -187,6 +187,33 @@ fn should_find_and_repair_hash_debt_in_a_quoted_database() {
 
 /// Refs #1630.
 #[test]
+fn should_retire_owned_hash_debt_when_a_rename_rebuilds_coverage() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let source = collection_with_current_hash(&midge, "hash_rename_source");
+    let target = midge.canonical_collection_name("hash_rename_target");
+    write_deferred_row(&midge, &source, "row", 7);
+    let generation = midge.collection_generation(&source).unwrap();
+    let mut tx = midge.begin_data_rw_tx_for(&source).unwrap();
+    Midge::record_rollup_maintenance_debt_in_tx(&mut tx, &source, generation).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+    assert!(midge.root_hash(&source).unwrap().is_none());
+
+    // Act
+    midge.rename_collection(&source, &target).unwrap();
+    let debt = midge.list_maintenance_debt().unwrap();
+    let root = midge.root_hash(&target).unwrap();
+
+    // Assert
+    assert_eq!(debt.len(), 1);
+    assert_eq!(debt[0].collection, target);
+    assert_eq!(debt[0].artifact, super::ROLLUP_ARTIFACT);
+    assert_eq!(debt[0].target_generation, generation);
+    assert_eq!(root.unwrap().built_generation, generation);
+}
+
+/// Refs #1630.
+#[test]
 fn should_leave_hash_debt_pending_when_a_writer_owns_the_collection_gate() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();

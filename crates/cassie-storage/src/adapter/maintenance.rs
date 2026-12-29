@@ -408,6 +408,41 @@ impl Midge {
         self.clear_maintenance_debt_inner(collection, artifact, target_generation, false, None)
     }
 
+    /// Under the rename gates, retire just the marker covered by the completed rebuild.
+    pub(super) fn rebuild_renamed_projection_hashes(
+        &self,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let mut tx = self.begin_data_rw_tx_for(collection)?;
+        let generation = Self::load_collection_generation_from_tx(&tx, collection)?;
+        let debt = ObservedHashDebt::read(&tx, collection, generation)?;
+        let Some(marker) = debt.as_ref().and_then(ObservedHashDebt::owned_bytes) else {
+            drop(tx);
+            return self.rebuild_projection_hashes(collection).map(drop);
+        };
+
+        // Observe and fence the marker before rebuilding. Native Midge also
+        // compares its sequence, even if a replacement has identical bytes.
+        for key in [
+            Self::collection_generation_key(collection),
+            Self::row_schema_key(collection),
+        ] {
+            let expected = tx.get(&key)?.map(|raw| raw.to_vec());
+            tx.assert_value(key, expected)?;
+        }
+        let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
+        tx.assert_value(key.clone(), Some(marker.to_vec()))?;
+        tx.delete(key)?;
+        let root = self.rebuild_projection_hashes(collection)?;
+        if root.built_generation != generation {
+            return Err(CassieError::StorageRetryable(
+                "projection generation changed while rebuilding hashes after rename".into(),
+            ));
+        }
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
     fn clear_maintenance_debt_inner(
         &self,
         collection: &str,

@@ -106,6 +106,11 @@ pub struct AdapterTransaction {
     value_hooks: super::StorageValueHooks,
 }
 
+fn trim_native_buffer(buffer: Vec<u8>) -> Vec<u8> {
+    // Midge retains the allocation in Bytes and charges for the visible length.
+    buffer.into_boxed_slice().into_vec()
+}
+
 impl AdapterTransaction {
     /// The change tracker of this read-only snapshot's family and an epoch up
     /// to which the snapshot holds every committed row.
@@ -276,7 +281,11 @@ impl AdapterTransaction {
                 .put(key.clone(), value.clone(), ttl_seconds)?;
             Some((key, value, expected))
         } else {
-            self.inner_mut().put(key, value, ttl_seconds)?;
+            self.inner_mut().put(
+                trim_native_buffer(key),
+                trim_native_buffer(value),
+                ttl_seconds,
+            )?;
             None
         };
         self.conflicts.count(key_bytes, value_bytes);
@@ -300,7 +309,7 @@ impl AdapterTransaction {
             self.inner_mut().delete(key.clone())?;
             Some((key, expected))
         } else {
-            self.inner_mut().delete(key)?;
+            self.inner_mut().delete(trim_native_buffer(key))?;
             None
         };
         self.conflicts.count(key_bytes, 0);

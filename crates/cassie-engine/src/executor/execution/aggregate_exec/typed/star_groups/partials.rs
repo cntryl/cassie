@@ -2,7 +2,7 @@
 use super::super::star::partials::Plan;
 use super::{
     check_controls, check_lane_controls, missing_column, Batch, Cell, Fold, Group, Input,
-    QueryError, SourceExecutionEnv, StarJoin, State, TypedBatch, Value,
+    QueryError, SourceExecutionEnv, StarJoin, State, Value,
 };
 use crate::runtime::finished_inputs::partials::{Group as Partial, MAX_GROUPS};
 

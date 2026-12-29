@@ -852,6 +852,9 @@ mod vector_tests;
 mod expression_sql_tests;
 
 #[cfg(test)]
+mod program_tests;
+
+#[cfg(test)]
 mod shared_tests;
 
 #[cfg(test)]

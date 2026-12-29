@@ -13,6 +13,9 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
 
+#[cfg(test)]
+pub(super) mod polling_tests;
+
 pub(super) fn sort_batches(
     batches: Vec<Batch>,
     eval: &EvalInput<'_>,

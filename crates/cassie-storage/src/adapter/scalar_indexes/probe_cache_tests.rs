@@ -211,3 +211,6 @@ fn should_cancel_a_replayed_probe_like_a_scanned_probe() {
     assert_eq!(midge.index_probe_cache_metrics().hits, 1);
     assert_eq!(request.current_query_memory_bytes(), 0);
 }
+
+#[path = "count_tests.rs"]
+mod count_tests;

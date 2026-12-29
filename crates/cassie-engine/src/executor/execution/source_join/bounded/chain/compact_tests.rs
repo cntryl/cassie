@@ -62,7 +62,7 @@ fn should_reuse_borrowed_id_visits_with_one_terminal_shape_per_execution() {
 
 /// Refs #1864
 #[test]
-fn should_share_a_wide_terminal_lookup_across_qualified_and_renamed_outputs() {
+fn should_share_a_wide_terminal_lookup_for_projected_aliases() {
     // Arrange
     let (cassie, session) = fixture();
     for sql in [

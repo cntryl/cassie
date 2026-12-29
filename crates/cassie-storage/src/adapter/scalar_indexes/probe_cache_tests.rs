@@ -284,7 +284,7 @@ fn should_match_the_complete_generic_probe_frame_for_signed_integer_seeks() {
 
 /// Refs #1864
 #[test]
-fn should_share_the_same_ordered_payload_between_borrowed_and_owned_id_visits() {
+fn should_share_the_ordered_payload_across_prepared_id_visitors() {
     // Arrange
     let (midge, index) = fixture();
     put_entry(&midge, &index, "b");

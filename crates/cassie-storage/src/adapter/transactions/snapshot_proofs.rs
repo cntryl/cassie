@@ -48,6 +48,36 @@ fn should_stage_a_native_put_in_its_original_value_buffer() {
     assert!(std::ptr::eq(staged.as_ptr(), original));
 }
 
+/// Refs #1630.
+#[test]
+fn should_stage_native_values_without_unaccounted_capacity() {
+    // Arrange
+    let midge = memory_engine();
+    let mut tx = writer(&midge);
+    let inputs: [(&[u8], &[u8]); 2] = [(b"reserved-point", b"value"), (b"reserved-empty", b"")];
+
+    // Act
+    for (key, expected) in inputs {
+        let mut value = Vec::with_capacity(512);
+        value.extend_from_slice(expected);
+        tx.put(key.to_vec(), value, None).expect("stage native put");
+    }
+    let staged = inputs.map(|(key, _)| {
+        tx.get(key)
+            .expect("transaction read")
+            .expect("staged value")
+    });
+    tx.rollback().expect("release the native write set");
+
+    // Assert
+    for ((_, expected), bytes) in inputs.into_iter().zip(staged) {
+        // After rollback, the read handle can recover the resident allocation.
+        let value = Vec::from(bytes);
+        assert_eq!(value.as_slice(), expected);
+        assert_eq!(value.capacity(), value.len());
+    }
+}
+
 #[test]
 fn should_scan_the_complete_staged_snapshot() {
     // Arrange

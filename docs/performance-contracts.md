@@ -167,6 +167,13 @@ preserving selection order and dictionary thresholds. Each statement builds
 its own hash index. The separate diagnostic heap scan keeps its second-read
 admission policy.
 
+Before reusing a multi-page dimension, the request checks that the shared
+pool has room for its entire remaining local budget while the pages are
+pinned. If this conservative check fails, the original scan runs before
+any cached page or predicate is used. Single-page reuse keeps its existing
+policy. The check observes current claims. Subsequent allocations still
+require ordinary admission and can fail under concurrent pressure.
+
 Every commit published for a database family advances the family's publication epoch, so two read-only snapshots that report the same epoch hold the same committed family state. Catalog metadata decodes (row schemas, collection metadata, constraints and scalar index records) are shared among snapshots at exactly one epoch: each family keeps the decodes of its latest observed epoch, bounded to 4096 entries and 8 MiB of stored bytes, and a read at a newer epoch replaces them. A cached decode reserves the same query memory as a stored decode. Snapshots without a known epoch (writable, staged, native-writer, shared-writer, cloud, retired or dropped families) read storage as before.
 
 ColumnStore table scans enumerate bounded marker pages and reconstruct only requested fields

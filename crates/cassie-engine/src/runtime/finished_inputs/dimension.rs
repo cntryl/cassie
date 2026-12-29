@@ -101,7 +101,13 @@ impl FinishedInputs {
         // Each actual lease is still admitted only as its page is consumed.
         let memory = controls.request_memory();
         let total: usize = entry.charges.iter().map(|charge| charge.raw).sum();
-        if total > memory.budget().saturating_sub(memory.current_bytes()) {
+        let Some(remaining) = memory.budget().checked_sub(memory.current_bytes()) else {
+            return Ok(None);
+        };
+        // A multi-page reader pins the original backing even when a page
+        // contributes no rows. Include those pins in the shared headroom
+        // check before any predicate can run. Mandatory leases still decide.
+        if total > remaining || (!entry.tail.is_empty() && !memory.has_headroom(remaining)) {
             return Ok(None);
         }
         let Ok(Some(first)) =

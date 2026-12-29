@@ -300,6 +300,7 @@ impl Cassie {
             feedback_persistence_lock: Arc::new(Mutex::new(())),
             feedback_pending: Arc::default(),
             feedback_reconciliation_required: Arc::new(AtomicBool::new(false)),
+            projection_hash_repair: Arc::default(),
             normalized_vector_cache: Arc::new(Mutex::new(BTreeMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(BTreeMap::new())),
             vector_search_result_cache,

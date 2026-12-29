@@ -418,7 +418,9 @@ impl PendingUpsert<'_> {
                 return Ok(Publication::Blocked(blocked_on_key(claim)));
             }
         };
-        if let Err(error) = cassie.publish_statement_batch(Some(self.session), batch, controls) {
+        if let Err(error) =
+            cassie.publish_row_mutation_statement_batch(Some(self.session), batch, controls)
+        {
             cassie
                 .transaction_unique_waits
                 .release_keys(self.owner, &written);

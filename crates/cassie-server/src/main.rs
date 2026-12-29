@@ -16,6 +16,7 @@ use std::sync::Arc;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod observability;
+mod projection_hash_worker;
 mod server_resources;
 mod server_storage;
 
@@ -179,6 +180,13 @@ async fn run(
     }
 
     let shutdown = Arc::new(Shutdown::new());
+    let hash_repair = cassie.begin_deferred_projection_hash_repair().map(|owner| {
+        tokio::spawn(projection_hash_worker::run(
+            owner,
+            Arc::clone(&cassie),
+            Arc::clone(&shutdown),
+        ))
+    });
     let pgwire = tokio::spawn(cassie::pgwire::server::run_with_shutdown(
         config.pgwire_listen.clone(),
         cassie.clone(),
@@ -195,6 +203,11 @@ async fn run(
     let feedback = tokio::spawn(publish_runtime_feedback(cassie.clone(), shutdown.clone()));
 
     let result = supervise_listeners(&shutdown, pgwire, rest, stop, Some(lease_lost)).await;
+    if let Some(worker) = hash_repair {
+        if let Err(error) = worker.await {
+            tracing::warn!(%error, "Projection hash worker task failed");
+        }
+    }
     // The publisher holds a server handle; it exits once the drain is requested.
     if feedback.await.is_err() {
         tracing::warn!("Operator feedback publisher task failed");

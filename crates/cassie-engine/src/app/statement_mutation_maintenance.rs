@@ -4,7 +4,7 @@ use cassie_storage::adapter::documents::RollupSourceChangeReport;
 use cassie_storage::adapter::QueryStorageRequest;
 use std::time::Duration;
 
-use super::{Cassie, CommittedCollection, CommittedWriteBatch};
+use super::{Cassie, CommittedCollection, CommittedWriteBatch, HashRetirement};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -64,8 +64,9 @@ impl Cassie {
         committed: CommittedCollection,
         controls: &QueryExecutionControls,
         copy_finish: bool,
-        replayable_local_buffered: bool,
+        hash_retirement: HashRetirement,
     ) -> Result<(), CassieError> {
+        let replayable_local_buffered = hash_retirement != HashRetirement::Inline;
         let _catalog = self.lock_maintenance_catalog(controls)?;
         let collection = &committed.collection;
         let names = std::slice::from_ref(collection);
@@ -100,21 +101,28 @@ impl Cassie {
                         self.runtime.record_cardinality_unavailable();
                     }
                 }
-                let maintenance = if replayable_local_buffered {
-                    self.midge.refresh_replayable_sql_maintenance_after_commit(
+                let maintenance = match hash_retirement {
+                    HashRetirement::Deferred => self
+                        .midge
+                        .refresh_replayable_sql_column_maintenance_after_commit(
+                            collection,
+                            &committed.changed_ids,
+                        ),
+                    HashRetirement::BufferedInline => {
+                        self.midge.refresh_replayable_sql_maintenance_after_commit(
+                            collection,
+                            committed.row_delta,
+                            &committed.changed_ids,
+                            committed.relation_id,
+                        )
+                    }
+                    HashRetirement::Inline => self.midge.refresh_document_maintenance_after_commit(
                         collection,
                         committed.row_delta,
                         &committed.changed_ids,
-                        committed.relation_id,
-                    )
-                } else {
-                    self.midge.refresh_document_maintenance_after_commit(
-                        collection,
-                        committed.row_delta,
-                        &committed.changed_ids,
-                    )
+                    ),
                 };
-                if maintenance.is_ok() {
+                if hash_retirement != HashRetirement::Deferred && maintenance.is_ok() {
                     let _ = self.refresh_projection_metadata(collection);
                 }
                 let _ = crate::executor::mark_source_projections_stale_external(self, collection);

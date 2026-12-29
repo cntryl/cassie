@@ -100,7 +100,12 @@ impl Cassie {
             if catalog.is_some() {
                 self.bump_transaction_schema_epoch()?;
             }
-            self.apply_staged_write_batches(session, Some(controls), transactional_ddl)
+            self.apply_staged_write_batches_under_commit_gates(
+                session,
+                Some(controls),
+                transactional_ddl,
+                collections,
+            )
         };
         if repeatable_write {
             let request = controls.storage_request();

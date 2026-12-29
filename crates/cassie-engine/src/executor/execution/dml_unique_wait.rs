@@ -297,7 +297,7 @@ fn attempt_new_unique_dml(
         }
     }
     if !arbitrate {
-        cassie.publish_statement_batch(Some(original), batch, controls)?;
+        cassie.publish_row_mutation_statement_batch(Some(original), batch, controls)?;
         return Ok(AtomicDmlAttempt::Published(result));
     }
     let owner = if batch.has_enclosing_transaction() {
@@ -385,7 +385,8 @@ fn attempt_unique_dml_publication(
         });
     }
     if !pending.batch.has_enclosing_transaction() {
-        let publication = cassie.publish_statement_batch(Some(original), pending.batch, controls);
+        let publication =
+            cassie.publish_row_mutation_statement_batch(Some(original), pending.batch, controls);
         waits.release_owner(pending.owner);
         publication?;
     }

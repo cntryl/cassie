@@ -84,13 +84,17 @@ fn controlled_text_fields(
         .controls
         .reserve_query_memory(add(512, mul(longest_name, 32)?)?)?;
     let mut keys = HashSet::<String>::new();
-    let mut fields = Vec::new();
+    let mut fields = Vec::<String>::new();
     let mut table_bytes = 0;
     let mut key_heap = 0;
     for row in rows {
         check_timeout(env.controls)?;
         for (name, value) in row.entries() {
             if !matches!(value, Value::String(_) | Value::Json(_)) {
+                continue;
+            }
+            // The last retained spelling is already in the canonical set.
+            if fields.last().is_some_and(|field| field == name.as_str()) {
                 continue;
             }
             #[cfg(test)]

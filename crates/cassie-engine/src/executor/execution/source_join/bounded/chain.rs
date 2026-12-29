@@ -53,6 +53,10 @@ pub(in crate::executor::execution) use pull::PullLookup;
 #[path = "chain/probe.rs"]
 mod probe;
 
+#[path = "chain/visits.rs"]
+mod visits;
+use visits::{visit_index, visit_index_hits};
+
 #[path = "chain/compact.rs"]
 mod compact;
 
@@ -554,57 +558,6 @@ fn integer_predicate(expr: &Expr) -> Option<(&str, Option<i64>)> {
 struct ReadCounts {
     first: usize,
     probes: usize,
-}
-
-fn visit_index(
-    env: &SourceExecutionEnv<'_>,
-    relation: &Relation<'_>,
-    (index, prepared): (&IndexMeta, &std::cell::OnceCell<PreparedScalarIndexScan>),
-    seek: Seek,
-    mut visit: impl FnMut(BatchRow, bool) -> Result<(), QueryError>,
-) -> Result<usize, QueryError> {
-    visit_index_hits(env, relation, (index, prepared), seek, |id, hit| {
-        relation.visit_qualified(env, id, hit, &mut visit)
-    })
-}
-
-fn visit_index_hits(
-    env: &SourceExecutionEnv<'_>,
-    relation: &Relation<'_>,
-    (index, prepared): (&IndexMeta, &std::cell::OnceCell<PreparedScalarIndexScan>),
-    seek: Seek,
-    mut visit: impl FnMut(&str, projection::Hit<'_>) -> Result<(), QueryError>,
-) -> Result<usize, QueryError> {
-    let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
-    #[cfg(test)]
-    if matches!(seek, Seek::Equality(_)) {
-        compact_tests::owned_request();
-    }
-    let request = seek.request();
-    let mut entries = 0;
-    if prepared.get().is_none() {
-        let resolved = env.cassie.midge.prepare_scalar_index_scan(index)?;
-        prepared.get_or_init(|| resolved);
-    }
-    let prepared = prepared
-        .get()
-        .ok_or_else(|| QueryError::General("prepared join index scan is missing".to_owned()))?;
-    env.cassie.midge.visit_prepared_scalar_index_ids(
-        prepared,
-        &request,
-        &env.controls.storage_request(),
-        |id| {
-            #[cfg(test)]
-            if matches!(seek, Seek::Equality(_)) {
-                compact_tests::owned_id();
-            }
-            entries += 1;
-            relation.read_indexed(env, &id, |hit| visit(&id, hit))?;
-            Ok::<_, QueryError>(true)
-        },
-    )?;
-    seek.record(env, relation, index, entries);
-    Ok(entries)
 }
 
 fn visit_anchor(

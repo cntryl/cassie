@@ -5,10 +5,13 @@ thread_local! {
     static INDEX_LABEL_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn index_label(label: &str) -> String {
+fn set_index_label(current: &mut String, label: &str) {
+    if current.as_str() == label {
+        return;
+    }
     #[cfg(test)]
     INDEX_LABEL_COPIES.set(INDEX_LABEL_COPIES.get() + 1);
-    label.to_owned()
+    *current = label.to_owned();
 }
 
 impl RuntimeState {
@@ -139,9 +142,12 @@ impl RuntimeState {
         F: FnOnce(&mut RuntimeMetricsState),
     {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.read_paths.last_index_scan_collection = index_label(collection);
-        metrics.read_paths.last_index_scan_index = index_label(index);
-        metrics.read_paths.last_index_scan_mode = index_label(mode);
+        set_index_label(
+            &mut metrics.read_paths.last_index_scan_collection,
+            collection,
+        );
+        set_index_label(&mut metrics.read_paths.last_index_scan_index, index);
+        set_index_label(&mut metrics.read_paths.last_index_scan_mode, mode);
         metrics.read_paths.last_index_scan_rows = rows as u64;
         update(&mut metrics);
     }

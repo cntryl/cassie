@@ -256,3 +256,114 @@ fn should_distinguish_signed_integer_probe_keys_from_other_seek_shapes() {
     assert_ne!(keys[2], reversed.key);
     assert_eq!(keys[2].len(), 39);
 }
+
+/// Refs #1864
+#[test]
+fn should_match_the_complete_generic_probe_frame_for_signed_integer_seeks() {
+    // Arrange
+    let values = [i64::MIN, -123_456_789, -1, 0, 1, i64::MAX];
+    let relation = 123;
+    let index = 777;
+
+    // Act
+    let frames = values.map(|value| super::integer_key(relation, index, value));
+
+    // Assert
+    for (value, key) in values.into_iter().zip(frames) {
+        let request = ScalarIndexScanRequest {
+            equality_prefix: vec![json!(value)],
+            ..ScalarIndexScanRequest::default()
+        };
+        let generic = super::ProbeKey::new(relation, index, &request).unwrap();
+        assert_eq!(key.as_slice(), generic.key);
+        let mut encoder = cntryl_lexkey::Encoder::with_capacity(8);
+        encoder.encode_i64_into(value);
+        assert_eq!(&key[26..34], encoder.as_slice());
+    }
+}
+
+/// Refs #1864
+#[test]
+fn should_share_the_same_ordered_payload_between_borrowed_and_owned_id_visits() {
+    // Arrange
+    let (midge, index) = fixture();
+    put_entry(&midge, &index, "b");
+    let request = TestRequest::default();
+    let prepared = midge.prepare_scalar_index_scan(&index).unwrap();
+    let borrowed = || {
+        let mut ids = Vec::new();
+        midge
+            .visit_prepared_scalar_integer_ids(&prepared, 7, &request.context(), |id| {
+                ids.push(id.to_owned());
+                Ok::<_, CassieError>(true)
+            })
+            .unwrap();
+        ids
+    };
+
+    // Act
+    let first = borrowed();
+    let second = probe(&midge, &index, &request).unwrap();
+    let third = borrowed();
+    let metrics = midge.index_probe_cache_metrics();
+    put_entry(&midge, &index, "c");
+    let changed = borrowed();
+    midge.configure_row_cache_budget(0);
+    let uncached = borrowed();
+
+    // Assert
+    assert_eq!(first, ["a", "b"]);
+    assert_eq!(second, first);
+    assert_eq!(third, first);
+    assert_eq!((metrics.fills, metrics.hits), (1, 2));
+    assert_eq!(changed, ["a", "b", "c"]);
+    assert_eq!(uncached, changed);
+    assert_eq!(request.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1864
+#[test]
+fn should_resolve_borrowed_integer_probes_on_each_readers_snapshot() {
+    // Arrange
+    use crate::adapter::{NativeStatementReadScope, NativeStatementSnapshot};
+    use std::sync::Arc;
+
+    let (midge, index) = fixture();
+    let midge = Arc::new(midge);
+    let controls = TestRequest::default();
+    let prepared = midge.prepare_scalar_index_scan(&index).unwrap();
+    let old =
+        NativeStatementSnapshot::capture(&midge, "postgres", &controls.context(), false).unwrap();
+    let read = || {
+        let mut ids = Vec::new();
+        midge
+            .visit_prepared_scalar_integer_ids(&prepared, 7, &controls.context(), |id| {
+                ids.push(id.to_owned());
+                Ok::<_, CassieError>(true)
+            })
+            .unwrap();
+        ids
+    };
+    assert_eq!(read(), ["a"]);
+    put_entry(&midge, &index, "b");
+    let fresh =
+        NativeStatementSnapshot::capture(&midge, "postgres", &controls.context(), false).unwrap();
+
+    // Act
+    let current = read();
+    let historical = {
+        let _scope = NativeStatementReadScope::enter(Some(&old), None);
+        read()
+    };
+    let repeated = {
+        let _scope = NativeStatementReadScope::enter(Some(&fresh), None);
+        read()
+    };
+
+    // Assert
+    assert_eq!(current, ["a", "b"]);
+    assert_eq!(historical, ["a"]);
+    assert_eq!(repeated, current);
+    drop((old, fresh));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

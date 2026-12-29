@@ -177,27 +177,32 @@ fn should_reuse_dimension_pages_only_for_the_visible_relation_version() {
 /// Refs #1875
 #[test]
 fn should_ignore_a_stale_dimension_fill_after_a_newer_publication() {
+    use std::sync::Arc;
+
     // Arrange
     let (cassie, session) = fixture(257);
+    let cassie = Arc::new(cassie);
     let writer = cassie.create_session("root", None);
     let cache = &cassie.runtime.finished_inputs;
-    cassie
-        .execute_sql(&session, "BEGIN ISOLATION LEVEL REPEATABLE READ", vec![])
-        .expect("snapshot");
-    assert_eq!(run(&cassie, &session, FIRST), 1);
-    cassie
-        .execute_sql(&writer, "UPDATE dims SET k = 2 WHERE mark = 257", vec![])
-        .expect("update");
-    assert_eq!(run(&cassie, &writer, LAST), 0);
+    let commit = Arc::clone(&cassie);
+    // The outer reader has captured its old dimension but has yet to publish.
+    let hook = crate::executor::JoinReadProbe::install(move || {
+        commit
+            .execute_sql(&writer, "UPDATE dims SET k = 2 WHERE mark = 257", vec![])
+            .expect("update");
+        assert_eq!(run(&commit, &writer, LAST), 0);
+        assert_eq!(run(&commit, &writer, LAST), 0);
+    });
 
     // Act
     let old = run(&cassie, &session, LAST);
-    let current = run(&cassie, &writer, LAST);
-    cassie
-        .execute_sql(&session, "ROLLBACK", vec![])
-        .expect("rollback");
+    drop(hook);
+    let before = cache.metrics();
+    let current = run(&cassie, &session, LAST);
 
     // Assert
     assert_eq!((old, current), (1, 0));
-    assert_eq!(cache.metrics()["hits"], 1);
+    assert_eq!(before["hits"], 1);
+    assert_eq!(cache.metrics()["hits"], 2);
+    assert_eq!(cache.metrics()["dimension_rows"], 514);
 }

@@ -10,7 +10,9 @@
 //!
 //! A hit replays the recorded entries through the same per-entry visitor,
 //! controls and memory charges as a native scan. Only small, completely
-//! visited results are recorded.
+//! visited results are recorded. Threshold checks keep a separate fixed-width
+//! proof: a lower bound on early stop, or an exact count on a complete scan
+//! too large to fit the entry count limit.
 
 use bytes::Bytes;
 
@@ -32,9 +34,14 @@ impl ProbeKey {
     /// `None` when a bound has no scalar key encoding; the scan reports that.
     pub(super) fn new(relation: u64, index: u64, request: &ScalarIndexScanRequest) -> Option<Self> {
         let mut key = Vec::with_capacity(64);
+        key.push(0);
         key.extend_from_slice(&relation.to_be_bytes());
         key.extend_from_slice(&index.to_be_bytes());
-        push_len(&mut key, request.equality_prefix.len());
+        key.extend_from_slice(
+            &u32::try_from(request.equality_prefix.len())
+                .ok()?
+                .to_be_bytes(),
+        );
         for value in &request.equality_prefix {
             push_value(&mut key, value)?;
         }
@@ -48,13 +55,41 @@ impl ProbeKey {
             }
         }
         key.push(u8::from(request.reverse));
-        key.extend_from_slice(
-            &request
-                .limit
-                .map_or(u64::MAX, |limit| limit as u64)
-                .to_be_bytes(),
-        );
+        key.push(u8::from(request.limit.is_some()));
+        if let Some(limit) = request.limit {
+            key.extend_from_slice(&u64::try_from(limit).ok()?.to_be_bytes());
+        }
         Some(Self { relation, key })
+    }
+
+    /// Select a disjoint namespace without holding two encoded requests.
+    pub(super) fn use_count(&mut self, enabled: bool) {
+        self.key[0] = u8::from(enabled);
+    }
+}
+
+/// A stopped visitor proves only that the threshold was reached, even if
+/// its last entry happened to be the last entry in the underlying range.
+pub(super) fn count_proof(entries: u64, threshold: u64) -> Option<[u8; 9]> {
+    let mut bytes = [0; 9];
+    if entries >= threshold {
+        bytes[0] = 1;
+    } else if entries > MAX_ENTRIES as u64 {
+        bytes[0] = 2;
+    } else {
+        return None;
+    }
+    bytes[1..].copy_from_slice(&entries.to_be_bytes());
+    Some(bytes)
+}
+
+pub(super) fn count_answer(recorded: &[u8], threshold: u64) -> Option<bool> {
+    let (&tag, bytes) = recorded.split_first()?;
+    let count = u64::from_be_bytes(bytes.try_into().ok()?);
+    match tag {
+        1 if count >= threshold => Some(false),
+        2 if count > MAX_ENTRIES as u64 => Some(count < threshold),
+        _ => None,
     }
 }
 

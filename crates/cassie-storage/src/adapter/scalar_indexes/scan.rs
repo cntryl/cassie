@@ -142,11 +142,44 @@ impl Midge {
         controls: &StorageRequestContext<'_>,
         limit: u64,
     ) -> Result<bool, CassieError> {
+        let (tx, index) = self.resolve_scalar_read(index, controls)?;
+        if request.limit == Some(0) {
+            return Ok(limit > 0);
+        }
+        let mut probe = Self::probe_key(&tx, &index, request)?;
+        let proof =
+            if limit > 0 && !controls.has_scan_control() && tx.checkpoint_storage().is_none() {
+                tx.heap_snapshot()
+            } else {
+                None
+            };
+        if let (Some((epochs, epoch)), Some(key)) = (proof, &mut probe) {
+            check_controls(controls)?;
+            key.use_count(true);
+            let recorded = self
+                .index_probe_cache
+                .lookup(epochs, key.relation, &key.key, epoch);
+            if let Some(answer) =
+                recorded.and_then(|bytes| probe_cache::count_answer(&bytes, limit))
+            {
+                check_controls(controls)?;
+                return Ok(answer);
+            }
+            key.use_count(false);
+        }
+
         let mut entries = 0_u64;
-        self.visit_scalar_entries(index, request, None, controls, |_, _, _| {
+        self.scan_probe(&tx, &index, request, controls, probe.as_ref(), |_, _, _| {
             entries += 1;
             Ok::<_, CassieError>(entries < limit)
         })?;
+        if let (Some((epochs, epoch)), Some(mut key), Some(bytes)) =
+            (proof, probe, probe_cache::count_proof(entries, limit))
+        {
+            key.use_count(true);
+            self.index_probe_cache
+                .fill(epochs, key.relation, &key.key, epoch, &bytes);
+        }
         Ok(entries < limit)
     }
 
@@ -219,14 +252,23 @@ impl Midge {
         controls: &StorageRequestContext<'_>,
         visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
-        check_controls(controls)?;
-        let collection = self.canonical_collection_name(&index.collection);
-        let tx = self.begin_data_readonly_tx_for(&collection)?;
-        let index = self.resolve_scalar_scan_index(index, &collection, &tx)?;
+        let (tx, index) = self.resolve_scalar_read(index, controls)?;
         match staged {
             Some(staged) => self.scan_staged_entries(&tx, &index, request, staged, controls, visit),
             None => self.scan_resolved_entries(&tx, &index, request, controls, visit),
         }
+    }
+
+    fn resolve_scalar_read(
+        &self,
+        index: &IndexMeta,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(crate::adapter::DataReadTransaction, IndexMeta), CassieError> {
+        check_controls(controls)?;
+        let collection = self.canonical_collection_name(&index.collection);
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let index = self.resolve_scalar_scan_index(index, &collection, &tx)?;
+        Ok((tx, index))
     }
 
     pub(super) fn scan_resolved_entries<E: From<CassieError>>(
@@ -235,21 +277,39 @@ impl Midge {
         index: &IndexMeta,
         request: &ScalarIndexScanRequest,
         controls: &StorageRequestContext<'_>,
-        mut visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
+        visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
         if request.limit == Some(0) {
             return Ok(());
         }
 
+        let probe = Self::probe_key(tx, index, request)?;
+        self.scan_probe(tx, index, request, controls, probe.as_ref(), visit)
+    }
+
+    fn probe_key(
+        tx: &crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+    ) -> Result<Option<ProbeKey>, CassieError> {
+        if tx.heap_snapshot().is_none() {
+            return Ok(None);
+        }
+        let (relation, index_id) = Self::scalar_index_storage_ids(index)?;
+        Ok(ProbeKey::new(relation, index_id, request))
+    }
+
+    fn scan_probe<E: From<CassieError>>(
+        &self,
+        tx: &crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+        controls: &StorageRequestContext<'_>,
+        probe: Option<&ProbeKey>,
+        mut visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
+    ) -> Result<(), E> {
         let snapshot = tx.heap_snapshot();
-        let probe = match snapshot {
-            Some(_) => {
-                let (relation, index_id) = Self::scalar_index_storage_ids(index)?;
-                ProbeKey::new(relation, index_id, request)
-            }
-            None => None,
-        };
-        if let (Some((epochs, epoch)), Some(probe)) = (snapshot, &probe) {
+        if let (Some((epochs, epoch)), Some(probe)) = (snapshot, probe) {
             check_controls(controls)?;
             if let Some(recorded) =
                 self.index_probe_cache
@@ -267,7 +327,7 @@ impl Midge {
         }
         let query = Self::scalar_index_query(index, request)?;
         check_controls(controls)?;
-        let mut recorder = probe.as_ref().map(|_| probe_cache::Recorder::default());
+        let mut recorder = probe.map(|_| probe_cache::Recorder::default());
         let mut complete = true;
         let mut visited = 0_usize;
         tx.try_fold_scan(&query, (), |(), key, raw_value| {

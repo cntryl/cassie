@@ -5,9 +5,13 @@ use std::sync::Arc;
 use cassie_core::types::{DataType, FieldSchema, Schema};
 use serde_json::json;
 
-use super::{PointRow, ProvenValue, RelationPointReader};
+use super::{PointRow, ProvenValue, RelationPointReader, POINT_PLANS};
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::Midge;
+use crate::adapter::{CassieError, Midge, StorageFamily};
+
+fn take_plans() -> usize {
+    POINT_PLANS.with(std::cell::Cell::take)
+}
 
 const TABLE: &str = "typed_point_reads";
 
@@ -148,4 +152,125 @@ fn should_read_documents_when_a_reader_cannot_prove_whole_rows() {
         (document.id, document.payload),
         (expected.id, expected.payload)
     );
+}
+
+/// Refs #1864
+#[test]
+fn should_avoid_document_planning_for_proven_point_reads() {
+    // Arrange
+    let midge = fixture(&[("day", DataType::Int)]);
+    put(&midge, "a", json!({"day": 4}));
+    let owner = TestRequest::default();
+    take_plans();
+
+    // Act
+    let reader = reader(&midge, None);
+    let first = reader.read_typed("a", &owner.context()).unwrap();
+    let missing = reader.read("absent", &owner.context()).unwrap();
+    let second = reader.read_typed("a", &owner.context()).unwrap();
+    let plans = take_plans();
+
+    // Assert
+    assert!(matches!(first, Some(PointRow::Proven { .. })));
+    assert!(missing.is_none());
+    assert!(matches!(second, Some(PointRow::Proven { .. })));
+    assert_eq!(plans, 0);
+    drop((first, second));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1864
+#[test]
+fn should_share_the_first_document_plan_across_both_point_read_methods() {
+    // Arrange
+    let midge = fixture(&[("day", DataType::Int), ("note", DataType::Text)]);
+    put(&midge, "complete", json!({"day": 4, "note": "full"}));
+    let schema = midge.row_schema(TABLE).unwrap();
+    let sparse = crate::row_blob::encode_row(&schema, &json!({"day": 5})).unwrap();
+    midge
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::row_key(schema.relation_id, "sparse"),
+            &sparse,
+        )
+        .unwrap();
+    let owner = TestRequest::default();
+    let controls = owner.context();
+    take_plans();
+    let reader = reader(&midge, None);
+
+    // Act
+    let first = reader.read_typed("complete", &controls).unwrap();
+    let before = take_plans();
+    let sparse = reader.read_typed("sparse", &controls).unwrap();
+    let after = take_plans();
+    let reread = reader
+        .read("sparse", &controls)
+        .unwrap()
+        .unwrap()
+        .into_parts()
+        .0;
+    let complete = reader.read_typed("complete", &controls).unwrap();
+
+    // Assert
+    assert!(matches!(first, Some(PointRow::Proven { .. })));
+    let Some(PointRow::Document(document)) = sparse else {
+        panic!("incomplete frame must use the document path");
+    };
+    assert_eq!(document.into_parts().0.payload, json!({"day": 5}));
+    assert_eq!(reread.payload, json!({"day": 5}));
+    assert!(matches!(complete, Some(PointRow::Proven { .. })));
+    assert_eq!((before, after, take_plans()), (0, 1, 0));
+    drop((first, complete));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1864
+#[test]
+fn should_defer_projected_planning_until_a_point_read_has_admitted_its_row() {
+    // Arrange
+    let midge = fixture(&[("old", DataType::Int), ("note", DataType::Text)]);
+    put(&midge, "a", json!({"old": 7, "note": "ignored"}));
+    midge
+        .alter_collection_rename_column(TABLE, "old", "day")
+        .expect("rename");
+    let projection = Some(&["day", "old"][..]);
+    let reference = reader(&midge, projection);
+    let owner = TestRequest::default();
+    let (document, memory) = reference
+        .read("a", &owner.context())
+        .unwrap()
+        .unwrap()
+        .into_parts();
+    let charge = memory.bytes();
+    drop(memory);
+    let short = TestRequest::with_budget(charge - 1);
+    let exact = TestRequest::with_budget(charge);
+    let canceled = TestRequest::default();
+    canceled.cancel();
+    take_plans();
+
+    // Act
+    let reader = reader(&midge, projection);
+    let interrupted = reader.read("a", &canceled.context());
+    let refused = reader.read_typed("a", &short.context());
+    let before = take_plans();
+    let admitted = reader.read("a", &exact.context()).unwrap().unwrap();
+    let after = take_plans();
+    let (projected, memory) = admitted.into_parts();
+    drop(memory);
+    let other = reader.read_typed("a", &exact.context()).unwrap();
+
+    // Assert
+    assert!(matches!(interrupted, Err(CassieError::QueryCanceled)));
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(projected.payload, json!({"day": 7}));
+    assert_eq!(projected.payload, document.payload);
+    let Some(PointRow::Document(other)) = other else {
+        panic!("projected document")
+    };
+    assert_eq!(other.into_parts().0.payload, projected.payload);
+    assert_eq!((before, after, take_plans()), (0, 1, 0));
+    assert_eq!(short.current_query_memory_bytes(), 0);
+    assert_eq!(exact.current_query_memory_bytes(), 0);
 }

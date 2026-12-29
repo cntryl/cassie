@@ -2,17 +2,26 @@
 //! physical leases stay with the batch. The independent cap is a residency
 //! limit, not a second charge to the shared query pool.
 
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cassie_core::request::{RequestMemory, RequestMemoryExposure, RequestMemoryReservation};
-use cassie_runtime::controls::{memory_budget_error, QueryExecutionControls};
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+use cassie_runtime::controls::memory_budget_error;
+use cassie_runtime::controls::QueryExecutionControls;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
 use cassie_runtime::CassieError;
 
 use crate::config::CassieRuntimeLimits;
 use crate::executor::typed_batch::TypedBatch;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
 use crate::types::{ColumnName, DataType};
+
+mod dimension;
+pub(crate) use dimension::{DimensionCapture, DimensionInput};
+use dimension::{PageCharge, Provisional, MAX_PAGES};
 
 /// Family, physical relation, row schema revision and snapshot-visible version.
 type Version = (u32, u64, u32, u64);
@@ -23,28 +32,22 @@ struct Entry {
     version: Version,
     batch: TypedBatch,
     tail: Vec<TypedBatch>,
+    charges: [PageCharge; MAX_PAGES],
     descriptor: RequestMemoryReservation,
     resident: RequestMemoryReservation,
 }
 
 /// A probe must hold the entry until its qualified views are dropped.
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
 pub(crate) struct InputView {
     entry: Arc<Entry>,
     _exposure: Option<RequestMemoryExposure>,
 }
 
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
 impl InputView {
-    #[cfg(any(test, feature = "replay-benchmark-observation"))]
     pub(crate) fn page(&self, index: usize) -> Option<&TypedBatch> {
-        if index == 0 {
-            Some(&self.entry.batch)
-        } else {
-            self.entry.tail.get(index - 1)
-        }
-    }
-
-    pub(crate) fn batch(&self) -> &TypedBatch {
-        &self.entry.batch
+        self.entry.page(index)
     }
 }
 
@@ -62,6 +65,7 @@ pub(crate) struct FinishedInputs {
     #[cfg(any(test, feature = "replay-benchmark-observation"))]
     diagnostic: std::sync::atomic::AtomicBool,
     entries: Mutex<Entries>,
+    provisional: [Provisional; SLOTS],
     dimension_rows: AtomicU64,
     hits: AtomicU64,
     misses: AtomicU64,
@@ -80,6 +84,7 @@ impl FinishedInputs {
             #[cfg(any(test, feature = "replay-benchmark-observation"))]
             diagnostic: std::sync::atomic::AtomicBool::new(false),
             entries: Mutex::default(),
+            provisional: std::array::from_fn(|_| Provisional::default()),
             dimension_rows: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
@@ -92,6 +97,7 @@ impl FinishedInputs {
             .fetch_add(rows as u64, Ordering::Relaxed);
     }
 
+    #[cfg(test)]
     pub(crate) fn lookup(
         &self,
         version: Version,
@@ -101,6 +107,7 @@ impl FinishedInputs {
         self.lookup_bounded(version, schema, controls, None)
     }
 
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
     pub(crate) fn lookup_bounded(
         &self,
         version: Version,
@@ -146,6 +153,7 @@ impl FinishedInputs {
         }))
     }
 
+    #[cfg(test)]
     pub(crate) fn insert(
         &self,
         version: Version,
@@ -166,18 +174,25 @@ impl FinishedInputs {
                 self.capacity.reserve(total)
             })
             .ok()?;
-        let descriptor = controls.request_memory().reserve(descriptor).ok()?;
+        let descriptor = controls.request_memory().reserve_optional(descriptor)?;
+        let mut charges = [PageCharge::default(); MAX_PAGES];
+        charges[0] = PageCharge::of(batch, bytes);
         let entry = Arc::new(Entry {
             version,
             batch: batch.clone(),
             tail: Vec::new(),
+            charges,
             descriptor,
             resident,
         });
-        Some(self.publish(entry))
+        self.publish(&entry);
+        Some(InputView {
+            entry,
+            _exposure: None,
+        })
     }
 
-    fn publish(&self, entry: Arc<Entry>) -> InputView {
+    fn publish(&self, entry: &Arc<Entry>) {
         let version = entry.version;
         let batch = &entry.batch;
         let mut entries = self.entries.lock().expect("finished inputs");
@@ -188,29 +203,45 @@ impl FinishedInputs {
                     && old.batch.schema() == batch.schema()
             })
         });
+        if existing.is_some_and(|slot| {
+            let old = entries.slots[slot].as_ref().expect("matching entry");
+            old.version.3 >= version.3 && old.version.2 >= version.2
+        }) {
+            return;
+        }
         let slot = existing.unwrap_or_else(|| {
             let next = entries.next;
             entries.next = (next + 1) % SLOTS;
             next
         });
-        if entries.slots[slot].replace(Arc::clone(&entry)).is_some() {
+        if entries.slots[slot].replace(Arc::clone(entry)).is_some() {
             self.evictions.fetch_add(1, Ordering::Relaxed);
-        }
-        InputView {
-            entry,
-            _exposure: None,
         }
     }
 
     pub(super) fn try_reclaim(&self) -> bool {
+        self.reclaim(None)
+    }
+
+    fn reclaim(&self, local: Option<&RequestMemory>) -> bool {
+        let mut released = false;
+        for candidate in &self.provisional {
+            released |= candidate.retire(local);
+        }
         let Ok(mut entries) = self.entries.try_lock() else {
-            return false;
+            return released;
         };
         #[cfg(any(test, feature = "replay-benchmark-observation"))]
-        let mut released = entries.pending.take().is_some();
-        #[cfg(not(any(test, feature = "replay-benchmark-observation")))]
-        let mut released = false;
+        if local.is_none() {
+            released |= entries.pending.take().is_some();
+        }
         for slot in &mut entries.slots {
+            if local.is_some_and(|memory| {
+                slot.as_ref()
+                    .is_some_and(|entry| !entry.descriptor.belongs_to(memory))
+            }) {
+                continue;
+            }
             if let Some(entry) = slot.take() {
                 released |= Arc::strong_count(&entry) == 1;
                 self.evictions.fetch_add(1, Ordering::Relaxed);
@@ -349,13 +380,19 @@ impl Capture {
 
     pub(crate) fn publish(mut self, cache: &FinishedInputs) -> InputView {
         let batch = self.pages.remove(0);
-        cache.publish(Arc::new(Entry {
+        let entry = Arc::new(Entry {
             version: self.version,
             batch,
             tail: self.pages,
+            charges: [PageCharge::default(); MAX_PAGES],
             descriptor: self.descriptor,
             resident: self.resident,
-        }))
+        });
+        cache.publish(&entry);
+        InputView {
+            entry,
+            _exposure: None,
+        }
     }
 }
 

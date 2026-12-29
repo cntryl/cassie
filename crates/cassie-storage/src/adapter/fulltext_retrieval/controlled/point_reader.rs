@@ -1,11 +1,12 @@
 //! Repeated authoritative point reads of one relation within a statement.
 //!
 //! A heap relation resolves its canonical name, storage mode, row schema,
-//! read transaction, decode plan and retained-size terms once, instead of
-//! once per row. Column-store relations keep the ordinary per-read path.
+//! read transaction and retained-size terms once, instead of once per row.
+//! Its document plan is prepared only on the first actual document decode.
+//! Column-store relations keep the ordinary per-read path.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use cassie_core::request::RequestMemoryReservation;
 
@@ -15,6 +16,17 @@ use crate::adapter::streaming_scans::{
 };
 use crate::adapter::{CassieError, DataReadTransaction, Midge, StorageRequestContext};
 use crate::row_blob::{RowDecodePlan, RowSchema};
+
+#[cfg(test)]
+thread_local! {
+    static POINT_PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn build_plan(schema: &RowSchema, projection: Option<&HashSet<String>>) -> RowDecodePlan {
+    #[cfg(test)]
+    POINT_PLANS.with(|count| count.set(count.get() + 1));
+    RowDecodePlan::new(schema, projection, false)
+}
 
 /// Point reads of one relation, with one projection, through a single
 /// resolved read state.
@@ -28,7 +40,7 @@ pub struct RelationPointReader {
 struct HeapState {
     tx: DataReadTransaction,
     schema: RowSchema,
-    plan: RowDecodePlan,
+    plan: OnceLock<RowDecodePlan>,
     terms: ProvisionalTerms,
     /// For a whole-row reader, the frames it can decode without the JSON document.
     proof: Option<LaneProof>,
@@ -85,7 +97,7 @@ impl Midge {
             };
             Some(HeapState {
                 proof,
-                plan: RowDecodePlan::new(&schema, projection.as_ref(), false),
+                plan: OnceLock::new(),
                 terms,
                 tx: self.begin_data_readonly_tx_for(&collection)?,
                 schema,
@@ -101,6 +113,11 @@ impl Midge {
 }
 
 impl RelationPointReader {
+    fn document_plan<'a>(&self, heap: &'a HeapState) -> &'a RowDecodePlan {
+        heap.plan
+            .get_or_init(|| build_plan(&heap.schema, self.projection.as_ref()))
+    }
+
     /// Reads one row, projected to the reader's projection when it has one.
     ///
     /// # Errors
@@ -139,7 +156,7 @@ impl RelationPointReader {
                 )
             },
             |raw| {
-                heap.plan
+                self.document_plan(heap)
                     .decode(raw, &hooks.decode_json)
                     .map_err(Into::into)
             },
@@ -195,8 +212,8 @@ impl RelationPointReader {
             },
             |raw| match proof.decode_row(raw) {
                 Some(values) => Ok(Decoded::Proven(values)),
-                None => heap
-                    .plan
+                None => self
+                    .document_plan(heap)
                     .decode(raw, &hooks.decode_json)
                     .map(Decoded::Document)
                     .map_err(Into::into),

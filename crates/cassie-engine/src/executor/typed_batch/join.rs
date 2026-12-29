@@ -326,11 +326,12 @@ impl<'a> HashJoinBuild<'a> {
     ) -> Result<Option<MatchBatch>, QueryError> {
         check_controls(&self.controls)?;
         let left_batch = probe_context.left;
+        let left_len = left_batch.len();
         let left_key = probe_context.left_key;
         let outer = probe_context.outer;
         let batch_size = probe_context.batch_size;
         let cursor = &mut probe_context.cursor;
-        if remaining == 0 || cursor.left_lane >= left_batch.len() {
+        if remaining == 0 || cursor.left_lane >= left_len {
             return Ok(None);
         }
         let direct = match (&self.build, &probe_context.integer) {
@@ -350,7 +351,7 @@ impl<'a> HashJoinBuild<'a> {
         right
             .try_reserve_exact(count)
             .map_err(|error| allocation_error(&error))?;
-        while left.len() < count && cursor.left_lane < left_batch.len() {
+        while left.len() < count && cursor.left_lane < left_len {
             probe();
             check_lane_controls(&self.controls, cursor.left_lane)?;
             if !cursor.probing {

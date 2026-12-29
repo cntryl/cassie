@@ -263,6 +263,7 @@ pub struct RequestMemoryTracker {
     budget_refusals: AtomicUsize,
     shared: Option<Arc<RequestMemoryTracker>>,
     pressure_reclaimer: std::sync::OnceLock<MemoryPressureReclaimer>,
+    optional_reclaimer: std::sync::OnceLock<MemoryPressureReclaimer>,
     denial: std::sync::OnceLock<std::sync::Mutex<std::sync::Weak<MemoryDenialObservation>>>,
 }
 
@@ -325,6 +326,7 @@ impl RequestMemory {
             budget_refusals: AtomicUsize::new(0),
             shared,
             pressure_reclaimer: std::sync::OnceLock::new(),
+            optional_reclaimer: std::sync::OnceLock::new(),
             denial: std::sync::OnceLock::new(),
         }))
     }
@@ -337,6 +339,35 @@ impl RequestMemory {
             .0
             .pressure_reclaimer
             .set(MemoryPressureReclaimer(Box::new(reclaim)));
+    }
+
+    /// Schedule a second nonblocking, weak reclaimer alongside prepared inputs.
+    /// Both reclaimers run on mandatory pressure before the single retry.
+    #[doc(hidden)]
+    pub fn install_optional_reclaimer(
+        &self,
+        reclaim: impl Fn(&Self) -> bool + Send + Sync + 'static,
+    ) {
+        self.0.optional_reclaimer.get_or_init(|| {
+            let tracker = self.downgrade();
+            MemoryPressureReclaimer(Box::new(move || {
+                tracker.upgrade().is_some_and(|owner| reclaim(&Self(owner)))
+            }))
+        });
+    }
+
+    /// Admit optional retention through every ancestor without evicting another
+    /// owner or reporting a mandatory refusal when the claim cannot fit.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn reserve_optional(&self, bytes: usize) -> Option<RequestMemoryReservation> {
+        if bytes != 0 {
+            try_reserve_tracker_memory(&self.0, bytes, Admission::Optional).ok()?;
+        }
+        Some(RequestMemoryReservation {
+            tracker: Arc::clone(&self.0),
+            bytes,
+        })
     }
 
     /// Observes final admission errors from this request, including lease growth.
@@ -450,6 +481,24 @@ impl RequestMemory {
         }))
     }
 
+    /// A required page view may displace optional owners on the local tracker.
+    /// No physical allocation is repeated or charged to the shared pool.
+    ///
+    /// # Errors
+    /// Returns the local admission error if the view cannot fit after reclamation.
+    #[doc(hidden)]
+    pub fn reserve_page_exposure(
+        &self,
+        payload: &RequestMemoryReservation,
+        bytes: usize,
+    ) -> Result<Option<RequestMemoryExposure>, MemoryBudgetError> {
+        let first = self.reserve_shared_exposure_bytes(payload, bytes);
+        if first.is_err() && reclaim_optional(&self.0) {
+            return self.reserve_shared_exposure_bytes(payload, bytes);
+        }
+        first
+    }
+
     #[must_use]
     pub fn current_bytes(&self) -> usize {
         self.0.current_bytes()
@@ -551,6 +600,19 @@ impl RequestMemoryRefusal {
 pub struct RequestMemoryExposure {
     tracker: Arc<RequestMemoryTracker>,
     bytes: usize,
+}
+
+impl RequestMemoryExposure {
+    /// Release local exposure for discarded parts of a still-pinned payload.
+    ///
+    /// # Panics
+    /// Panics if the requested retained size would increase the exposure.
+    #[doc(hidden)]
+    pub fn shrink_to(&mut self, retained_bytes: usize) {
+        assert!(retained_bytes <= self.bytes);
+        release_local_tracker_memory(&self.tracker, self.bytes - retained_bytes);
+        self.bytes = retained_bytes;
+    }
 }
 
 impl Drop for RequestMemoryExposure {
@@ -679,7 +741,7 @@ fn reserve_tracker_memory(
     if bytes == 0 {
         return Ok(());
     }
-    try_reserve_tracker_memory(tracker, bytes).inspect_err(|refusal| {
+    try_reserve_tracker_memory(tracker, bytes, Admission::Mandatory).inspect_err(|refusal| {
         if matches!(
             refusal,
             RequestMemoryRefusal::LocalLimit(_) | RequestMemoryRefusal::Shared(_)
@@ -702,23 +764,29 @@ fn reserve_tracker_memory(
     })
 }
 
+#[derive(Clone, Copy)]
+enum Admission {
+    Mandatory,
+    Optional,
+}
+
 fn try_reserve_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
+    admission: Admission,
 ) -> Result<(), RequestMemoryRefusal> {
     if let Err(initial) = reserve_local_tracker_memory(tracker, bytes) {
-        let released = tracker
-            .pressure_reclaimer
-            .get()
-            .is_some_and(|reclaim| (reclaim.0)());
-        if !released {
+        if matches!(admission, Admission::Optional) {
+            return Err(initial);
+        }
+        if !reclaim_optional(tracker) {
             return Err(initial);
         }
         // Retry the allocation once. No statement work is repeated.
         reserve_local_tracker_memory(tracker, bytes)?;
     }
     if let Some(shared) = &tracker.shared {
-        if let Err(error) = try_reserve_tracker_memory(shared, bytes) {
+        if let Err(error) = try_reserve_tracker_memory(shared, bytes, admission) {
             tracker.used.fetch_sub(bytes, Ordering::AcqRel);
             return Err(match error {
                 RequestMemoryRefusal::LocalLimit(limit) => RequestMemoryRefusal::Shared(limit),
@@ -729,6 +797,18 @@ fn try_reserve_tracker_memory(
         record_local_admission(tracker, bytes);
     }
     Ok(())
+}
+
+fn reclaim_optional(tracker: &RequestMemoryTracker) -> bool {
+    let first = tracker
+        .pressure_reclaimer
+        .get()
+        .is_some_and(|reclaim| (reclaim.0)());
+    let second = tracker
+        .optional_reclaimer
+        .get()
+        .is_some_and(|reclaim| (reclaim.0)());
+    first || second
 }
 
 fn reserve_local_tracker_memory(

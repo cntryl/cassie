@@ -56,7 +56,13 @@ fn table(
                 .collect()
         })
     });
+    // The statement's folded predicates can still own their constants after
+    // the query's rows and operator state have dropped.
+    let memory = controls.request_memory().clone();
+    drop(controls.with_typed_predicate_state(Option::take));
     assert_eq!(controls.current_query_memory_bytes(), 0);
+    drop(controls);
+    assert_eq!(memory.current_bytes(), 0);
     result
 }
 

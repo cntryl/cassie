@@ -220,3 +220,62 @@ fn should_resweep_writes_behind_a_pending_hash_debt_cursor() {
     );
     assert!(!repair.has_work());
 }
+
+/// Refs #1630
+#[test]
+fn should_account_for_plain_sql_before_releasing_its_commit_write_gate() {
+    use crate::catalog::CollectionCardinalityStats;
+
+    // Arrange
+    let path = LocalDataDir::new();
+    let cassie =
+        Cassie::new_local_with_data_dir_and_config(&path.0, CassieRuntimeConfig::default())
+            .expect("open local storage");
+    cassie.startup().unwrap();
+    let session = cassie.create_session("projector", None);
+    let collection = cassie.midge.canonical_collection_name("deferred_receipt");
+    for sql in [
+        "CREATE TABLE deferred_receipt (value INT)",
+        "INSERT INTO deferred_receipt VALUES (1)",
+        "BEGIN",
+        "INSERT INTO deferred_receipt VALUES (2)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).unwrap();
+    }
+    cassie.catalog.set_cardinality_stats(
+        &collection,
+        CollectionCardinalityStats {
+            row_count: 1,
+            ..CollectionCardinalityStats::default()
+        },
+    );
+    let mut repair = cassie.begin_deferred_projection_hash_repair().unwrap();
+    repair.advance().unwrap();
+    let controls = cassie.runtime.query_controls(std::time::Instant::now());
+    let collections = std::slice::from_ref(&collection);
+
+    // Act
+    let _catalog = cassie.catalog_publication.read();
+    let (committed, count_under_gate) = cassie.midge.with_collection_gates(collections, || {
+        let committed = cassie
+            .apply_staged_write_batches_under_commit_gates(
+                &session,
+                Some(&controls),
+                None,
+                collections,
+            )
+            .unwrap();
+        let count = cassie
+            .catalog
+            .get_cardinality_stats(&collection)
+            .unwrap()
+            .row_count;
+        (committed, count)
+    });
+
+    // Assert
+    assert!(!committed.needs_post_commit_work());
+    assert_eq!(count_under_gate, 2);
+    assert!(repair.has_work());
+    assert!(cassie.midge.root_hash(&collection).unwrap().is_none());
+}

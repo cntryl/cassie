@@ -1,6 +1,6 @@
 //! Retired post-commit work must not mutate a replacement collection.
 
-use super::{Cassie, CommittedCollection, CommittedWriteBatch, HashRetirement};
+use super::{Cassie, CommittedCollection, CommittedWriteBatch};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
 
@@ -68,7 +68,7 @@ fn should_skip_retired_batch_maintenance_after_a_same_generation_replacement() {
         .expect("old generation");
     let delayed = CommittedWriteBatch {
         copy_finish: false,
-        hash_retirement: HashRetirement::Inline,
+        replayable_local_buffered: false,
         changed_collections: vec![CommittedCollection {
             collection: target.clone(),
             relation_id: old_id,

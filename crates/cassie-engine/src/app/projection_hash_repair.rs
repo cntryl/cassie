@@ -119,7 +119,7 @@ impl ProjectionHashRepairOwner {
                 // Try the failed database again next sweep so the others can
                 // still take their turns.
                 repair.request_sweep();
-                return Err(error);
+                return Err(error.into());
             }
         };
 
@@ -141,7 +141,7 @@ impl ProjectionHashRepairOwner {
                 Err(error) => {
                     repair.request_sweep();
                     if first_error.is_none() {
-                        first_error = Some(error);
+                        first_error = Some(error.into());
                     }
                     cassie.check_storage_recovery_required()?;
                 }

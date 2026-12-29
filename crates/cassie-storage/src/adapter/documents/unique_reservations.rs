@@ -1,8 +1,8 @@
 use super::super::scalar_indexes::{scalar_expression_evaluator, unique_index_violation};
-use super::super::StorageValueHooks;
+use super::super::{IndexMeta, StorageValueHooks};
 use super::{
-    key_encoding, prepare, CassieError, DocumentWriteBatchContext, FieldConstraint, IndexMeta,
-    Midge, PreparedWrite, RowSchema,
+    key_encoding, prepare, CassieError, DocumentWriteBatchContext, FieldConstraint, Midge,
+    PreparedWrite, RowSchema,
 };
 use cassie_core::catalog::declarations::UniqueNullPolicy;
 

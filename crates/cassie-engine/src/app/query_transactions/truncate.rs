@@ -7,6 +7,7 @@
 //! COMMIT takes the truncated tables' write gates with its other gates and
 //! returns `40001` when any truncated table's write generation moved.
 
+use super::Cassie;
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::StorageOverlay;
@@ -42,9 +43,10 @@ impl TruncateFence {
     /// Fails with `40001` when a truncated table was written after the
     /// truncate observed it. Callers hold the gates from
     /// [`Self::gate_collections`].
-    pub(super) fn validate(
+    pub(super) fn validate_and_rebase(
         &self,
         midge: &cassie_storage::adapter::Midge,
+        overlay: &mut StorageOverlay,
     ) -> Result<(), CassieError> {
         for (collection, observed) in &self.generations {
             if midge.committed_collection_generation(collection)? != *observed {
@@ -57,7 +59,36 @@ impl TruncateFence {
                     ),
                 });
             }
+            midge.rebase_truncate_projection_state_reset(overlay, collection)?;
         }
         Ok(())
+    }
+
+    pub(super) fn refresh_catalog(cassie: &Cassie, overlay: &StorageOverlay) {
+        for id in overlay.truncated_relations() {
+            if let Some(collection) = cassie.publication_catalog.collection_name_by_storage_id(id) {
+                cassie.refresh_committed_truncate_projection_metadata(&collection);
+            }
+        }
+    }
+}
+
+impl Cassie {
+    /// Publishes the reset hash counts while the acknowledged truncate still
+    /// owns its collection gate.
+    pub(crate) fn refresh_committed_truncate_projection_metadata(&self, collection: &str) {
+        let _fresh = crate::app::StatementReadScope::enter(None);
+        let collection = self.midge.canonical_collection_name(collection);
+        match self.midge.projection_metadata(&collection) {
+            Ok(Some(metadata)) => self
+                .publication_catalog
+                .refresh_collection_projection_metadata(metadata),
+            Ok(None) => {}
+            Err(error) => {
+                self.publication_catalog
+                    .mark_collection_projection_hashes_incomplete(&collection);
+                tracing::warn!(%error, collection, "Could not refresh truncated projection metadata");
+            }
+        }
     }
 }

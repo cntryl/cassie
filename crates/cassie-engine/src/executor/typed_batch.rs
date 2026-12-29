@@ -29,6 +29,8 @@ pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
 #[cfg(test)]
 pub(crate) mod input_work;
 pub(crate) mod row_bridge;
+#[cfg(test)]
+mod row_bridge_tests;
 pub(crate) mod scalar;
 #[cfg(test)]
 mod tests;
@@ -294,8 +296,13 @@ pub(super) fn check_lane_controls(
 #[cold]
 fn lane_interruption(controls: &QueryExecutionControls, lane: usize) -> Result<(), QueryError> {
     if controls.is_canceled() {
-        Err(CassieError::QueryCanceled.into())
-    } else if controls.deadline_due(lane) && controls.is_timed_out() {
+        return Err(CassieError::QueryCanceled.into());
+    }
+    #[cfg(test)]
+    if controls.deadline_due(lane) {
+        row_bridge_tests::record_clock();
+    }
+    if controls.deadline_due(lane) && controls.is_timed_out() {
         Err(CassieError::DeadlineExceeded.into())
     } else {
         Ok(())
@@ -314,8 +321,11 @@ pub(super) fn check_cancellation(controls: &QueryExecutionControls) -> Result<()
 
 pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), QueryError> {
     if controls.is_canceled() {
-        Err(CassieError::QueryCanceled.into())
-    } else if controls.is_timed_out() {
+        return Err(CassieError::QueryCanceled.into());
+    }
+    #[cfg(test)]
+    row_bridge_tests::record_clock();
+    if controls.is_timed_out() {
         Err(CassieError::DeadlineExceeded.into())
     } else {
         Ok(())

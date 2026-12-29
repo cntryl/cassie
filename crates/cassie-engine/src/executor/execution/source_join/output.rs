@@ -13,6 +13,7 @@ use super::{
 
 #[cfg(test)]
 thread_local! {
+    static TEXT_CLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TEXT_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -87,8 +88,12 @@ fn controlled_text_fields(
     let mut fields = Vec::<String>::new();
     let mut table_bytes = 0;
     let mut key_heap = 0;
-    for row in rows {
-        check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        if env.controls.deadline_due(lane) || env.controls.is_canceled() {
+            #[cfg(test)]
+            TEXT_CLOCKS.set(TEXT_CLOCKS.get() + 1);
+            check_timeout(env.controls)?;
+        }
         for (name, value) in row.entries() {
             if !matches!(value, Value::String(_) | Value::Json(_)) {
                 continue;
@@ -187,6 +192,29 @@ mod tests {
         // Assert
         assert_eq!(fields, ["u.a", "b"]);
         assert_eq!(TEXT_KEYS.take(), 3);
+        assert_eq!(controls.current_query_memory_bytes(), memory.bytes());
+    }
+
+    /// Refs #1864
+    #[test]
+    fn should_poll_text_field_discovery_once_per_batch() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        let controls = cassie.runtime.query_controls(Instant::now());
+        let functions = HashMap::new();
+        let env = source_execution_env(&cassie, None, &functions, &[], &controls);
+        let rows = (0..257)
+            .map(|_| BatchRow::new(vec![("name".into(), Value::String("a".into()))]))
+            .collect::<Vec<_>>();
+        let mut memory = controls.reserve_query_memory(0).unwrap();
+        super::TEXT_CLOCKS.set(0);
+
+        // Act
+        let fields = controlled_text_fields(&env, &rows, &mut memory).unwrap();
+
+        // Assert
+        assert_eq!(fields, ["name"]);
+        assert_eq!(super::TEXT_CLOCKS.take(), 2);
         assert_eq!(controls.current_query_memory_bytes(), memory.bytes());
     }
 }

@@ -646,14 +646,14 @@ fn gather_output(
     let mut left_map_copies = 0;
     let mut composed = None;
     let mut columns = Vec::with_capacity(width);
-    for column in left.columns.get() {
-        check_controls(controls)?;
+    for (lane, column) in left.columns.get().iter().enumerate() {
+        check_lane_controls(controls, lane)?;
         let (view, copied) = left_positions.gather_left(controls, column, &mut composed)?;
         left_map_copies += usize::from(observe && copied);
         columns.push(view);
     }
-    for column in right.columns.get() {
-        check_controls(controls)?;
+    for (lane, column) in right.columns.get().iter().enumerate() {
+        check_lane_controls(controls, lane)?;
         columns.push(if !right_nonempty {
             Column::constant(controls, column.data_type(), &Value::Null, left_lanes.len())?
         } else if share_right {

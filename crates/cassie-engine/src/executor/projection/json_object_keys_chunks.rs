@@ -104,13 +104,24 @@ impl OwnedExpanded {
         let (rows, memory) = cassie_runtime::memory::owned::try_reserve_vec(count, memory)?;
         let mut pending = PendingFlatten { rows, memory };
         for batch in std::mem::take(&mut self.batches) {
-            for row in batch {
-                controls.check_interruption()?;
+            for (lane, row) in batch.into_iter().enumerate() {
+                if controls.deadline_due(lane) || controls.is_canceled() {
+                    #[cfg(test)]
+                    tests::MOVE_CLOCKS.set(tests::MOVE_CLOCKS.get() + 1);
+                    controls.check_interruption()?;
+                }
                 pending.rows.push(row);
                 observe(Progress::FlattenMove);
-                controls.check_interruption()?;
+                // The observer can cancel a move. A diagnostic pause also
+                // forces a deadline read on every lane, even between batches.
+                if controls.deadline_due(1) {
+                    controls.check_interruption()?;
+                } else {
+                    controls.check_canceled()?;
+                }
             }
         }
+        controls.check_interruption()?;
         let PendingFlatten { rows, memory } = pending;
         let rows = crate::executor::execution::owned_rows::OwnedRows::new(rows, memory, controls)?;
         drop(self);

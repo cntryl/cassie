@@ -620,3 +620,58 @@ fn should_reject_primitive_array_result_from_another_row_tracker() {
     drop(output);
     assert_eq!(second.current_query_memory_bytes(), 0);
 }
+
+thread_local! {
+    pub(super) static COPY_CLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Refs #1864
+#[test]
+fn should_keep_exact_short_name_copy_boundaries() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let name = "λ";
+    let mut progress = 0;
+    COPY_CLOCKS.set(0);
+
+    // Act
+    let copied = copy_output_string(
+        name,
+        name.len(),
+        &controls,
+        OutputProgress::NameCopy,
+        &mut |_| {
+            progress += 1;
+        },
+    )
+    .unwrap();
+
+    // Assert
+    assert_eq!(copied, name);
+    assert_eq!(progress, 1);
+    assert_eq!(COPY_CLOCKS.take(), 2);
+}
+
+/// Refs #1864
+#[test]
+fn should_stop_short_name_copy_on_progress_cancellation() {
+    // Arrange
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+
+    // Act
+    let copied = copy_output_string("a", 1, &controls, OutputProgress::NameCopy, &mut |_| {
+        cancellation.cancel();
+    });
+
+    // Assert
+    assert!(matches!(
+        copied,
+        Err(QueryError::Cassie(CassieError::QueryCanceled))
+    ));
+}

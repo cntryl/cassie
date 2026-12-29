@@ -89,6 +89,8 @@ fn check_query_controls_at(
 fn check_query_cancellation(
     controls: &QueryExecutionControls,
 ) -> Result<(), crate::executor::QueryError> {
+    #[cfg(test)]
+    typed::polling_tests::before_poll();
     if controls.is_canceled() {
         return Err(crate::executor::QueryError::General(
             "query canceled".to_string(),
@@ -100,11 +102,15 @@ fn check_query_cancellation(
 fn check_query_controls(
     controls: &QueryExecutionControls,
 ) -> Result<(), crate::executor::QueryError> {
+    #[cfg(test)]
+    typed::polling_tests::before_poll();
     if controls.is_canceled() {
         return Err(crate::executor::QueryError::General(
             "query canceled".to_string(),
         ));
     }
+    #[cfg(test)]
+    typed::polling_tests::record_clock();
     if controls.is_timed_out() {
         return Err(crate::executor::QueryError::General(
             "query timeout exceeded".to_string(),

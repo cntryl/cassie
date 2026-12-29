@@ -792,7 +792,25 @@ fn copy_output_string(
     phase: OutputProgress,
     progress: &mut impl FnMut(OutputProgress),
 ) -> Result<String, QueryError> {
-    controls.check_interruption()?;
+    let check = || {
+        #[cfg(test)]
+        output_row_control_tests::COPY_CLOCKS.set(output_row_control_tests::COPY_CLOCKS.get() + 1);
+        controls.check_interruption()
+    };
+    // An ordinary short name has one bounded copy. Keep the full
+    // checks around the allocation and immediately after progress.
+    let short_name = matches!(phase, OutputProgress::NameCopy)
+        && !text.is_empty()
+        && text.len() <= 1024
+        && !controls.deadline_due(1);
+    let intermediate = || {
+        if short_name {
+            controls.check_canceled()
+        } else {
+            check()
+        }
+    };
+    check()?;
     let mut output = String::new();
     output
         .try_reserve_exact(text.len())
@@ -802,17 +820,17 @@ fn copy_output_string(
     }
     let mut start = 0;
     while start < text.len() {
-        controls.check_interruption()?;
+        intermediate()?;
         let mut end = start.saturating_add(1024).min(text.len());
         while !text.is_char_boundary(end) {
             end -= 1;
         }
         output.push_str(&text[start..end]);
         progress(phase);
-        controls.check_interruption()?;
+        check()?;
         start = end;
     }
-    controls.check_interruption()?;
+    intermediate()?;
     Ok(output)
 }
 

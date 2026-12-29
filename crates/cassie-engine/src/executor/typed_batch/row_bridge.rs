@@ -1,7 +1,7 @@
 //! Primitive physical key carriers inferred without altering SQL row descriptors.
 use std::mem::size_of;
 
-use super::{check_controls, relational::native_type, QueryError, TypedBatch};
+use super::{check_controls, check_lane_controls, relational::native_type, QueryError, TypedBatch};
 use crate::executor::batch::BatchRow;
 use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -50,8 +50,8 @@ pub(crate) fn from_rows(
             .expect("eligibility was established without modifying input");
         schema.push((ColumnName::from(""), data_type));
         let mut cells = Vec::with_capacity(rows.len());
-        for row in rows {
-            check_controls(controls)?;
+        for (lane, row) in rows.iter().enumerate() {
+            check_lane_controls(controls, lane)?;
             cells.push(row.entries()[*column].1.clone());
         }
         values.push(cells);
@@ -66,8 +66,8 @@ fn infer_column(
 ) -> Result<Option<DataType>, QueryError> {
     let mut inferred = DataType::Null;
     let mut declared = None;
-    for row in rows {
-        check_controls(controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        check_lane_controls(controls, lane)?;
         let Some((_, value)) = row.entries().get(column) else {
             return Ok(None);
         };

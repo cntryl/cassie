@@ -35,6 +35,8 @@ use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 mod memo_tests;
 #[cfg(test)]
 mod partial_tests;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+mod partials;
 
 /// One aggregate the group rows carry, in `aggregate_specs` order.
 struct Input {
@@ -106,23 +108,9 @@ pub(in crate::executor::execution) fn try_execute(
         plan.group_by.as_slice()
     };
     let types = join.types();
-    let mut keys = Vec::with_capacity(key_expressions.len());
-    for expr in key_expressions {
-        let Some(name) = column(&mut join, expr) else {
-            return Ok(None);
-        };
-        if distinct && !join.terminal_column(&name) {
-            return Ok(None);
-        }
-        if !types
-            .fields
-            .iter()
-            .any(|field| field.name == name && supported_key(&field.data_type))
-        {
-            return Ok(None);
-        }
-        keys.push(name);
-    }
+    let Some(keys) = key_columns(&mut join, key_expressions, &types, distinct) else {
+        return Ok(None);
+    };
     let specs = aggregate_specs(plan);
     input_memory.try_grow(mul(specs.len(), size_of::<Input>())?)?;
     let mut inputs = Vec::with_capacity(specs.len());
@@ -138,26 +126,41 @@ pub(in crate::executor::execution) fn try_execute(
     check_controls(env.controls)?;
     let pull = join.grouped_pull(selected);
     let mut fold = Fold::new(env, &keys, &inputs, plan.grouping_subtotal, pull)?;
-    let pack_cached_facts = allows_cached_fact_packing(plan, &inputs, &types);
-    let mut joined_rows = 0_usize;
-    let mut consume = |batch: &TypedBatch| {
-        fold.batch(env, batch)?;
-        joined_rows = joined_rows.saturating_add(batch.len());
-        Ok(())
-    };
-    let executed = if distinct {
-        join.run_distinct(env, &mut consume)?
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    let candidate = if !distinct && selected.is_none() {
+        partials::Candidate::prepare(env, &join, &fold)?
     } else {
-        join.run(env, selected, pack_cached_facts, pull, &mut consume)?
+        None
     };
-    if !executed {
-        return Ok(None);
-    }
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    let replayed = if let Some(candidate) = &candidate {
+        candidate.replay(env, &mut fold)?
+    } else {
+        None
+    };
+    #[cfg(not(any(test, feature = "replay-benchmark-observation")))]
+    let replayed = None;
+    let joined_rows = if let Some(rows) = replayed {
+        rows
+    } else {
+        let pack = allows_cached_fact_packing(plan, &inputs, &types);
+        let Some(rows) = fold.run(env, &join, selected, plan, pack, pull)? else {
+            return Ok(None);
+        };
+        rows
+    };
     let groups = fold.groups.len();
     let group_bytes = fold.memory.bytes();
     #[cfg(test)]
     let compiled = fold.programs.iter().flatten().count();
-    let batches = finish_groups(fold, env, plan, key_expressions, &specs)?;
+    let finish = |fold| finish_groups(fold, env, plan, key_expressions, &specs);
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    let batches = match candidate {
+        Some(candidate) => candidate.finish(env, fold, finish)?,
+        None => finish(fold)?,
+    };
+    #[cfg(not(any(test, feature = "replay-benchmark-observation")))]
+    let batches = finish(fold)?;
     #[cfg(test)]
     super::star::pull::complete(groups, group_bytes, compiled);
     if !distinct {
@@ -166,6 +169,30 @@ pub(in crate::executor::execution) fn try_execute(
             .record_grouped_star(joined_rows, groups, group_bytes);
     }
     Ok(Some(batches))
+}
+
+fn key_columns(
+    join: &mut StarJoin,
+    key_expressions: &[Expr],
+    types: &crate::types::Schema,
+    distinct: bool,
+) -> Option<Vec<String>> {
+    let mut keys = Vec::with_capacity(key_expressions.len());
+    for expr in key_expressions {
+        let name = column(join, expr)?;
+        if distinct && !join.terminal_column(&name) {
+            return None;
+        }
+        if !types
+            .fields
+            .iter()
+            .any(|field| field.name == name && supported_key(&field.data_type))
+        {
+            return None;
+        }
+        keys.push(name);
+    }
+    Some(keys)
 }
 
 fn finish_groups(
@@ -301,6 +328,29 @@ impl<'a> Fold<'a> {
 }
 
 impl Fold<'_> {
+    fn run(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        join: &StarJoin,
+        selected: Option<&crate::executor::execution::source::SelectedRows>,
+        plan: &LogicalPlan,
+        pack: bool,
+        pull: bool,
+    ) -> Result<Option<usize>, QueryError> {
+        let mut rows = 0_usize;
+        let mut consume = |batch: &TypedBatch| {
+            self.batch(env, batch)?;
+            rows = rows.saturating_add(batch.len());
+            Ok(())
+        };
+        let executed = if plan.group_by.is_empty() {
+            join.run_distinct(env, &mut consume)?
+        } else {
+            join.run(env, selected, pack, pull, &mut consume)?
+        };
+        Ok(executed.then_some(rows))
+    }
+
     /// Each input's column position and its FILTER's selected positions.
     fn input_columns<'a>(
         &self,

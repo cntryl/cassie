@@ -6,17 +6,6 @@ use crate::types::Value;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-// Test-only baseline. The unmodified executor publishes and replays no states.
-impl Cassie {
-    fn enable_partial_groups_for_diagnostics(&self) {
-        let _ = self;
-    }
-    fn partial_group_observations(&self) -> (u64, u64, usize) {
-        let _ = self;
-        (0, 0, 0)
-    }
-}
-
 const SEED: &str = "SELECT p.bucket, a.team, SUM(a.amount), COUNT(*) FROM lines a \
     JOIN periods p ON p.id = a.period GROUP BY p.bucket, a.team";
 const ROLLUP: &str = "SELECT t.label, GROUPING(t.label), SUM(f.amount), COUNT(*) \

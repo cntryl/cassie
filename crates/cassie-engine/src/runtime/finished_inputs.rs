@@ -20,6 +20,8 @@ use crate::executor::typed_batch::TypedBatch;
 use crate::types::{ColumnName, DataType};
 
 mod dimension;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+pub(crate) mod partials;
 pub(crate) use dimension::{DimensionCapture, DimensionInput};
 use dimension::{PageCharge, Provisional, MAX_PAGES};
 
@@ -63,6 +65,8 @@ struct Entries {
 pub(crate) struct FinishedInputs {
     capacity: RequestMemory,
     #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    pub(crate) partials: partials::Partials,
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
     diagnostic: std::sync::atomic::AtomicBool,
     entries: Mutex<Entries>,
     provisional: [Provisional; SLOTS],
@@ -81,6 +85,8 @@ impl FinishedInputs {
         });
         Self {
             capacity: RequestMemory::new(limit),
+            #[cfg(any(test, feature = "replay-benchmark-observation"))]
+            partials: partials::Partials::default(),
             #[cfg(any(test, feature = "replay-benchmark-observation"))]
             diagnostic: std::sync::atomic::AtomicBool::new(false),
             entries: Mutex::default(),
@@ -225,6 +231,10 @@ impl FinishedInputs {
 
     fn reclaim(&self, local: Option<&RequestMemory>) -> bool {
         let mut released = false;
+        #[cfg(any(test, feature = "replay-benchmark-observation"))]
+        {
+            released |= self.partials.reclaim(local);
+        }
         for candidate in &self.provisional {
             released |= candidate.retire(local);
         }

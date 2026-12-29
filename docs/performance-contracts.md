@@ -309,6 +309,19 @@ lookup and text storage before moving those values into the result.
 Every hit still checks its incoming key. Unproved hits use ordinary
 conversion of that same read, including predicate evaluation.
 
+For a prepared single-integer equality seek, the join can borrow the row
+identifier from each entry through its callback. It uses the ordinary
+probe key, snapshot check, cursor, ordered replay and covering-field
+validation. The visitor holds the same admission through the callback.
+The reader still resolves the ambient statement at every seek. Other
+requests keep the ordinary visitor.
+
+Compact terminal rows with the same proven field order share one set of
+names and qualified aliases within an execution. Each output retains its
+own values and admission, including the shared lookup backing. Text-field
+discovery can skip a repeated exact spelling already in its field set.
+Index seek diagnostics retain unchanged labels and count every seek.
+
 Each eligible step owns its own directory, even for aliases of one table.
 Only a complete cursor can establish a miss, an authoritative row that
 fails a dimension-only predicate, or a qualified row whose key matches.

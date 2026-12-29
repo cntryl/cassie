@@ -10,7 +10,7 @@ use cassie_runtime::QueryResult;
 use serde_json::json;
 
 use super::{
-    checked_request, percentiles, work, Database, Query, Settings, Workload, FIXTURES,
+    checked_request_with_memory, percentiles, work, Database, Query, Settings, Workload, FIXTURES,
     FIXTURE_SHA256,
 };
 
@@ -102,20 +102,23 @@ fn produce(db: &Database, expected: &Groups, enabled: bool) -> RequestMemory {
     memory
 }
 
-fn consume(db: &Database, query: &Query, enabled: bool) -> (u128, serde_json::Value) {
+fn consume(
+    db: &Database,
+    query: &Query,
+    enabled: bool,
+) -> (u128, serde_json::Value, RequestMemory) {
     let (published, hits, groups) = db.cassie.partial_group_observations();
-    let (elapsed, work) = checked_request(db, query);
-    assert_eq!(work["query_memory"]["after_drop_bytes"], 0);
+    let receipt = checked_request_with_memory(db, query);
     assert_eq!(
         db.cassie.partial_group_observations(),
         (published, hits + u64::from(enabled), groups),
         "unexpected reuse for {}",
         query.name
     );
-    (elapsed, work)
+    receipt
 }
 
-fn compare(arms: [&Database; 2], query: &Query, settings: &Settings) {
+fn compare(arms: [&Database; 2], query: &Query, settings: &Settings) -> [RequestMemory; 2] {
     let first = [0, 1].map(|i| consume(arms[i], query, i == 1));
     let mut samples = [Vec::new(), Vec::new()];
     let mut last = [serde_json::Value::Null, serde_json::Value::Null];
@@ -126,7 +129,8 @@ fn compare(arms: [&Database; 2], query: &Query, settings: &Settings) {
     for round in 0..rounds {
         let start = round % 2;
         for i in [start, 1 - start] {
-            let (elapsed, work) = consume(arms[i], query, i == 1);
+            let (elapsed, work, memory) = consume(arms[i], query, i == 1);
+            assert_eq!(memory.current_bytes(), 0, "repeated {}", query.name);
             if round >= settings.warmups {
                 samples[i].push(elapsed);
                 last[i] = work;
@@ -145,6 +149,9 @@ fn compare(arms: [&Database; 2], query: &Query, settings: &Settings) {
             })
         );
     }
+    // The first consumer can retain an ordinary dimension even when the
+    // partial aggregate is disabled. Keep its tracker through shutdown.
+    first.map(|(_, _, memory)| memory)
 }
 
 pub(super) fn run(workloads: &[Workload], settings: &Settings) {
@@ -160,7 +167,7 @@ pub(super) fn run(workloads: &[Workload], settings: &Settings) {
     let expected = expected_groups();
     let shared = settings
         .budget_bytes
-        .checked_mul(2)
+        .checked_mul(4)
         .and_then(std::num::NonZeroUsize::new)
         .expect("shared budget");
     let arms = [false, true].map(|_| {
@@ -185,14 +192,14 @@ pub(super) fn run(workloads: &[Workload], settings: &Settings) {
         assert!(db.cassie.runtime().limits().lane_cache_max_bytes > 0);
         produce(db, &expected, i == 1)
     });
-    for name in ["regional_quarter_rollup", "monthly_sales_trend"] {
+    let consumers = ["regional_quarter_rollup", "monthly_sales_trend"].map(|name| {
         let query = sales
             .queries
             .iter()
             .find(|q| q.name == name)
             .expect("consumer");
-        compare([&arms[0], &arms[1]], query, settings);
-    }
+        compare([&arms[0], &arms[1]], query, settings)
+    });
     let live = producers.each_ref().map(RequestMemory::current_bytes);
     let resident = arms[1].cassie.partial_group_bytes();
     assert!(resident > 0);
@@ -201,15 +208,24 @@ pub(super) fn run(workloads: &[Workload], settings: &Settings) {
     assert_eq!(live[1].checked_sub(after_eviction[1]), Some(resident));
     assert_eq!(arms[1].cassie.partial_group_bytes(), 0);
     assert_eq!(arms[1].cassie.partial_group_observations().2, 0);
+    let consumer_live = consumers
+        .each_ref()
+        .map(|pair| pair.each_ref().map(RequestMemory::current_bytes));
     drop(arms);
     let retired = producers.each_ref().map(RequestMemory::current_bytes);
     assert_eq!(retired, [0, 0]);
+    let consumer_retired = consumers
+        .each_ref()
+        .map(|pair| pair.each_ref().map(RequestMemory::current_bytes));
+    assert_eq!(consumer_retired, [[0, 0]; 2]);
     println!(
         "{}",
         json!({
             "event": "partial_group_retirement", "live_request_bytes": live,
             "resident_bytes": resident, "after_eviction_bytes": after_eviction,
             "retired_request_bytes": retired,
+            "first_consumer_live_bytes": consumer_live,
+            "first_consumer_retired_bytes": consumer_retired,
         })
     );
 }

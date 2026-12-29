@@ -280,6 +280,14 @@ fn percentiles(samples: &[u128]) -> (u128, u128) {
 }
 
 fn checked_request(db: &Database, query: &Query) -> (u128, Value) {
+    let (elapsed, work, _) = checked_request_with_memory(db, query);
+    (elapsed, work)
+}
+
+fn checked_request_with_memory(
+    db: &Database,
+    query: &Query,
+) -> (u128, Value, cassie_core::request::RequestMemory) {
     let before = db.cassie.runtime().snapshot();
     let started = Instant::now();
     let (result, memory) = std::hint::black_box(db.request(&query.sql));
@@ -292,7 +300,7 @@ fn checked_request(db: &Database, query: &Query) -> (u128, Value) {
     drop(result);
     let observed = work::delta(&before, &after, &memory, result_bytes)
         .unwrap_or_else(|error| panic!("{}: {error}", query.name));
-    (elapsed, observed)
+    (elapsed, observed, memory)
 }
 
 fn measure(db: &Database, wire: Option<&Wire>, workload: &str, query: &Query, settings: &Settings) {

@@ -576,6 +576,10 @@ fn visit_index_hits(
     mut visit: impl FnMut(&str, projection::Hit<'_>) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
     let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
+    #[cfg(test)]
+    if matches!(seek, Seek::Equality(_)) {
+        compact_tests::owned_request();
+    }
     let request = seek.request();
     let mut entries = 0;
     if prepared.get().is_none() {
@@ -590,6 +594,10 @@ fn visit_index_hits(
         &request,
         &env.controls.storage_request(),
         |id| {
+            #[cfg(test)]
+            if matches!(seek, Seek::Equality(_)) {
+                compact_tests::owned_id();
+            }
             entries += 1;
             relation.read_indexed(env, &id, |hit| visit(&id, hit))?;
             Ok::<_, QueryError>(true)

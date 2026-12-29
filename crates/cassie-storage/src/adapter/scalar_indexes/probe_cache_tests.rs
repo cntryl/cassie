@@ -214,3 +214,45 @@ fn should_cancel_a_replayed_probe_like_a_scanned_probe() {
 
 #[path = "count_tests.rs"]
 mod count_tests;
+
+/// Refs #1864
+#[test]
+fn should_distinguish_signed_integer_probe_keys_from_other_seek_shapes() {
+    // Arrange
+    use super::ProbeKey;
+    let values = [i64::MIN, -1, 0, 1, i64::MAX];
+    let request = |value| ScalarIndexScanRequest {
+        equality_prefix: vec![json!(value)],
+        ..ScalarIndexScanRequest::default()
+    };
+
+    // Act
+    let keys = values.map(|value| ProbeKey::new(1, 2, &request(value)).unwrap().key);
+    let mut count = ProbeKey::new(1, 2, &request(0)).unwrap();
+    count.use_count(true);
+    let pair = ProbeKey::new(
+        1,
+        2,
+        &ScalarIndexScanRequest {
+            equality_prefix: vec![json!(0), json!(1)],
+            ..ScalarIndexScanRequest::default()
+        },
+    )
+    .unwrap();
+    let reversed = ProbeKey::new(
+        1,
+        2,
+        &ScalarIndexScanRequest {
+            reverse: true,
+            ..request(0)
+        },
+    )
+    .unwrap();
+
+    // Assert
+    assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_ne!(keys[2], count.key);
+    assert_ne!(keys[2], pair.key);
+    assert_ne!(keys[2], reversed.key);
+    assert_eq!(keys[2].len(), 39);
+}

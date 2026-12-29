@@ -6,6 +6,58 @@ use super::Value;
 
 thread_local! {
     static QUALIFICATIONS: Cell<usize> = const { Cell::new(0) };
+    static OWNED_REQUESTS: Cell<usize> = const { Cell::new(0) };
+    static OWNED_IDS: Cell<usize> = const { Cell::new(0) };
+    static ALIAS_BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn owned_request() {
+    OWNED_REQUESTS.set(OWNED_REQUESTS.get() + 1);
+}
+
+pub(super) fn owned_id() {
+    OWNED_IDS.set(OWNED_IDS.get() + 1);
+}
+
+pub(super) fn alias_build() {
+    ALIAS_BUILDS.set(ALIAS_BUILDS.get() + 1);
+}
+
+fn work() -> (usize, usize, usize) {
+    (OWNED_REQUESTS.take(), OWNED_IDS.take(), ALIAS_BUILDS.take())
+}
+
+/// Refs #1864
+#[test]
+fn should_reuse_borrowed_id_visits_with_one_terminal_shape_per_execution() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.runtime.snapshot().read_paths;
+    work();
+
+    // Act
+    let first = cassie
+        .execute_sql(&session, REVERSE, vec![])
+        .expect("first");
+    let cold = work();
+    let second = cassie
+        .execute_sql(&session, REVERSE, vec![])
+        .expect("repeat");
+    let warm = work();
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        first.rows(),
+        &[
+            vec![Value::Int64(1), Value::String("Ada".into())],
+            vec![Value::Int64(2), Value::String("Bea".into())],
+        ]
+    );
+    assert_eq!(first.rows(), second.rows());
+    assert_eq!(after.index_seek_scans - before.index_seek_scans, 16);
+    assert_eq!(cold, (0, 0, 1));
+    assert_eq!(warm, (0, 0, 1));
 }
 
 pub(super) fn qualified() {

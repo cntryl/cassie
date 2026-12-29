@@ -214,6 +214,8 @@ fn emit(
         }
     }
     output.try_push_payload(bytes, || {
+        #[cfg(test)]
+        super::compact_tests::alias_build();
         let mut entries = Vec::with_capacity(fields.len());
         let mut aliases = Vec::with_capacity(fields.len());
         for &index in fields {

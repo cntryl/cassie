@@ -1,5 +1,16 @@
 use super::{RuntimeMetricsState, RuntimeState};
 
+#[cfg(test)]
+thread_local! {
+    static INDEX_LABEL_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn index_label(label: &str) -> String {
+    #[cfg(test)]
+    INDEX_LABEL_COPIES.set(INDEX_LABEL_COPIES.get() + 1);
+    label.to_owned()
+}
+
 impl RuntimeState {
     /// # Panics
     ///
@@ -128,11 +139,42 @@ impl RuntimeState {
         F: FnOnce(&mut RuntimeMetricsState),
     {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.read_paths.last_index_scan_collection = collection.to_string();
-        metrics.read_paths.last_index_scan_index = index.to_string();
-        metrics.read_paths.last_index_scan_mode = mode.to_string();
+        metrics.read_paths.last_index_scan_collection = index_label(collection);
+        metrics.read_paths.last_index_scan_index = index_label(index);
+        metrics.read_paths.last_index_scan_mode = index_label(mode);
         metrics.read_paths.last_index_scan_rows = rows as u64;
         update(&mut metrics);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RuntimeState, INDEX_LABEL_COPIES};
+
+    /// Refs #1864
+    #[test]
+    fn should_copy_only_changed_index_labels_while_counting_every_seek() {
+        // Arrange
+        let runtime = RuntimeState::new(crate::config::CassieRuntimeLimits::default()).unwrap();
+        let long = "long_identifier".repeat(8);
+        runtime.record_read_path_index_seek(&long, 3, "by_id");
+        INDEX_LABEL_COPIES.take();
+
+        // Act
+        runtime.record_read_path_index_seek(&long, 1, "by_id");
+        let repeated = INDEX_LABEL_COPIES.take();
+        runtime.record_read_path_index_seek("t", 0, "by_id");
+        let revised = INDEX_LABEL_COPIES.take();
+        let paths = runtime.snapshot().read_paths;
+
+        // Assert
+        assert_eq!(repeated, 0);
+        assert_eq!(revised, 1);
+        assert_eq!(paths.index_seek_scans, 3);
+        assert_eq!(paths.last_index_scan_collection, "t");
+        assert_eq!(paths.last_index_scan_index, "by_id");
+        assert_eq!(paths.last_index_scan_mode, "index_seek");
+        assert_eq!(paths.last_index_scan_rows, 0);
     }
 }
 

@@ -105,16 +105,24 @@ impl OwnedExpanded {
         let mut pending = PendingFlatten { rows, memory };
         for batch in std::mem::take(&mut self.batches) {
             for row in batch {
+                let lane = pending.rows.len();
                 #[cfg(test)]
-                tests::MOVE_CLOCKS.set(tests::MOVE_CLOCKS.get() + 1);
-                controls.check_interruption()?;
+                if controls.deadline_due(lane) {
+                    tests::MOVE_CLOCKS.set(tests::MOVE_CLOCKS.get() + 1);
+                }
+                controls.check_interruption_at(lane)?;
                 pending.rows.push(row);
                 observe(Progress::FlattenMove);
-                #[cfg(test)]
-                tests::MOVE_CLOCKS.set(tests::MOVE_CLOCKS.get() + 1);
-                controls.check_interruption()?;
+                // The observer can cancel a move. A diagnostic pause also
+                // forces a deadline read on every lane, even between batches.
+                if controls.deadline_due(1) {
+                    controls.check_interruption()?;
+                } else {
+                    controls.check_canceled()?;
+                }
             }
         }
+        controls.check_interruption()?;
         let PendingFlatten { rows, memory } = pending;
         let rows = crate::executor::execution::owned_rows::OwnedRows::new(rows, memory, controls)?;
         drop(self);

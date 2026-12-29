@@ -88,10 +88,12 @@ fn controlled_text_fields(
     let mut fields = Vec::<String>::new();
     let mut table_bytes = 0;
     let mut key_heap = 0;
-    for row in rows {
-        #[cfg(test)]
-        TEXT_CLOCKS.set(TEXT_CLOCKS.get() + 1);
-        check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        if env.controls.deadline_due(lane) || env.controls.is_canceled() {
+            #[cfg(test)]
+            TEXT_CLOCKS.set(TEXT_CLOCKS.get() + 1);
+            check_timeout(env.controls)?;
+        }
         for (name, value) in row.entries() {
             if !matches!(value, Value::String(_) | Value::Json(_)) {
                 continue;

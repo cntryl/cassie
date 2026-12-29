@@ -797,6 +797,19 @@ fn copy_output_string(
         output_row_control_tests::COPY_CLOCKS.set(output_row_control_tests::COPY_CLOCKS.get() + 1);
         controls.check_interruption()
     };
+    // An ordinary short name has one bounded copy. Keep the full
+    // checks around the allocation and immediately after progress.
+    let short_name = matches!(phase, OutputProgress::NameCopy)
+        && !text.is_empty()
+        && text.len() <= 1024
+        && !controls.deadline_due(1);
+    let intermediate = || {
+        if short_name {
+            controls.check_canceled()
+        } else {
+            check()
+        }
+    };
     check()?;
     let mut output = String::new();
     output
@@ -807,7 +820,7 @@ fn copy_output_string(
     }
     let mut start = 0;
     while start < text.len() {
-        check()?;
+        intermediate()?;
         let mut end = start.saturating_add(1024).min(text.len());
         while !text.is_char_boundary(end) {
             end -= 1;
@@ -817,7 +830,7 @@ fn copy_output_string(
         check()?;
         start = end;
     }
-    check()?;
+    intermediate()?;
     Ok(output)
 }
 

@@ -11,7 +11,7 @@ fn set_index_label(current: &mut String, label: &str) {
     }
     #[cfg(test)]
     INDEX_LABEL_COPIES.set(INDEX_LABEL_COPIES.get() + 1);
-    *current = label.to_owned();
+    *current = String::from(label);
 }
 
 impl RuntimeState {

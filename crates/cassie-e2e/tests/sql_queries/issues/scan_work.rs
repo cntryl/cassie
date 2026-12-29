@@ -963,7 +963,7 @@ fn should_report_staged_aggregate_work_only_for_the_current_request() {
 
 /// Refs #1851 and #1864.
 #[test]
-fn should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join() {
+fn should_fold_equivalent_typed_totals_across_sources() {
     // Arrange
     let fixture = observed_fixture(&[
         "CREATE TABLE accounts (id INT PRIMARY KEY)",

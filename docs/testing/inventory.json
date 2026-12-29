@@ -398850,8 +398850,8 @@
       }
     },
     {
-      "id": "tests/sql_queries/issues/scan_work.rs::should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join",
-      "name": "should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join",
+      "id": "tests/sql_queries/issues/scan_work.rs::should_fold_equivalent_typed_totals_across_sources",
+      "name": "should_fold_equivalent_typed_totals_across_sources",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "line": 966,
       "end_line": 995,
@@ -398862,7 +398862,7 @@
       "instances": [
         {
           "suite": "sql_queries",
-          "name": "issues_scan_work::should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join"
+          "name": "issues_scan_work::should_fold_equivalent_typed_totals_across_sources"
         }
       ],
       "attributes": [
@@ -505849,7 +505849,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 995,
-      "sha256": "67a18fa861d76ac6507fd524f17c15614a6a15150fd114751f50459340bd28d3",
+      "sha256": "5b5f01539a8c25cb5e3a90434ae7dc9d3baf7d41ce21f591b60fe9abf0374a36",
       "test_declarations": 28,
       "registered_suites": [
         "sql_queries"

@@ -47,7 +47,7 @@ fn prepared() -> (Cassie, CassieSession) {
 
 /// Refs #1864
 #[test]
-fn should_reuse_one_complete_join_for_filtered_rollup_and_window() {
+fn should_reuse_one_complete_join_in_distinct_grouped_consumers() {
     // Arrange
     use Value::{Int64 as I, Null};
     let (db, session) = prepared();
@@ -79,7 +79,7 @@ fn should_reuse_one_complete_join_for_filtered_rollup_and_window() {
 
 /// Refs #1864
 #[test]
-fn should_check_partial_measure_filter_and_live_surviving_dimension() {
+fn should_require_compatible_inputs_for_partial_group_reuse() {
     // Arrange
     let (db, session) = prepared();
 
@@ -105,7 +105,7 @@ fn should_check_partial_measure_filter_and_live_surviving_dimension() {
 
 /// Refs #1864
 #[test]
-fn should_bypass_staged_and_changed_sources_before_replaying_partials() {
+fn should_bypass_partial_reuse_given_unstable_sources() {
     // Arrange
     let (db, session) = prepared();
     let write = |sql: &str| {
@@ -155,7 +155,7 @@ fn should_preserve_pinned_partial_read_across_fact_commit() {
 
 /// Refs #1864
 #[test]
-fn should_skip_partial_retention_without_full_input_admission_and_opt_in() {
+fn should_require_opt_in_with_full_input_admission_for_partial_retention() {
     for (enabled, cap, filtered) in [(false, 65536, false), (true, 1, false), (true, 65536, true)] {
         // Arrange
         let (db, session) = fixture(cap);

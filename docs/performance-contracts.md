@@ -131,6 +131,16 @@ Point reads of heap rows, through primary-key and secondary-index lookups, keep 
 
 Scalar index probes keep an index probe cache under the same rule, with a quarter of the `CASSIE_ROW_CACHE_MAX_BYTES` budget. An entry holds the ordered index entries one read-only snapshot found for one exact probe (index, equality values, bounds, direction and limit), at most 64 entries and 8 KiB, and only when the scan visited every entry. A hit replays those entries through the same cancellation, deadline and per-entry memory checks as a native scan. A write of a scalar index entry counts as a change of its table, like a heap row write, and a range delete that may hold index entries counts as a change of every table in the database, so index builds, repairs and drops retire cached probes. Activity is reported under `storage.index_probe_cache` in `/metrics`.
 
+The scalar index selectivity check can also keep a positive lower bound in
+the same budget. Its key has a separate namespace from ordered row probes
+and identifies the exact index, encoded equality prefix, bounds, inclusivity,
+direction and scan limit. A checked scan that reaches its threshold proves
+that an equal or smaller threshold will also be reached on an unchanged
+snapshot. Larger thresholds, incomplete scans and unavailable proofs use
+the ordinary visitor. A proof supplies no rows. Request controls are checked
+before and after a hit. Staged, unproved and per-entry controlled scans bypass
+this reuse. A hit avoids entry visits and is counted by the probe cache.
+
 The #1875 finished heap input experiment is opt-in on a diagnostic instance.
 Enabling it with a nonzero shared cap retires the instance's raw lane cache.
 Only a complete integer projection with a proven snapshot and

@@ -290,3 +290,37 @@ fn should_not_reuse_a_description_while_the_transaction_changes_the_catalog() {
         harness.stop().await;
     });
 }
+
+/// Refs #1864
+#[test]
+fn should_refuse_a_prepared_read_whose_source_a_temporary_table_shadows() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(1).await;
+        execute(
+            &harness,
+            &[
+                "CREATE TABLE shadowed_rows (v INT)",
+                "INSERT INTO shadowed_rows VALUES (1)",
+            ],
+        );
+        prepare(&mut client, b"SELECT v FROM shadowed_rows").await;
+        let permanent = request(&mut client).await;
+
+        // Act
+        client
+            .simple(b"CREATE TEMP TABLE shadowed_rows (v TEXT)\0")
+            .await;
+        assert_idle(&client.through_ready().await);
+        let shadowed = request(&mut client).await;
+        client.simple(b"DROP TABLE pg_temp.shadowed_rows\0").await;
+        assert_idle(&client.through_ready().await);
+        let restored = request(&mut client).await;
+
+        // Assert
+        assert_eq!(values(&permanent), ["1"]);
+        assert!(has_error(&shadowed, b"C0A000"), "{shadowed:?}");
+        assert_eq!(values(&restored), ["1"]);
+        harness.stop().await;
+    });
+}

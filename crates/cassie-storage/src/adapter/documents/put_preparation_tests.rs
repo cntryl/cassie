@@ -1,6 +1,9 @@
 use super::{DocumentWriteBatchContext, DocumentWriteBatchOptions, DocumentWriteOp, Midge};
+use crate::adapter::request_test_support::TestRequest;
+use crate::adapter::{NativeStatementReadScope, NativeStatementSnapshot};
 use cassie_core::catalog::storage_metadata::{CollectionMeta, CollectionStorageMode};
 use cassie_core::types::{DataType, FieldSchema, Schema};
+use std::sync::Arc;
 
 fn fixture(mode: CollectionStorageMode) -> (Midge, String, DocumentWriteBatchContext) {
     let midge = Midge::new_in_memory("postgres").expect("memory Midge");
@@ -63,6 +66,79 @@ fn should_build_a_row_blob_for_a_row_authoritative_put() {
 
     // Assert
     assert!(prepared.is_some_and(|blob| !blob.is_empty()));
+}
+
+/// Refs #1630.
+#[test]
+fn should_read_the_current_descriptor_once_when_preparing_write_metadata() {
+    // Arrange
+    let (midge, collection, _) = fixture(CollectionStorageMode::RowStore);
+    let (_, publication) = midge
+        .data_epoch_publication_for_collection(&collection)
+        .unwrap();
+    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    let before = publication.epochs.metadata.metrics();
+
+    // Act
+    let context = midge
+        .document_write_batch_context::<()>(&collection, &options)
+        .unwrap();
+    let after = publication.epochs.metadata.metrics();
+
+    // Assert
+    assert_eq!(after.hits - before.hits, 2, "descriptor and storage mode");
+    assert_eq!(after.fills, before.fills);
+    assert_eq!(context.schema.fields[0].name, "body");
+    assert!(!context.uses_column_store);
+}
+
+/// Refs #1630.
+#[test]
+fn should_respect_the_installed_descriptor_authority_when_preparing_write_metadata() {
+    // Arrange
+    let (midge, collection, _) = fixture(CollectionStorageMode::RowStore);
+    let midge = Arc::new(midge);
+    let controls = TestRequest::default();
+    let scopes = [false, true].map(|current_catalog| {
+        NativeStatementSnapshot::capture(&midge, "postgres", &controls.context(), current_catalog)
+            .unwrap()
+    });
+    let mut descriptor = midge.row_schema(&collection).unwrap();
+    descriptor
+        .add_field(FieldSchema {
+            name: "new_field".to_owned(),
+            data_type: DataType::Text,
+            nullable: true,
+        })
+        .unwrap();
+    let mut publication = midge.begin_data_rw_tx_for(&collection).unwrap();
+    Midge::save_row_schema_to_tx(&mut publication, &collection, &descriptor).unwrap();
+    let metadata = CollectionMeta::new_with_storage_mode(
+        &collection,
+        None,
+        CollectionStorageMode::ColumnStore,
+    );
+    Midge::save_collection_metadata_to_tx(&mut publication, &metadata).unwrap();
+    Midge::increment_collection_generation_in_tx(&mut publication, &collection).unwrap();
+    publication.commit(midge.write_options_buffered()).unwrap();
+    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+
+    // Act
+    let [retained, current] = scopes.map(|snapshot| {
+        let _scope = NativeStatementReadScope::enter(Some(&snapshot), None);
+        midge
+            .document_write_batch_context::<()>(&collection, &options)
+            .unwrap()
+    });
+
+    // Assert
+    for context in [&retained, &current] {
+        assert_eq!(context.schema.fields.len(), 2);
+        assert!(context.uses_column_store);
+        assert_eq!(context.target_generation, 1);
+    }
+    assert_eq!(retained.row_schema.active_schema().fields.len(), 1);
+    assert_eq!(current.row_schema.active_schema().fields.len(), 2);
 }
 
 /// Refs #1630. Inspect the primary write before eager maintenance can replace its hashes.

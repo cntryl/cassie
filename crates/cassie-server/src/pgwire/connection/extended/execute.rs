@@ -3,13 +3,13 @@
 use super::super::failure_event::FailureEvent;
 use super::super::statement_trace;
 use super::{
-    current_catalog_version, describe_prepared, execute_prepared_portal,
+    current_catalog_version, describe_prepared, descriptors, execute_prepared_portal,
     execute_streaming_portal_page, missing_portal_error, prepared_for_portal,
     resume_suspended_portal, run_pgwire_blocking, streamable_portal_query, take_portal_execution,
-    transaction_boundary, validate_prepared_result_types, write_completed_portal,
-    write_empty_query_response, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError,
-    PortalExecution, PreparedPortalRequest, PreparedStatement, RuntimeState, SessionState,
-    StreamingPortalPageRequest, SuspendedPortalRequest,
+    transaction_boundary, write_completed_portal, write_empty_query_response, Arc, AsyncWrite,
+    Cassie, CassieSession, ExtendedQueryError, PortalExecution, PreparedPortalRequest,
+    PreparedStatement, RuntimeState, SessionState, StreamingPortalPageRequest,
+    SuspendedPortalRequest,
 };
 
 use crate::app::{FailureAuthority, FailureAuthorityIdentity};
@@ -374,7 +374,11 @@ async fn refresh_prepared_descriptor(
     state: &SessionState,
     prepared: &PreparedStatement,
 ) -> Result<(), ExtendedQueryError> {
+    if descriptors::reusable(cassie, session, state, prepared).is_some() {
+        return Ok(());
+    }
     if let Some(descriptor) = state.prepared_result_descriptors.get(&prepared.id).cloned() {
+        let shape = descriptors::shape_context(cassie, session, prepared);
         let catalog_version = current_catalog_version(cassie, session);
         if session.transaction_catalog_overlay().is_some()
             || descriptor.catalog_version() != catalog_version
@@ -384,8 +388,8 @@ async fn refresh_prepared_descriptor(
                 .map_err(|error| ExtendedQueryError::cassie(&error))?;
             let columns =
                 describe_prepared(Arc::clone(cassie), session.clone(), prepared.clone()).await?;
-            validate_prepared_result_types(Some(&descriptor), &columns)?;
-            descriptor.set_catalog_version(catalog_version);
+            descriptors::validate_prepared_result_types(Some(&descriptor), &columns)?;
+            descriptor.confirm(catalog_version, shape);
         }
     }
     Ok(())

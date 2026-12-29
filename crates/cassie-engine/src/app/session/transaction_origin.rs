@@ -73,7 +73,24 @@ impl CassieSession {
     #[doc(hidden)]
     #[must_use]
     pub fn implicit_transaction_publishes_nothing(&self) -> bool {
-        let transaction = self.transaction.lock();
+        Self::publishes_nothing_locked(&self.transaction.lock())
+    }
+
+    /// Whether COMMIT only resets this session's in-memory state, so that it
+    /// waits for nothing: no write, no retained snapshot, no temporary table,
+    /// and no worker that holds the transaction.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn implicit_commit_is_immediate(&self) -> bool {
+        self.temporary.get().is_none_or(|tables| !tables.is_used())
+            && self.transaction.try_lock().is_some_and(|transaction| {
+                transaction.repeatable_read.is_none()
+                    && transaction.isolation != Some(super::TransactionIsolation::RepeatableRead)
+                    && Self::publishes_nothing_locked(&transaction)
+            })
+    }
+
+    fn publishes_nothing_locked(transaction: &super::SessionTransactionState) -> bool {
         transaction.implicit
             && transaction.status == super::SessionTransactionStatus::InTransaction
             && !transaction.sealed_for_commit

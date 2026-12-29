@@ -173,6 +173,23 @@ impl CassieSession {
         self.ensure_given_operation_current_locked(transaction, None)
     }
 
+    /// Whether this session's operation still owns the current transaction.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn operation_is_current(&self) -> bool {
+        let transaction = self.transaction.lock();
+        self.ensure_operation_current_locked(&transaction).is_ok()
+    }
+
+    /// Whether no worker holds the transaction now. A step that only reads or
+    /// replaces the in-memory transaction state can then run without a worker
+    /// of its own: no storage work happens under this lock.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn transaction_is_uncontended(&self) -> bool {
+        self.transaction.try_lock().is_some()
+    }
+
     pub(super) fn ensure_given_operation_current_locked(
         &self,
         transaction: &super::SessionTransactionState,

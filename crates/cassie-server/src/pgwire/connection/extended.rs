@@ -28,6 +28,9 @@ use parse::{handle_parse, ParseRequest};
 mod bind;
 use bind::{handle_bind, BindRequest};
 
+#[path = "extended/descriptors.rs"]
+mod descriptors;
+
 #[path = "extended/bind_planning.rs"]
 mod bind_planning;
 #[path = "extended/parameter_errors.rs"]
@@ -317,19 +320,7 @@ async fn handle_describe(
                 .get(&name)
                 .cloned()
                 .ok_or_else(|| missing_statement_error(&name))?;
-            let catalog_version = current_catalog_version(&cassie, session);
-            let columns =
-                describe_prepared(cassie.clone(), session.clone(), prepared.clone()).await?;
-            reject_result_describe_in_failed_transaction(session, &columns)?;
-            let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
-            validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
-            let descriptor = match previous_descriptor {
-                Some(descriptor) => {
-                    descriptor.set_catalog_version(catalog_version);
-                    descriptor
-                }
-                None => retain_prepared_result_descriptor(state, columns, catalog_version)?,
-            };
+            let descriptor = descriptors::describe(&cassie, session, state, &prepared).await?;
             let row_frame = row_description_or_no_data_frame(
                 &descriptor.columns,
                 &[],
@@ -361,19 +352,7 @@ async fn handle_describe(
             let prepared = prepared_for_portal(state, &portal)?;
             let prepared_id = prepared.id;
             let returns_row_set = returns_row_set(&prepared);
-            let catalog_version = current_catalog_version(&cassie, session);
-            let columns =
-                describe_prepared(cassie.clone(), session.clone(), prepared.clone()).await?;
-            reject_result_describe_in_failed_transaction(session, &columns)?;
-            let previous_descriptor = state.prepared_result_descriptors.get(&prepared_id).cloned();
-            validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
-            let descriptor = match previous_descriptor {
-                Some(descriptor) => {
-                    descriptor.set_catalog_version(catalog_version);
-                    descriptor
-                }
-                None => retain_prepared_result_descriptor(state, columns, catalog_version)?,
-            };
+            let descriptor = descriptors::describe(&cassie, session, state, &prepared).await?;
             let row_frame = row_description_or_no_data_frame(
                 &descriptor.columns,
                 &portal.result_formats,
@@ -510,82 +489,6 @@ fn check_prepared_storage_admission(
         None => cassie.check_storage_recovery_required(),
     }
     .map_err(|error| ExtendedQueryError::cassie(&error))
-}
-
-fn validate_prepared_result_types(
-    previous: Option<&crate::pgwire::protocol::PreparedResultDescriptor>,
-    columns: &[ColumnMeta],
-) -> Result<(), ExtendedQueryError> {
-    let Some(previous) = previous else {
-        return Ok(());
-    };
-    let unchanged = previous.columns.len() == columns.len()
-        && previous
-            .columns
-            .iter()
-            .zip(columns)
-            .all(|(previous, current)| {
-                previous.name == current.name
-                    && previous.type_oid == current.type_oid
-                    && previous.typlen == current.typlen
-                    && previous.atttypmod == current.atttypmod
-            });
-    if unchanged {
-        return Ok(());
-    }
-    Err(ExtendedQueryError {
-        pg_error: Box::new(PgWireError::new(
-            PgWireSeverity::Error,
-            "0A000",
-            "cached plan must not change result type",
-        )),
-        record_protocol_error: false,
-    })
-}
-
-fn retain_prepared_result_descriptor(
-    state: &SessionState,
-    columns: Vec<ColumnMeta>,
-    catalog_version: u64,
-) -> Result<std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>, ExtendedQueryError> {
-    let retained_bytes = columns
-        .capacity()
-        .checked_mul(std::mem::size_of::<ColumnMeta>())
-        .and_then(|bytes| {
-            columns.iter().try_fold(bytes, |total, column| {
-                total
-                    .checked_add(column.name.capacity())
-                    .and_then(|total| total.checked_add(column.data_type.capacity()))
-            })
-        })
-        .and_then(|bytes| {
-            bytes.checked_add(std::mem::size_of::<
-                crate::pgwire::protocol::PreparedResultDescriptor,
-            >())
-        })
-        .and_then(|bytes| {
-            bytes.checked_add(std::mem::size_of::<(
-                u64,
-                std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>,
-            )>())
-        })
-        .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<usize>()))
-        .ok_or_else(|| {
-            ExtendedQueryError::cassie(&CassieError::ResourceLimit(
-                "prepared result descriptor memory estimate overflowed".to_owned(),
-            ))
-        })?;
-    let memory = state
-        .portal_memory_controls
-        .reserve_query_memory(retained_bytes)
-        .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    Ok(std::sync::Arc::new(
-        crate::pgwire::protocol::PreparedResultDescriptor {
-            columns,
-            catalog_version: std::sync::atomic::AtomicU64::new(catalog_version),
-            _memory: memory,
-        },
-    ))
 }
 
 fn current_catalog_version(cassie: &Cassie, session: &CassieSession) -> u64 {

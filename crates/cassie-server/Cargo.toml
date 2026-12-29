@@ -44,6 +44,7 @@ reqwest.workspace = true
 url.workspace = true
 sql-json-path.workspace = true
 time.workspace = true
+parking_lot.workspace = true
 x509-parser = "0.18.1"
 aws-config = { version = "=1.15.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
 aws-sdk-acm = { version = "=1.136.0", default-features = false, features = ["default-https-client", "rt-tokio"] }

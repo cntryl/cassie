@@ -2,6 +2,7 @@
 //! physical leases stay with the batch. The independent cap is a residency
 //! limit, not a second charge to the shared query pool.
 
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

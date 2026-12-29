@@ -107,7 +107,10 @@ impl FinishedInputs {
         // A multi-page reader pins the original backing even when a page
         // contributes no rows. Include those pins in the shared headroom
         // check before any predicate can run. Mandatory leases still decide.
-        if total > remaining || (!entry.tail.is_empty() && !memory.has_headroom(remaining)) {
+        if total > entry.resident.bytes()
+            || total > remaining
+            || (!entry.tail.is_empty() && !memory.has_headroom(remaining))
+        {
             return Ok(None);
         }
         let Ok(Some(first)) =

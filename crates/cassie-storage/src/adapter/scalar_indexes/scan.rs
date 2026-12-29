@@ -155,18 +155,17 @@ impl Midge {
             };
         if let (Some((epochs, epoch)), Some(key)) = (proof, &mut probe) {
             check_controls(controls)?;
-            key.use_lower_bound(true);
+            key.use_count(true);
             let recorded = self
                 .index_probe_cache
                 .lookup(epochs, key.relation, &key.key, epoch);
-            if recorded
-                .and_then(|bytes| bytes.as_ref().try_into().ok())
-                .is_some_and(|bytes| u64::from_be_bytes(bytes) >= limit)
+            if let Some(answer) =
+                recorded.and_then(|bytes| probe_cache::count_answer(&bytes, limit))
             {
                 check_controls(controls)?;
-                return Ok(false);
+                return Ok(answer);
             }
-            key.use_lower_bound(false);
+            key.use_count(false);
         }
 
         let mut entries = 0_u64;
@@ -174,17 +173,12 @@ impl Midge {
             entries += 1;
             Ok::<_, CassieError>(entries < limit)
         })?;
-        if entries >= limit {
-            if let (Some((epochs, epoch)), Some(mut key)) = (proof, probe) {
-                key.use_lower_bound(true);
-                self.index_probe_cache.fill(
-                    epochs,
-                    key.relation,
-                    &key.key,
-                    epoch,
-                    &limit.to_be_bytes(),
-                );
-            }
+        if let (Some((epochs, epoch)), Some(mut key), Some(bytes)) =
+            (proof, probe, probe_cache::count_proof(entries, limit))
+        {
+            key.use_count(true);
+            self.index_probe_cache
+                .fill(epochs, key.relation, &key.key, epoch, &bytes);
         }
         Ok(entries < limit)
     }

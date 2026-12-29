@@ -10,8 +10,9 @@
 //!
 //! A hit replays the recorded entries through the same per-entry visitor,
 //! controls and memory charges as a native scan. Only small, completely
-//! visited results are recorded. Threshold checks keep a separate, fixed
-//! width lower bound when the visitor reaches its threshold.
+//! visited results are recorded. Threshold checks keep a separate fixed-width
+//! proof: a lower bound on early stop, or an exact count on a complete scan
+//! too large to fit the entry count limit.
 
 use bytes::Bytes;
 
@@ -62,8 +63,33 @@ impl ProbeKey {
     }
 
     /// Select a disjoint namespace without holding two encoded requests.
-    pub(super) fn use_lower_bound(&mut self, enabled: bool) {
+    pub(super) fn use_count(&mut self, enabled: bool) {
         self.key[0] = u8::from(enabled);
+    }
+}
+
+/// A stopped visitor proves only that the threshold was reached, even if
+/// its last entry happened to be the last entry in the underlying range.
+pub(super) fn count_proof(entries: u64, threshold: u64) -> Option<[u8; 9]> {
+    let mut bytes = [0; 9];
+    if entries >= threshold {
+        bytes[0] = 1;
+    } else if entries > MAX_ENTRIES as u64 {
+        bytes[0] = 2;
+    } else {
+        return None;
+    }
+    bytes[1..].copy_from_slice(&entries.to_be_bytes());
+    Some(bytes)
+}
+
+pub(super) fn count_answer(recorded: &[u8], threshold: u64) -> Option<bool> {
+    let (&tag, bytes) = recorded.split_first()?;
+    let count = u64::from_be_bytes(bytes.try_into().ok()?);
+    match tag {
+        1 if count >= threshold => Some(false),
+        2 if count > MAX_ENTRIES as u64 => Some(count < threshold),
+        _ => None,
     }
 }
 

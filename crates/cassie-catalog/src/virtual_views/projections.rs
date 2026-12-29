@@ -377,3 +377,69 @@ fn pg_projection_comparison_reports_rows(catalog: &Catalog) -> Vec<VirtualRow> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{ProjectionMeta, ProjectionVerificationState};
+    use cassie_core::types::Value;
+
+    /// Refs #1630.
+    #[test]
+    fn should_report_pending_projection_hashes_without_invalidating_bindings() {
+        // Arrange
+        let catalog = Catalog::new();
+        let collection = "postgres.public.items";
+        let mut metadata = ProjectionMeta::new(collection, 1);
+        metadata.lag = 7;
+        metadata.verification.state = ProjectionVerificationState::Verified;
+        for coverage in [
+            &mut metadata.hashes.rows,
+            &mut metadata.hashes.ranges,
+            &mut metadata.hashes.root,
+        ] {
+            coverage.state = ProjectionVerificationState::Current;
+            coverage.digest = Some("published-digest".to_owned());
+        }
+        catalog.register_projection_metadata(metadata);
+        let previous_version = catalog.version();
+        let binding_revision = catalog.binding_revision();
+
+        // Act
+        catalog.mark_collection_projection_hashes_incomplete(collection);
+        let pending_version = catalog.version();
+        catalog.mark_collection_projection_hashes_incomplete(collection);
+
+        // Assert
+        let hashes = rows(&catalog, "pg_catalog.pg_projection_hashes").expect("hashes view");
+        let operations =
+            rows(&catalog, "pg_catalog.pg_projection_operations").expect("operations view");
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(operations.len(), 1);
+        let hashes = &hashes[0];
+        let operations = &operations[0];
+        for (row, key, expected) in [
+            (hashes, "row_state", "incomplete"),
+            (hashes, "range_state", "incomplete"),
+            (hashes, "root_state", "incomplete"),
+            (hashes, "root_digest", ""),
+            (operations, "root_state", "incomplete"),
+            (operations, "verification_state", "verified"),
+        ] {
+            let (_, value) = row
+                .iter()
+                .find(|(name, _)| name.as_str() == key)
+                .expect("named column");
+            assert_eq!(value, &Value::String(expected.to_owned()));
+        }
+        let metadata = catalog
+            .get_projection_metadata(collection)
+            .expect("projection");
+        assert_eq!(metadata.lag, 7);
+        assert_eq!(metadata.hashes.rows.digest, None);
+        assert_eq!(metadata.hashes.ranges.digest, None);
+        assert!(pending_version > previous_version);
+        assert_eq!(catalog.version(), pending_version);
+        assert_eq!(catalog.binding_revision(), binding_revision);
+    }
+}

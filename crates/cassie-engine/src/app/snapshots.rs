@@ -316,7 +316,7 @@ fn snapshot_hash_manifest(
     collection: &str,
     metadata: &crate::catalog::ProjectionMeta,
 ) -> Result<CassieSnapshotHashManifest, CassieError> {
-    let root = midge.root_hash(collection)?;
+    let (hash_pending, root) = midge.root_hash_observation(collection)?;
     if let Some(root) = root {
         return Ok(CassieSnapshotHashManifest {
             algorithm: root.algorithm,
@@ -332,6 +332,17 @@ fn snapshot_hash_manifest(
         });
     }
 
+    let (root_digest, root_state) = if hash_pending {
+        (
+            None,
+            crate::catalog::ProjectionVerificationState::Incomplete.as_str(),
+        )
+    } else {
+        (
+            metadata.hashes.root.digest.clone(),
+            metadata.hashes.root.state.as_str(),
+        )
+    };
     Ok(CassieSnapshotHashManifest {
         algorithm: metadata.hashes.algorithm.algorithm.clone(),
         digest_length: metadata.hashes.algorithm.digest_length,
@@ -339,8 +350,8 @@ fn snapshot_hash_manifest(
         row_hash_version: metadata.hashes.algorithm.hash_version,
         range_hash_version: metadata.hashes.algorithm.hash_version,
         root_hash_version: metadata.hashes.algorithm.hash_version,
-        root_digest: metadata.hashes.root.digest.clone(),
-        root_state: metadata.hashes.root.state.as_str().to_string(),
+        root_digest,
+        root_state: root_state.to_owned(),
         row_count: metadata.hashes.root.row_count,
         range_count: metadata.hashes.root.range_count,
     })
@@ -502,6 +513,71 @@ fn io_error(operation: &str, error: &std::io::Error) -> CassieError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refs #1630.
+    #[test]
+    fn should_hide_previous_snapshot_root_when_hash_debt_is_pending() {
+        use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+
+        // Arrange
+        let cassie =
+            Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                .expect("create memory Cassie");
+        cassie.startup().expect("start Cassie");
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE snapshot_pending_docs (title TEXT)",
+                Vec::new(),
+            )
+            .expect("create source table");
+        cassie
+            .execute_sql(
+                &session,
+                "INSERT INTO snapshot_pending_docs (title) VALUES ('before')",
+                Vec::new(),
+            )
+            .expect("publish complete source hashes");
+        let midge = &cassie.midge;
+        let collection = midge.canonical_collection_name("snapshot_pending_docs");
+        let previous = midge
+            .projection_metadata(&collection)
+            .expect("read previous metadata")
+            .expect("previous projection");
+        assert_eq!(previous.hashes.root.state.as_str(), "current");
+        assert!(previous.hashes.root.digest.is_some());
+        let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+        options.refresh_after_commit = false;
+        midge
+            .apply_document_write_batch_with_options(
+                &collection,
+                vec![DocumentWriteOp::Put {
+                    id: "after".to_owned(),
+                    payload: serde_json::json!({"title": "after"}),
+                }],
+                &options,
+            )
+            .expect("commit rows with pending hash maintenance");
+
+        // Act
+        let snapshot = build_snapshot_manifest(midge, CassieSnapshotOptions::default())
+            .expect("read snapshot hash coverage");
+
+        // Assert
+        let projection = snapshot
+            .projections
+            .iter()
+            .find(|projection| projection.collection == collection)
+            .expect("source projection");
+        assert_eq!(projection.hash.root_state, "incomplete");
+        assert_eq!(projection.hash.root_digest, None);
+        assert_eq!(projection.hash.row_count, previous.hashes.root.row_count);
+        assert_eq!(
+            projection.hash.range_count,
+            previous.hashes.root.range_count
+        );
+    }
 
     #[test]
     fn should_copy_all_files_recursively() {

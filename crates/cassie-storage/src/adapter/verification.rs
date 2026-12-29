@@ -204,12 +204,26 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn root_hash(&self, collection: &str) -> Result<Option<RootHashRecord>, CassieError> {
+        self.root_hash_observation(collection).map(|(_, root)| root)
+    }
+
+    /// Returns whether hash publication is pending and any visible root from the
+    /// same read snapshot. Pending hash debt always suppresses the root.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when storage cannot read the debt or root.
+    #[doc(hidden)]
+    pub fn root_hash_observation(
+        &self,
+        collection: &str,
+    ) -> Result<(bool, Option<RootHashRecord>), CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
         if has_hash_debt(&tx, &collection)? {
-            return Ok(None);
+            return Ok((true, None));
         }
-        snapshot::read_root(&tx, &collection)
+        Ok((false, snapshot::read_root(&tx, &collection)?))
     }
 
     /// # Errors

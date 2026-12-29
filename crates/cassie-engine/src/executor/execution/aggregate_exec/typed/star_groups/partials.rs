@@ -174,7 +174,9 @@ impl<'a> Candidate<'a> {
                 cache.capture_groups(self.plan.identity, &rows[..n], env.controls)
             {
                 check_controls(env.controls)?;
-                cache.partials.publish(capture);
+                cache
+                    .partials
+                    .publish(capture, &env.cassie.runtime, env.controls);
             }
         }
         Ok(result)

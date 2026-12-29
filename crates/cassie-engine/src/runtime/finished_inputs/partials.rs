@@ -134,7 +134,22 @@ impl Partials {
         self.enabled.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn publish(&self, entry: Capture) {
+    pub(crate) fn publish(
+        &self,
+        entry: Capture,
+        runtime: &Arc<crate::runtime::RuntimeState>,
+        controls: &QueryExecutionControls,
+    ) {
+        // A producer can be a dimension cache hit. In that case it has not
+        // installed the local reclaimer normally provided by a cold build.
+        let owner = Arc::downgrade(runtime);
+        controls
+            .request_memory()
+            .install_optional_reclaimer(move |local| {
+                owner
+                    .upgrade()
+                    .is_some_and(|state| state.finished_inputs.reclaim(Some(local)))
+            });
         let mut slot = self.slot.lock().expect("partial groups");
         if slot.as_ref().is_some_and(|old| {
             let a = old.identity;

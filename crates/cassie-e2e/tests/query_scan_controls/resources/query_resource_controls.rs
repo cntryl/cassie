@@ -609,7 +609,7 @@ fn should_reject_unindexed_heap_top_k_before_exceeding_memory_budget() {
 fn should_reject_expanding_projection_before_building_output() {
     let _hook_guard = query_scan_control_test_guard();
     // Arrange
-    let cassie = configured_cassie(5 * 1_024);
+    let cassie = configured_cassie(6 * 1_024);
     let session = cassie.create_session("tester", None);
     cassie
         .execute_sql(
@@ -627,8 +627,10 @@ fn should_reject_expanding_projection_before_building_output() {
         )
         .expect("projection input must fit before output expansion");
     assert_eq!(input.rows().len(), 1);
-    // Keep source decode/handoff below the cap while reserving sixteen payload copies.
-    let projection_arguments = vec!["payload"; 16].join(", ");
+    drop(input);
+    // Leave headroom for the source decode and handoff. The 32 payload
+    // copies exceed the 6 KiB cap before output metadata is counted.
+    let projection_arguments = vec!["payload"; 32].join(", ");
     let sql = format!(
         "SELECT concat({projection_arguments}) AS expanded FROM controlled_expanding_projection"
     );

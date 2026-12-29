@@ -611,11 +611,7 @@ fn should_keep_cancellation_registered_while_prepared_portal_pages_are_written()
                 portal_name: "retained",
                 portal: &portal,
                 prepared: &prepared,
-                parsed: prepared
-                    .parsed
-                    .as_deref()
-                    .cloned()
-                    .expect("parsed statement"),
+                parsed: prepared.parsed.as_ref().expect("parsed statement"),
                 max_rows,
                 standalone: false,
             },

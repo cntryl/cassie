@@ -16,7 +16,7 @@ pub(super) struct PreparedPortalRequest<'a> {
     pub(super) portal_name: &'a str,
     pub(super) portal: &'a PortalExecution,
     pub(super) prepared: &'a PreparedStatement,
-    pub(super) parsed: crate::sql::ast::ParsedStatement,
+    pub(super) parsed: &'a Arc<crate::sql::ast::ParsedStatement>,
     pub(super) max_rows: usize,
     pub(super) standalone: bool,
 }
@@ -46,7 +46,7 @@ pub(super) async fn execute_prepared_portal(
         crate::sql::ast::QueryStatement::Select(_)
     );
     let notice =
-        super::super::simple_execution::statement_notice(&cassie, session, &request.parsed, true);
+        super::super::simple_execution::statement_notice(&cassie, session, request.parsed, true);
     let PreparedPortalRequest {
         portal_name,
         portal,
@@ -188,7 +188,8 @@ async fn run_prepared_portal(
     );
     let transaction_owner = transaction_boundary::TransactionOwner::capture(session);
     let bound_read = state.portal_reads.get(portal_name);
-    let offer = sorted_portal::offer(cassie, state, session, portal, max_rows, &parsed);
+    let offer = sorted_portal::offer(cassie, state, session, portal, max_rows, parsed);
+    let parsed = Arc::clone(parsed);
     let worker_cancel = cancellation_handle.clone();
     let (output, (controls, worker)) = sorted_portal::run_prepared(
         cassie,
@@ -198,6 +199,7 @@ async fn run_prepared_portal(
         move |cassie, offer| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
             let prepared = execution_prepared;
+            let parsed = parsed.as_ref().clone();
             let start = observe_slow.then(Instant::now);
             let (result, controls) = cassie.execute_admitted_portal_retaining_controls(
                 &execution_session,

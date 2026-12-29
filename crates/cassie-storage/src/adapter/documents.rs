@@ -1,7 +1,6 @@
 use super::{
-    check_document_write_failure_point, collect_scan, key_encoding, CassieError, DataType,
-    DocumentRef, DocumentWriteFailurePoint, FieldConstraint, IndexKind, IndexMeta, Midge, Query,
-    RowSchema, Schema, StorageRetryKind, Uuid,
+    check_document_write_failure_point, key_encoding, CassieError, DataType, DocumentRef,
+    DocumentWriteFailurePoint, FieldConstraint, Midge, RowSchema, Schema, StorageRetryKind, Uuid,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -531,91 +530,6 @@ impl Midge {
             .map_err(|error| options.name_replayed_event(write, error))?;
         }
         Ok((report, vector_work))
-    }
-
-    fn document_write_batch_context_with_schema_override<A: Clone>(
-        &self,
-        collection: &str,
-        options: &DocumentWriteBatchOptions,
-        schema_override: Option<(&Schema, &RowSchema, &[FieldConstraint<A>])>,
-    ) -> Result<DocumentWriteBatchContext<A>, CassieError> {
-        let mut context = self.document_write_batch_context(collection, options)?;
-        if let Some((schema, row_schema, constraints)) = schema_override {
-            context.schema = schema.clone();
-            context.row_schema = row_schema.clone();
-            context.unique_constraints = crate::catalog::single_column_keys(constraints);
-        }
-        Ok(context)
-    }
-
-    fn document_write_batch_context<A: Clone>(
-        &self,
-        collection: &str,
-        options: &DocumentWriteBatchOptions,
-    ) -> Result<DocumentWriteBatchContext<A>, CassieError> {
-        let capture_rollup_changes = !options.rollup_change_fields.is_empty();
-        let schema = self
-            .collection_schema(collection)
-            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_string()))?;
-        let row_schema = self.row_schema(collection)?;
-        let target_generation = self.collection_generation(collection)?.saturating_add(1);
-        let uses_column_store = self.collection_uses_column_store(collection)?;
-        let tx = self.begin_data_readonly_tx_for(collection)?;
-        let vector_indexes = Self::collection_vector_index_definitions_in_tx(&tx, collection)?;
-        let vector_fields = vector_indexes
-            .iter()
-            .map(|index| index.field.clone())
-            .collect::<Vec<_>>();
-        let mut indexes = Self::decode_index_definitions(collect_scan(
-            tx.scan(&Query::new().prefix(Self::index_collection_prefix(collection).into()))
-                .map_err(CassieError::from)?,
-        )?)?;
-        indexes.retain(|index| index.collection == collection);
-        let scalar_indexes = indexes
-            .iter()
-            .filter(|index| index.kind == IndexKind::Scalar && !index.is_outdated())
-            .cloned()
-            .collect::<Vec<_>>();
-        let unique_scalar_indexes = indexes
-            .iter()
-            .filter(|index| index.kind == IndexKind::Scalar && index.unique && !index.is_outdated())
-            .cloned()
-            .collect::<Vec<_>>();
-        for index in &unique_scalar_indexes {
-            self.require_current_jsonb_unique_index(index, &row_schema)?;
-        }
-        let time_series_indexes = indexes
-            .iter()
-            .filter(|index| index.kind == IndexKind::TimeSeries)
-            .cloned()
-            .collect::<Vec<_>>();
-        let fulltext_indexes = indexes
-            .iter()
-            .filter(|index| index.kind == IndexKind::FullText)
-            .cloned()
-            .collect::<Vec<_>>();
-        let constraints = crate::catalog::single_column_keys(&self.load_constraints(collection)?);
-        let constraints = cassie_sql::declarations::rebind_field_constraints::<A>(constraints);
-        let needs_existing_payload = !constraints.is_empty()
-            || !unique_scalar_indexes.is_empty()
-            || !scalar_indexes.is_empty()
-            || !time_series_indexes.is_empty()
-            || capture_rollup_changes;
-        Ok(DocumentWriteBatchContext {
-            schema,
-            row_schema,
-            target_generation,
-            uses_column_store,
-            vector_indexes,
-            vector_fields,
-            unique_constraints: constraints,
-            unique_scalar_indexes,
-            scalar_indexes,
-            time_series_indexes,
-            fulltext_indexes,
-            has_column_index: indexes.iter().any(|index| index.kind == IndexKind::Column),
-            needs_existing_payload,
-        })
     }
 
     fn apply_prepared_document_write<A>(

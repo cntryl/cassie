@@ -90,7 +90,7 @@ pub fn append_scalar_value(
     Ok(())
 }
 
-/// The fixed integer component in the published LexKey 0.1.1 encoding.
+/// The fixed integer component in the published `LexKey` 0.1.1 encoding.
 /// The sign bit flips before big-endian serialization. Both the ordinary
 /// scalar key and a prepared equality probe use this exact component.
 pub(crate) fn scalar_integer_bytes(value: i64) -> [u8; 10] {

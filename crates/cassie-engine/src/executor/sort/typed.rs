@@ -183,9 +183,11 @@ pub(super) fn flatten(
     // The rows' own leases cover the directories this one replaces.
     let _memory = controls.reserve_query_memory(mul(count, size_of::<BatchRow>())?)?;
     let mut rows = Vec::with_capacity(count);
-    for (lane, row) in batches.into_iter().flatten().enumerate() {
-        check_query_controls_at(controls, lane)?;
-        rows.push(row);
+    for batch in batches {
+        for (lane, row) in batch.into_iter().enumerate() {
+            check_query_controls_at(controls, lane)?;
+            rows.push(row);
+        }
     }
     Ok(rows)
 }

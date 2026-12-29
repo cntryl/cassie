@@ -151,7 +151,13 @@ impl Bytes {
             }
         }
         for output in &star.program.outputs {
-            if let Output::Expression { expr, name } = output {
+            if let Output::Expression { expr, name }
+            | Output::Zero {
+                default: expr,
+                name,
+                ..
+            } = output
+            {
                 self.add(ColumnName::text_bytes(name.len()))?;
                 self.expression(controls, expr)?;
             }

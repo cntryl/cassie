@@ -214,6 +214,8 @@ impl TypedBatch {
         Self::from_views(controls, self.schema(), &columns, len, None)
     }
 
+    // Joins resolve each input for every match. Inlining lets the caller hoist batch invariants.
+    #[inline]
     pub(crate) fn position(&self, lane: usize) -> Result<usize, QueryError> {
         if lane >= self.len() {
             return Err(invalid("logical lane is outside batch"));

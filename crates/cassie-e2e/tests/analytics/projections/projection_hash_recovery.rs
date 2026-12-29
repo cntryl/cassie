@@ -1,8 +1,79 @@
 use cassie::app::Cassie;
-use cassie_storage::adapter::set_projection_hash_maintenance_failure_point;
+use cassie::catalog::ProjectionVerificationState;
+use cassie::types::Value;
+use cassie_storage::adapter::{
+    set_projection_hash_maintenance_failure_point, DocumentWriteBatchOptions, DocumentWriteOp,
+};
 
 use super::support_sql as support;
 use support::{canonical_test_collection, data_dir, use_local_storage};
+
+/// Refs #1630.
+#[test]
+fn should_expose_rebuilt_hash_coverage_after_renaming_a_pending_table() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        // Arrange
+        let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(&session, "CREATE TABLE pending_source (value INT)", vec![])
+            .unwrap();
+        let source = canonical_test_collection(&cassie, "pending_source");
+        let mut options =
+            DocumentWriteBatchOptions::buffered(cassie.midge.write_options_buffered());
+        options.refresh_after_commit = false;
+        cassie
+            .midge
+            .apply_document_write_batch_with_options(
+                &source,
+                vec![DocumentWriteOp::Put {
+                    id: "row".to_owned(),
+                    payload: serde_json::json!({"value": 7}),
+                }],
+                &options,
+            )
+            .unwrap();
+        let mut metadata = cassie.catalog.get_projection_metadata(&source).unwrap();
+        metadata.hashes.root.state = ProjectionVerificationState::Incomplete;
+        cassie.catalog.register_projection_metadata(metadata);
+
+        // Act
+        cassie
+            .execute_sql(
+                &session,
+                "ALTER TABLE pending_source RENAME TO pending_target",
+                vec![],
+            )
+            .unwrap();
+        let target = canonical_test_collection(&cassie, "pending_target");
+        let sql = format!(
+            "SELECT root_state, root_digest, row_count \
+             FROM pg_catalog.pg_projection_hashes WHERE projection_name = '{target}'"
+        );
+        let coverage = cassie.execute_sql(&session, &sql, vec![]).unwrap();
+
+        // Assert
+        let root = cassie.midge.root_hash(&target).unwrap().unwrap();
+        let metadata = cassie.catalog.get_projection_metadata(&target).unwrap();
+        assert_eq!(
+            metadata.hashes.root.state,
+            ProjectionVerificationState::Current
+        );
+        assert_eq!(
+            coverage.rows(),
+            vec![vec![
+                Value::String("current".to_owned()),
+                Value::String(root.digest),
+                Value::Int64(1),
+            ]]
+        );
+    });
+}
 
 #[test]
 fn should_retry_projection_hash_debt_after_restart() {

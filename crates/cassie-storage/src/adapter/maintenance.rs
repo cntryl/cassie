@@ -3,6 +3,7 @@ use std::cell::Cell;
 use serde::{Deserialize, Serialize};
 
 mod column_debt;
+mod deferred_hash;
 mod hash_debt;
 pub(super) use column_debt::ColumnChanges;
 pub(super) use hash_debt::ObservedHashDebt;
@@ -123,6 +124,7 @@ impl Midge {
     /// A buffered native write of a table that has no column index, and no
     /// column debt from before, records none. An index that is built at the same
     /// time is published only for the generation that it was built from.
+    /// Returns whether only a hash marker with a trusted delta was staged.
     pub(super) fn record_row_write_debt_in_tx(
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
@@ -130,14 +132,14 @@ impl Midge {
         row_delta: Option<i64>,
         changed_ids: Option<&[String]>,
         (has_column_index, commit): (bool, cntryl_midge::WriteOptions),
-    ) -> Result<(), CassieError> {
+    ) -> Result<bool, CassieError> {
         let native_buffered =
             tx.publishes_natively() && commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
         let column_debt = Self::maintenance_debt_key(collection, COLUMN_BATCH_ARTIFACT);
-        if native_buffered
+        let skip_column_debt = native_buffered
             && !has_column_index
-            && tx.get(&column_debt).map_err(CassieError::from)?.is_none()
-        {
+            && tx.get(&column_debt).map_err(CassieError::from)?.is_none();
+        if skip_column_debt {
             // Checked with the other expected values, so that it does not make
             // Midge check every row of a large commit.
             tx.assert_expected_value(column_debt, &ExpectedStorageValue::Missing)
@@ -148,14 +150,16 @@ impl Midge {
             Self::record_column_batch_maintenance_debt_in_tx(tx, collection, generation)?;
         }
         if !native_buffered {
-            return Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation);
+            Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation)?;
+            return Ok(false);
         }
-        Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
+        let trusted_hash_debt =
+            Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
         let root = Self::root_hash_key(collection);
         if tx.get(&root).map_err(CassieError::from)?.is_some() {
             tx.delete(root).map_err(CassieError::from)?;
         }
-        Ok(())
+        Ok(skip_column_debt && trusted_hash_debt)
     }
 
     pub(super) fn record_projection_hash_maintenance_debt_in_tx(
@@ -402,6 +406,41 @@ impl Midge {
         target_generation: u64,
     ) -> Result<(), CassieError> {
         self.clear_maintenance_debt_inner(collection, artifact, target_generation, false, None)
+    }
+
+    /// Under the rename gates, retire just the marker covered by the completed rebuild.
+    pub(super) fn rebuild_renamed_projection_hashes(
+        &self,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let mut tx = self.begin_data_rw_tx_for(collection)?;
+        let generation = Self::load_collection_generation_from_tx(&tx, collection)?;
+        let debt = ObservedHashDebt::read(&tx, collection, generation)?;
+        let Some(marker) = debt.as_ref().and_then(ObservedHashDebt::owned_bytes) else {
+            drop(tx);
+            return self.rebuild_projection_hashes(collection).map(drop);
+        };
+
+        // Observe and fence the marker before rebuilding. Native Midge also
+        // compares its sequence, even if a replacement has identical bytes.
+        for key in [
+            Self::collection_generation_key(collection),
+            Self::row_schema_key(collection),
+        ] {
+            let expected = tx.get(&key)?.map(|raw| raw.to_vec());
+            tx.assert_value(key, expected)?;
+        }
+        let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
+        tx.assert_value(key.clone(), Some(marker.to_vec()))?;
+        tx.delete(key)?;
+        let root = self.rebuild_projection_hashes(collection)?;
+        if root.built_generation != generation {
+            return Err(CassieError::StorageRetryable(
+                "projection generation changed while rebuilding hashes after rename".into(),
+            ));
+        }
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
     }
 
     fn clear_maintenance_debt_inner(

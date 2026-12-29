@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
-use cassie_storage::adapter::DocumentWriteBatchReport;
+use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteBatchReport};
 
 use super::{Cassie, CassieSession, StatementMutationBatch};
 use crate::executor::resolve_transaction_conflict_intents;
@@ -46,6 +46,26 @@ pub(super) struct CommittedWriteBatch {
     changed_collections: Vec<CommittedCollection>,
     copy_finish: bool,
     replayable_local_buffered: bool,
+}
+
+impl CommittedWriteBatch {
+    pub(super) fn needs_post_commit_work(&self) -> bool {
+        !self.changed_collections.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HashRetirement {
+    Inline,
+    BufferedInline,
+    Deferred,
+}
+
+#[derive(Clone, Copy)]
+enum WriteGateScope<'a> {
+    Unverified,
+    Statement,
+    Commit(&'a [String]),
 }
 
 impl Cassie {
@@ -117,6 +137,35 @@ impl Cassie {
         batch: StatementMutationBatch,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
+        self.publish_statement_batch_with_scope(
+            original,
+            batch,
+            controls,
+            WriteGateScope::Unverified,
+        )
+    }
+
+    pub(crate) fn publish_row_mutation_statement_batch(
+        &self,
+        original: Option<&CassieSession>,
+        batch: StatementMutationBatch,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        self.publish_statement_batch_with_scope(
+            original,
+            batch,
+            controls,
+            WriteGateScope::Statement,
+        )
+    }
+
+    fn publish_statement_batch_with_scope(
+        &self,
+        original: Option<&CassieSession>,
+        batch: StatementMutationBatch,
+        controls: &QueryExecutionControls,
+        scope: WriteGateScope<'_>,
+    ) -> Result<(), CassieError> {
         #[cfg(any(test, feature = "transport-test-hooks"))]
         let controls = &super::publication_hooks::reach(
             self,
@@ -149,7 +198,13 @@ impl Cassie {
         }
 
         let staging = batch.into_session();
-        let committed = self.apply_staged_write_batches(&staging, Some(controls), None)?;
+        let committed = self.apply_staged_write_batches_with_data_writes(
+            &staging,
+            Some(controls),
+            None,
+            None,
+            scope,
+        )?;
         self.finish_staged_write_batches(committed, Some(controls));
         Ok(())
     }
@@ -173,22 +228,31 @@ impl Cassie {
             Some(controls),
             None,
             Some(&(database, data_writes)),
+            WriteGateScope::Unverified,
         )?;
         self.finish_staged_write_batches(committed, Some(controls));
         Ok(())
     }
 
-    pub(super) fn apply_staged_write_batches(
+    // The explicit COMMIT caller owns all collection gates across publication.
+    pub(super) fn apply_staged_write_batches_under_commit_gates(
         &self,
         staging: &CassieSession,
         controls: Option<&QueryExecutionControls>,
         transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
+        collections: &[String],
     ) -> Result<CommittedWriteBatch, CassieError> {
+        let scope = if transactional_ddl.is_some() {
+            WriteGateScope::Unverified
+        } else {
+            WriteGateScope::Commit(collections)
+        };
         let committed = self.apply_staged_write_batches_with_data_writes(
             staging,
             controls,
             transactional_ddl,
             None,
+            scope,
         )?;
         if let Some((database, overlay)) = transactional_ddl {
             self.publish_overlay_epoch(database, overlay);
@@ -202,6 +266,7 @@ impl Cassie {
         controls: Option<&QueryExecutionControls>,
         transactional_ddl: Option<(&str, &cassie_storage::adapter::StorageOverlay)>,
         additional_data: Option<&AdditionalDataWrites>,
+        scope: WriteGateScope<'_>,
     ) -> Result<CommittedWriteBatch, CassieError> {
         let fallback = controls
             .is_none()
@@ -221,19 +286,7 @@ impl Cassie {
             });
         }
 
-        let collections = writes.rows.keys().cloned().collect::<Vec<_>>();
-        let mut options = if collections.is_empty() {
-            cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
-                self.midge.write_options_buffered(),
-            )
-        } else {
-            self.document_write_options_for_collections(&collections)
-        };
-        if let Some((database, data_writes)) = additional_data {
-            options.data_database = Some(database.clone());
-            options.additional_data_writes.clone_from(data_writes);
-        }
-        options.refresh_after_commit = false;
+        let options = self.staged_document_write_options(&writes, additional_data, scope);
         check_publication_controls(controls)?;
         let initial = self
             .midge
@@ -245,11 +298,8 @@ impl Cassie {
             .map_err(CassieError::from);
         #[cfg(all(test, feature = "replay-benchmark-observation"))]
         retry_policy_tests::after_initial(self, options.commit, &initial);
-        let (reports, replayable_local_buffered) = match initial {
-            Ok(reports) => {
-                let buffered = Self::has_native_buffered_commit(&reports);
-                (reports, buffered)
-            }
+        let reports = match initial {
+            Ok(reports) => reports,
             Err(error @ CassieError::UniqueViolation { .. })
                 if !staging.transaction_conflict_intents().is_empty() =>
             {
@@ -273,37 +323,78 @@ impl Cassie {
                         check_publication_controls(controls)?;
                         self.midge.commit_storage_overlay(database, overlay)?;
                     }
-                    (BTreeMap::new(), false)
+                    BTreeMap::new()
                 } else {
-                    let retry_collections = writes.rows.keys().cloned().collect::<Vec<_>>();
-                    let mut retry_options = if retry_collections.is_empty() {
-                        cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
-                            self.midge.write_options_buffered(),
-                        )
-                    } else {
-                        self.document_write_options_for_collections(&retry_collections)
-                    };
-                    if let Some((database, data_writes)) = additional_data {
-                        retry_options.data_database = Some(database.clone());
-                        retry_options.additional_data_writes.clone_from(data_writes);
-                    }
-                    retry_options.refresh_after_commit = false;
+                    let retry_options =
+                        self.staged_document_write_options(&writes, additional_data, scope);
                     check_publication_controls(controls)?;
                     #[cfg(all(test, feature = "replay-benchmark-observation"))]
                     retry_policy_tests::before_retry(retry_options.commit);
-                    let reports = self.midge.apply_borrowed_document_write_batches(
+                    self.midge.apply_borrowed_document_write_batches(
                         &writes.rows,
                         &retry_options,
                         transactional_ddl.map(|(_, overlay)| overlay),
-                    )?;
-                    let buffered = Self::has_native_buffered_commit(&reports);
-                    (reports, buffered)
+                    )?
                 }
             }
             Err(error) => return Err(error),
         };
 
-        Ok(self.account_acknowledged_write_reports(reports, replayable_local_buffered))
+        let hash_retirement = self.hash_retirement_after_sql_commit(&reports);
+        Ok(self.account_acknowledged_write_reports(reports, hash_retirement))
+    }
+
+    fn staged_document_write_options(
+        &self,
+        writes: &WriteOperations<'_>,
+        additional_data: Option<&AdditionalDataWrites>,
+        scope: WriteGateScope<'_>,
+    ) -> DocumentWriteBatchOptions {
+        let collections = writes.rows.keys().cloned().collect::<Vec<_>>();
+        let mut options = if collections.is_empty() {
+            DocumentWriteBatchOptions::buffered(self.midge.write_options_buffered())
+        } else {
+            self.document_write_options_for_collections(&collections)
+        };
+        if let Some((database, data_writes)) = additional_data {
+            options.data_database = Some(database.clone());
+            options.additional_data_writes.clone_from(data_writes);
+        }
+        options.refresh_after_commit = false;
+        if self.projection_hash_repair.is_active()
+            && match scope {
+                WriteGateScope::Unverified => false,
+                WriteGateScope::Statement => collections
+                    .iter()
+                    .all(|collection| self.held_write_gates(collection).is_some()),
+                WriteGateScope::Commit(gated) => collections
+                    .iter()
+                    .all(|collection| gated.contains(collection)),
+            }
+        {
+            // A successful receipt can only authorize deferral when this
+            // attempt's original SQL gates also cover its cached publication.
+            options.request_hash_only_post_commit();
+        }
+        options
+    }
+
+    fn hash_retirement_after_sql_commit(
+        &self,
+        reports: &BTreeMap<String, DocumentWriteBatchReport>,
+    ) -> HashRetirement {
+        if !Self::has_native_buffered_commit(reports) {
+            return HashRetirement::Inline;
+        }
+        if self.projection_hash_repair.is_active()
+            && reports
+                .values()
+                .all(|report| !report_has_changes(&report.stats) || report.hash_only_post_commit)
+        {
+            HashRetirement::Deferred
+        } else {
+            HashRetirement::BufferedInline
+        }
     }
 
     fn has_native_buffered_commit(reports: &BTreeMap<String, DocumentWriteBatchReport>) -> bool {
@@ -321,7 +412,7 @@ impl Cassie {
     ) {
         let mut committed = self.account_acknowledged_write_reports(
             BTreeMap::from([(collection.to_owned(), report)]),
-            false,
+            HashRetirement::Inline,
         );
         self.count_acknowledged_copy_rows(&committed);
         committed.copy_finish = true;
@@ -333,10 +424,14 @@ impl Cassie {
         collection: &str,
         report: DocumentWriteBatchReport,
     ) {
-        let replayable_local_buffered = report.native_buffered_commit;
+        let hash_retirement = if report.native_buffered_commit {
+            HashRetirement::BufferedInline
+        } else {
+            HashRetirement::Inline
+        };
         let committed = self.account_acknowledged_write_reports(
             BTreeMap::from([(collection.to_owned(), report)]),
-            replayable_local_buffered,
+            hash_retirement,
         );
         self.finish_staged_write_batches(committed, None);
     }
@@ -344,22 +439,34 @@ impl Cassie {
     fn account_acknowledged_write_reports(
         &self,
         reports: BTreeMap<String, DocumentWriteBatchReport>,
-        replayable_local_buffered: bool,
+        hash_retirement: HashRetirement,
     ) -> CommittedWriteBatch {
         let mut changed_collections = Vec::new();
         let mut latest_epoch = None;
+        let mut pending_hashes = false;
         for (collection, report) in reports {
             self.runtime
                 .record_projection_write_batch(collection.clone(), &report.stats);
             if report_has_changes(&report.stats) {
-                changed_collections.push(CommittedCollection {
-                    collection,
-                    relation_id: report.relation_id,
-                    generation: report.collection_generation,
-                    row_delta: report.row_delta,
-                    changed_ids: report.changed_ids,
-                    rollup_changes: report.rollup_changes,
-                });
+                if hash_retirement == HashRetirement::Deferred {
+                    // The original SQL writer still owns the table gate. Do
+                    // the cached work here so repair cannot delay this receipt
+                    // by taking the gate before a foreground finisher.
+                    self.publication_catalog
+                        .mark_collection_projection_hashes_incomplete(&collection);
+                    self.publication_catalog
+                        .adjust_row_cardinality(&collection, report.row_delta);
+                    pending_hashes = true;
+                } else {
+                    changed_collections.push(CommittedCollection {
+                        collection,
+                        relation_id: report.relation_id,
+                        generation: report.collection_generation,
+                        row_delta: report.row_delta,
+                        changed_ids: report.changed_ids,
+                        rollup_changes: report.rollup_changes,
+                    });
+                }
             }
             latest_epoch = latest_epoch.max(report.data_epoch);
         }
@@ -367,10 +474,14 @@ impl Cassie {
             self.runtime.set_data_epoch(epoch);
         }
 
+        if pending_hashes {
+            self.projection_hash_repair.request_sweep();
+        }
+
         CommittedWriteBatch {
             changed_collections,
             copy_finish: false,
-            replayable_local_buffered,
+            replayable_local_buffered: hash_retirement != HashRetirement::Inline,
         }
     }
 
@@ -379,6 +490,9 @@ impl Cassie {
         committed: CommittedWriteBatch,
         controls: Option<&QueryExecutionControls>,
     ) {
+        if !committed.needs_post_commit_work() {
+            return;
+        }
         #[cfg(feature = "replay-benchmark-observation")]
         cassie_storage::adapter::observe_pgwire_post_commit(|| {
             self.finish_staged_write_batches_inner(committed, controls);

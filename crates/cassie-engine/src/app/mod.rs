@@ -156,7 +156,10 @@ mod lifecycle;
 pub use lifecycle::ServerOpenFailure;
 mod operational;
 mod portal_reads;
+mod projection_hash_repair;
 pub(crate) use portal_reads::PortalReadSpec;
+#[doc(hidden)]
+pub use projection_hash_repair::ProjectionHashRepairOwner;
 pub(crate) mod advisory_locks;
 mod check_numbers;
 mod do_block;

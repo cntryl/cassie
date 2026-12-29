@@ -108,12 +108,19 @@ impl Midge {
         ];
         prefixes.sort();
         prefixes.dedup();
+        let hash_debt = Self::maintenance_debt_key(
+            &collection,
+            crate::adapter::maintenance::PROJECTION_HASH_ARTIFACT,
+        );
+        let mut hash_debt_end = hash_debt.clone();
+        hash_debt_end.push(0);
         Ok(prefixes
             .into_iter()
             .map(|start| {
                 let end = cntryl_lexkey::LexKey::prefix_end(&start);
                 (start, end)
             })
+            .chain(std::iter::once((hash_debt, hash_debt_end)))
             .collect())
     }
 

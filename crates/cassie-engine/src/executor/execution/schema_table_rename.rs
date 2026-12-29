@@ -516,6 +516,7 @@ pub(super) fn alter_table_rename_table(
         .catalog
         .rename_collection(table, next_table)
         .map_err(|error| QueryError::General(error.to_string()))?;
+    cassie.refresh_projection_metadata(next_table)?;
     dependents.publish(cassie);
     // PostgreSQL retains the local name of a SERIAL sequence across a table
     // rename. Only the owner reference moves with the table.
@@ -845,6 +846,7 @@ pub(super) fn alter_table_set_schema(
         .catalog
         .rename_collection(table, &next_table)
         .map_err(QueryError::from)?;
+    cassie.refresh_projection_metadata(&next_table)?;
     dependents.publish(cassie);
     if let Some(session) = session {
         session

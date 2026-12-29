@@ -2,8 +2,9 @@ use super::Catalog;
 use crate::catalog::{
     local_name, name_matches, normalize_role_name, parse_name, ExtensionMeta, FunctionMeta,
     MaintenanceDebtMeta, MaterializedProjectionMeta, NamespaceMeta, ParsedName, ProcedureMeta,
-    ProjectionKind, ProjectionMeta, RetentionPolicyMeta, RoleGrantTarget, RoleMeta,
-    RoleObjectGrantMeta, RoleObjectPrivilege, RollupMeta, ViewMeta, PUBLIC_ROLE_ID,
+    ProjectionKind, ProjectionMeta, ProjectionVerificationState, RetentionPolicyMeta,
+    RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege, RollupMeta, ViewMeta,
+    PUBLIC_ROLE_ID,
 };
 use crate::revisions::MaterializedNames;
 use std::collections::BTreeSet;
@@ -150,6 +151,31 @@ impl Catalog {
             self.bump_maintenance_version();
         } else {
             self.bump_version();
+        }
+    }
+
+    /// Hide hashes for the canonical collection while its committed generation
+    /// awaits hash maintenance. This advances only the publication revision.
+    pub fn mark_collection_projection_hashes_incomplete(&self, collection: &str) {
+        let mut projections = self.state.projections().write();
+        let Some(metadata) = projections.get_mut(collection).filter(|metadata| {
+            metadata.kind == ProjectionKind::Collection && metadata.materialized.is_none()
+        }) else {
+            return;
+        };
+        let hashes = &mut metadata.hashes;
+        let mut changed = false;
+        for coverage in [&mut hashes.rows, &mut hashes.ranges, &mut hashes.root] {
+            if coverage.state != ProjectionVerificationState::Incomplete
+                || coverage.digest.is_some()
+            {
+                coverage.state = ProjectionVerificationState::Incomplete;
+                coverage.digest = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.bump_maintenance_version();
         }
     }
 

@@ -113,7 +113,7 @@ impl Midge {
         let mut generations = BTreeMap::new();
         let mut fulltext_tallies = Vec::<FulltextWriteTally>::new();
         let mut deferred_fulltext_rebuilds = Vec::new();
-        for collection in &changed_collections {
+        for (collection, hash_only_candidate) in &changed_collections {
             let generation = Self::increment_collection_generation_in_tx(&mut tx, collection)?;
             self.stamp_vector_generations_in_tx(
                 &mut tx,
@@ -121,7 +121,7 @@ impl Midge {
                 generation,
                 vector.writes_by_collection.get(collection),
             )?;
-            Self::record_row_write_debt_in_tx(
+            let trusted_hash_only_debt = Self::record_row_write_debt_in_tx(
                 &mut tx,
                 collection,
                 generation,
@@ -131,6 +131,9 @@ impl Midge {
                     .map(|report| report.changed_ids.as_slice()),
                 (column_indexed.contains(collection), options.commit),
             )?;
+            let hash_only_post_commit = trusted_hash_only_debt
+                && *hash_only_candidate
+                && Self::fence_other_derived_debt_absence(&mut tx, collection)?;
             if options.record_rollup_maintenance_debt {
                 Self::record_rollup_maintenance_debt_in_tx(&mut tx, collection, generation)?;
             }
@@ -149,13 +152,62 @@ impl Midge {
                     &mut deferred_fulltext_rebuilds,
                 )?);
             }
-            generations.insert(collection.clone(), generation);
+            generations.insert(collection.clone(), (generation, hash_only_post_commit));
         }
         let epoch = if changed_collections.is_empty() {
             None
         } else {
             Some(Self::increment_data_epoch_in_tx(&mut tx)?)
         };
+        let native_buffered_commit = Self::commit_prepared_document_writes(
+            tx,
+            options,
+            &vector,
+            !fulltext_tallies.is_empty(),
+        )?;
+        drop(epoch_write);
+        self.publish_fulltext_maintenance(&fulltext_tallies, &deferred_fulltext_rebuilds);
+        self.publish_vector_maintenance(&vector.maintenance);
+        let mut sorted_changed_collections = changed_collections;
+        sorted_changed_collections.sort();
+
+        for (collection, _) in &sorted_changed_collections {
+            let Some(report) = reports.get_mut(collection) else {
+                if options.replay.is_some() {
+                    return Err(CassieError::from(cntryl_midge::MidgeError::OutcomeUnknown(
+                        format!("replay committed but write report for '{collection}' is missing"),
+                    )));
+                }
+                return Err(CassieError::Execution(format!(
+                    "missing write report for collection '{collection}'"
+                )));
+            };
+            report.data_epoch = epoch;
+            if let Some(&(generation, hash_only_post_commit)) = generations.get(collection) {
+                report.collection_generation = Some(generation);
+                report.hash_only_post_commit = hash_only_post_commit;
+            }
+            report.native_buffered_commit = native_buffered_commit;
+            report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
+        }
+
+        if options.refresh_after_commit {
+            for (collection, _) in sorted_changed_collections {
+                if let Some(report) = reports.get(&collection) {
+                    self.finish_batch_maintenance(&collection, generations[&collection].0, report);
+                }
+            }
+        }
+
+        Ok(reports)
+    }
+
+    fn commit_prepared_document_writes(
+        mut tx: crate::adapter::AdapterTransaction,
+        options: &DocumentWriteBatchOptions,
+        vector: &VectorBatchWork,
+        fulltext_changed: bool,
+    ) -> Result<bool, CassieError> {
         if let Some((key, value)) = &options.publication_marker {
             tx.put(key.clone(), value.clone(), None)
                 .map_err(CassieError::from)?;
@@ -170,42 +222,11 @@ impl Midge {
                 super::super::schema_write_control::SchemaWritePausePoint::ProjectionReplayMetadataCommit,
             );
         }
-        Self::pause_before_index_publication(&vector, !fulltext_tallies.is_empty());
+        Self::pause_before_index_publication(vector, fulltext_changed);
         let native_buffered_commit = tx.publishes_natively()
             && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
         tx.commit(options.commit).map_err(CassieError::from)?;
-        drop(epoch_write);
-        self.publish_fulltext_maintenance(&fulltext_tallies, &deferred_fulltext_rebuilds);
-        self.publish_vector_maintenance(&vector.maintenance);
-        let mut sorted_changed_collections = changed_collections;
-        sorted_changed_collections.sort();
-
-        for collection in &sorted_changed_collections {
-            let Some(report) = reports.get_mut(collection) else {
-                if options.replay.is_some() {
-                    return Err(CassieError::from(cntryl_midge::MidgeError::OutcomeUnknown(
-                        format!("replay committed but write report for '{collection}' is missing"),
-                    )));
-                }
-                return Err(CassieError::Execution(format!(
-                    "missing write report for collection '{collection}'"
-                )));
-            };
-            report.data_epoch = epoch;
-            report.collection_generation = generations.get(collection).copied();
-            report.native_buffered_commit = native_buffered_commit;
-            report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
-        }
-
-        if options.refresh_after_commit {
-            for collection in sorted_changed_collections {
-                if let Some(report) = reports.get(&collection) {
-                    self.finish_batch_maintenance(&collection, generations[&collection], report);
-                }
-            }
-        }
-
-        Ok(reports)
+        Ok(native_buffered_commit)
     }
 
     /// Time-series index entries, bucket counts and the manifest are maintained

@@ -81,6 +81,7 @@ pub struct Cassie {
     /// Feedback changed by reads and not yet persisted; see `feedback_pending`.
     pub(super) feedback_pending: Arc<Mutex<super::feedback_pending::PendingFeedback>>,
     pub(super) feedback_reconciliation_required: Arc<AtomicBool>,
+    pub(super) projection_hash_repair: Arc<super::projection_hash_repair::ProjectionHashRepair>,
     pub(super) normalized_vector_cache:
         Arc<Mutex<BTreeMap<NormalizedVectorCacheKey, Arc<NormalizedVectorCacheEntry>>>>,
     pub(super) query_embedding_cache: Arc<Mutex<BTreeMap<QueryEmbeddingCacheKey, Arc<Vec<f32>>>>>,

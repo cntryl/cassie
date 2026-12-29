@@ -276,13 +276,9 @@ impl Cassie {
         // when this commit has staged cleanup or index metadata.
         drop(index_guard);
         let publish = || {
-            truncated.validate(&self.midge)?;
+            truncated.validate_and_rebase(&self.midge, &mut storage_overlay)?;
             if gate_names.is_some() {
-                cassie_storage::adapter::IndexCleanupCommitGuard::capture(
-                    &storage_overlay,
-                    &controls.storage_request(),
-                )?
-                .validate(&self.midge, &controls.storage_request())?;
+                self.validate_commit_index_cleanup(&storage_overlay, controls)?;
             }
             let commit =
                 |catalog: Option<&crate::catalog::Catalog>,
@@ -296,7 +292,7 @@ impl Cassie {
                         overlay.map(|overlay| (database.as_str(), overlay)),
                     )
                 };
-            if let Some(staged) = catalog_overlay.as_ref() {
+            let committed = if let Some(staged) = catalog_overlay.as_ref() {
                 self.publish_ddl_catalog(
                     session,
                     (&database, collections),
@@ -309,7 +305,9 @@ impl Cassie {
                 // A staged TRUNCATE lives only in the storage overlay. Publish
                 // it in the session's database with any row writes (#1920).
                 commit(None, Some(&storage_overlay).filter(|o| o.has_changes()))
-            }
+            }?;
+            truncate::TruncateFence::refresh_catalog(self, &storage_overlay);
+            Ok(committed)
         };
         let committed = self
             .publish_under_commit_write_gates(
@@ -329,6 +327,17 @@ impl Cassie {
         self.finish_staged_write_batches(committed, Some(controls));
         self.mark_truncated_sources_stale(&storage_overlay);
         Ok(())
+    }
+
+    fn validate_commit_index_cleanup(
+        &self,
+        overlay: &cassie_storage::adapter::StorageOverlay,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        let request = controls.storage_request();
+        cassie_storage::adapter::IndexCleanupCommitGuard::capture(overlay, &request)?
+            .validate(&self.midge, &request)
+            .map_err(CassieError::from)
     }
 
     /// The rows are committed here, so a failure cannot fail COMMIT.

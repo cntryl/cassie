@@ -27,11 +27,33 @@ pub struct DocumentWriteBatchOptions {
     pub normalized_vector_collection: Option<String>,
     pub record_rollup_maintenance_debt: bool,
     pub record_materialized_projection_maintenance_debt: bool,
+    hash_post_commit: HashPostCommit,
     expected_data_values: Vec<(Vec<u8>, Option<Vec<u8>>)>,
     pub(super) replay: Option<super::super::projections::ReplayBatchCommit>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HashPostCommit {
+    Inline,
+    ReportEligibility,
+}
+
 impl DocumentWriteBatchOptions {
+    /// Requests a receipt for SQL writes whose only remaining work is hash repair.
+    #[doc(hidden)]
+    pub fn request_hash_only_post_commit(&mut self) {
+        self.hash_post_commit = HashPostCommit::ReportEligibility;
+    }
+
+    pub(super) fn requests_hash_only_post_commit(&self) -> bool {
+        self.hash_post_commit == HashPostCommit::ReportEligibility
+            && !self.refresh_after_commit
+            && !self.record_rollup_maintenance_debt
+            && !self.record_materialized_projection_maintenance_debt
+            && self.rollup_change_fields.is_empty()
+            && self.replay.is_none()
+    }
+
     /// True when the batch must commit even without row changes.
     pub(super) fn has_side_writes(&self) -> bool {
         self.replay.is_some() || !self.additional_data_writes.is_empty()
@@ -83,6 +105,7 @@ impl DocumentWriteBatchOptions {
             normalized_vector_collection: None,
             record_rollup_maintenance_debt: false,
             record_materialized_projection_maintenance_debt: false,
+            hash_post_commit: HashPostCommit::Inline,
             expected_data_values: Vec::new(),
             replay: None,
         }

@@ -586,12 +586,22 @@ impl Midge {
         views: &[crate::catalog::ViewMeta],
         projections: &[ProjectionMeta],
     ) -> Result<(), CassieError> {
-        let current_name_storage = self.canonical_collection_name(current_name);
-        let next_name_storage = self.canonical_collection_name(next_name);
-        let current_name = current_name_storage.as_str();
-        let next_name = next_name_storage.as_str();
-        let write_gate = self.collection_write_gate(current_name);
-        let _write_guard = write_gate.lock();
+        let names = [
+            self.canonical_collection_name(current_name),
+            self.canonical_collection_name(next_name),
+        ];
+        self.with_collection_write_gates(&names, || {
+            self.rename_collection_locked(&names[0], &names[1], views, projections)
+        })
+    }
+
+    fn rename_collection_locked(
+        &self,
+        current_name: &str,
+        next_name: &str,
+        views: &[crate::catalog::ViewMeta],
+        projections: &[ProjectionMeta],
+    ) -> Result<(), CassieError> {
         let mut schema_tx = self.begin_data_rw_tx_for(current_name)?;
         schema_ops_helpers::rename_collection_schema_entries(
             &mut schema_tx,
@@ -684,8 +694,7 @@ impl Midge {
             .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.rebuild_time_series_indexes_for_collection(next_name)?;
-        self.rebuild_projection_hashes(next_name)?;
-        Ok(())
+        self.rebuild_renamed_projection_hashes(next_name)
     }
 
     fn rename_collection_maintenance_debt_in_tx(
@@ -735,7 +744,10 @@ impl Midge {
             .collect::<Result<Vec<_>, _>>()?;
         for rename in pending {
             if self.collection_schema(&rename.next_name).is_some() {
-                self.complete_collection_rename_data(&rename.current_name, &rename.next_name)?;
+                let names = [rename.current_name.clone(), rename.next_name.clone()];
+                self.with_collection_write_gates(&names, || {
+                    self.complete_collection_rename_data(&rename.current_name, &rename.next_name)
+                })?;
             }
             schema_ops_helpers::clear_pending_collection_rename(
                 self,

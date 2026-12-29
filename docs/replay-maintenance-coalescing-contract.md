@@ -1,5 +1,44 @@
 # Replay maintenance coalescing: proof gate
 
+## Selected local SQL acknowledgement path (#1630)
+
+For server-owned local storage, an ordinary SQL row write with a confirmed native
+buffered publication can acknowledge before projection hash retirement. An
+eligible plain transaction publishes its rows,
+transactional indexes, checkpoint, generation, and hash debt in one native WAL
+commit. The primary publication invalidates the old root. Deferred work is
+selected only after a known successful native commit and while the server owns the
+repair task. Writes that require other derived-artifact work retain those obligations.
+Staged or unknown outcomes, cloud writes, and embedded storage without a repair
+owner retain their established paths.
+
+The repair task consumes the existing durable hash debt in bounded pages, one
+owner per server, with a bounded delay and nonblocking table admission. Foreground
+writers only signal that debt may be present. Repeated writes can advance the same
+marker. Repair checks the owning relation, generation, and exact debt before
+publication and uses the existing bounded eager or stale hash path. Busy or
+interrupted work remains pending for another pass. A known unknown outcome stops
+repair under the existing quarantine. Startup recovery reads the same durable debt
+and retains its existing repair path. No new persistent format or storage layer is
+required.
+
+While debt is pending, direct hash reads retain their incomplete-coverage behavior.
+SQL projection views and export manifests must present pending coverage without
+advertising a prior root as current. Row and checkpoint reads remain available.
+The worker refreshes visible metadata only after a generation-fenced publication.
+The foreground and background commits keep the published Midge 0.11.10 buffered
+WAL policy. Cassie adds no acknowledgement wait for fsync or cloud upload. The
+released native WAL writer can still serialize writes with already-running syncs.
+
+The same-binary local pgwire experiment accepted all 150 measured indexed replay
+events with one buffered commit and retained read checks and current-generation
+debt. It reduced pooled event p50 from 1.212 ms to 0.946 ms and p95 from 7.791 ms
+to 1.416 ms. This selects the debt-and-worker design for implementation, following
+the user direction and Jev's preference for bounded repair. Server qualification
+must confirm the actual one-commit path, observer coverage, recovery, and whether
+running repair delays later writes. The implementation below this section describes
+the previous inline path and its retained fallbacks.
+
 ## Superseding buffered storage policy (2026-12-02)
 
 Cassie-owned Midge transactions request WAL-backed publication under the

@@ -582,10 +582,9 @@ impl Midge {
     }
 }
 
-/// Returns whether replay had written anything to forget.
-fn forget_replay_state(metadata: &mut ProjectionMeta) -> bool {
+fn forget_replay_state(metadata: &mut ProjectionMeta) {
     if metadata.source_identity.is_none() {
-        return false;
+        return;
     }
     metadata.source_identity = None;
     metadata.source_checkpoint = None;
@@ -597,7 +596,16 @@ fn forget_replay_state(metadata: &mut ProjectionMeta) -> bool {
     metadata.lag = 0;
     metadata.freshness = crate::catalog::ProjectionFreshness::Unknown;
     metadata.last_error = None;
-    true
+}
+
+fn projection_fields_without_hashes(
+    bytes: &[u8],
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let serde_json::Value::Object(mut fields) = serde_json::from_slice(bytes).ok()? else {
+        return None;
+    };
+    fields.remove("hashes");
+    Some(fields)
 }
 
 /// The replay ledger and checkpoint of a table belong to its rows (#2030):
@@ -605,10 +613,10 @@ fn forget_replay_state(metadata: &mut ProjectionMeta) -> bool {
 impl Midge {
     /// Stages the end of a truncated table's replay history. Its ledger is one
     /// of the truncated key ranges, and this clears the checkpoint beside it.
-    /// A table that was never replayed into stays untouched.
+    /// Resets the hash coverage alongside the deleted rows, so the next
+    /// write starts with an empty row-count base even without replay history.
     ///
-    /// COMMIT fails if the stored record changed meanwhile, as another replay
-    /// into the table changes it.
+    /// COMMIT fails if unrelated fields of the stored record changed meanwhile.
     ///
     /// # Errors
     /// Returns an error when the projection metadata cannot be read or encoded.
@@ -647,9 +655,14 @@ impl Midge {
                 "invalid projection metadata for '{collection}': {error}"
             ))
         })?;
-        if !forget_replay_state(&mut metadata) {
-            return Ok(());
-        }
+        forget_replay_state(&mut metadata);
+        let empty = crate::catalog::ProjectionHashCoverageMeta {
+            state: crate::catalog::ProjectionVerificationState::Empty,
+            ..crate::catalog::ProjectionHashCoverageMeta::default()
+        };
+        metadata.hashes.rows = empty.clone();
+        metadata.hashes.ranges = empty.clone();
+        metadata.hashes.root = empty;
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         overlay.lock().changes.insert(
@@ -659,6 +672,40 @@ impl Midge {
                 ..change
             },
         );
+        Ok(())
+    }
+
+    /// Advances a truncate's exact metadata assertion when only hash repair
+    /// finished meanwhile. The caller holds the table gate and has checked
+    /// the truncate's committed generation before rebasing.
+    ///
+    /// # Errors
+    /// Returns an error if current projection metadata cannot be read.
+    pub fn rebase_truncate_projection_state_reset(
+        &self,
+        overlay: &mut super::StorageOverlay,
+        collection: &str,
+    ) -> Result<(), CassieError> {
+        let key = Self::projection_key(collection);
+        let Some(change) = overlay
+            .changes
+            .get_mut(&key)
+            .filter(|change| change.value.is_some())
+        else {
+            return Ok(());
+        };
+        let ExpectedStorageValue::Present(expected) = &mut change.expected else {
+            return Ok(());
+        };
+        let Some(current) = self.begin_data_readonly_tx_for(collection)?.get(&key)? else {
+            return Ok(());
+        };
+        if current.as_ref() != expected.as_slice()
+            && projection_fields_without_hashes(expected)
+                .is_some_and(|fields| Some(fields) == projection_fields_without_hashes(&current))
+        {
+            *expected = current.to_vec();
+        }
         Ok(())
     }
 

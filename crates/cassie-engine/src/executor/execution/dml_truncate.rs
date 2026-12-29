@@ -50,6 +50,11 @@ pub(in crate::executor::execution) fn execute_truncate(
         cassie
             .publish_statement_batch(session, batch, controls)
             .map_err(QueryError::from)?;
+        if !session.is_some_and(CassieSession::is_transaction_active) {
+            for table in &tables {
+                cassie.refresh_committed_truncate_projection_metadata(table);
+            }
+        }
         Ok::<_, QueryError>(())
     })?;
     // COMMIT marks what is derived from a table that a transaction truncated.
@@ -272,6 +277,10 @@ fn restart_owned_sequences(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "dml_truncate_hash_tests.rs"]
+mod hash_tests;
 
 #[cfg(test)]
 #[path = "dml_truncate_restart_tests.rs"]

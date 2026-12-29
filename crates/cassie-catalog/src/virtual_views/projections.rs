@@ -2,7 +2,7 @@
 
 use super::row::{bool, bool_value, int, int_value, string, text};
 use super::{consistency as virtual_views_consistency, repair as virtual_views_repair, VirtualRow};
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, ProjectionMeta};
 
 #[must_use]
 pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
@@ -147,14 +147,32 @@ pub fn is_operator_view(name: &str) -> bool {
         )
 }
 
+/// Builds a diagnostic row from a projection after its caller resolves hash visibility.
+#[doc(hidden)]
+#[must_use]
+pub fn hash_observer_row_factory(name: &str) -> Option<fn(ProjectionMeta) -> VirtualRow> {
+    match name {
+        "pg_catalog.pg_projection_operations" => Some(pg_projection_operations_row),
+        "pg_catalog.pg_projection_hashes" => Some(pg_projection_hashes_row),
+        _ => None,
+    }
+}
+
 #[must_use]
 pub fn rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualRow>> {
+    if let Some(build) = hash_observer_row_factory(name) {
+        return Some(
+            catalog
+                .list_projection_metadata()
+                .into_iter()
+                .map(build)
+                .collect(),
+        );
+    }
     match name {
         "pg_catalog.pg_projection_checkpoints" => Some(pg_projection_checkpoints_rows(catalog)),
         "pg_catalog.pg_materialized_projections" => Some(pg_materialized_projections_rows(catalog)),
         "pg_catalog.pg_projection_versions" => Some(pg_projection_versions_rows(catalog)),
-        "pg_catalog.pg_projection_operations" => Some(pg_projection_operations_rows(catalog)),
-        "pg_catalog.pg_projection_hashes" => Some(pg_projection_hashes_rows(catalog)),
         "pg_catalog.pg_projection_integrity_reports" => {
             Some(pg_projection_integrity_reports_rows(catalog))
         }
@@ -256,61 +274,49 @@ fn pg_projection_versions_rows(catalog: &Catalog) -> Vec<VirtualRow> {
         .collect()
 }
 
-fn pg_projection_operations_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_projection_metadata()
-        .into_iter()
-        .map(|projection| {
-            vec![
-                string("projection_name", projection.collection),
-                string("kind", projection.kind.as_str()),
-                string(
-                    "active_version",
-                    projection.active_version.unwrap_or_default(),
-                ),
-                int_value("lag", projection.lag),
-                string("freshness", projection.freshness.as_str()),
-                string("rebuild_state", projection.rebuild_state.as_str()),
-                string("verification_state", projection.verification.state.as_str()),
-                string("root_state", projection.hashes.root.state.as_str()),
-                string("last_error", projection.last_error.unwrap_or_default()),
-            ]
-        })
-        .collect()
+fn pg_projection_operations_row(projection: ProjectionMeta) -> VirtualRow {
+    vec![
+        string("projection_name", projection.collection),
+        string("kind", projection.kind.as_str()),
+        string(
+            "active_version",
+            projection.active_version.unwrap_or_default(),
+        ),
+        int_value("lag", projection.lag),
+        string("freshness", projection.freshness.as_str()),
+        string("rebuild_state", projection.rebuild_state.as_str()),
+        string("verification_state", projection.verification.state.as_str()),
+        string("root_state", projection.hashes.root.state.as_str()),
+        string("last_error", projection.last_error.unwrap_or_default()),
+    ]
 }
 
-fn pg_projection_hashes_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_projection_metadata()
-        .into_iter()
-        .map(|projection| {
-            vec![
-                string("projection_name", projection.collection),
-                string("algorithm", projection.hashes.algorithm.algorithm),
-                int_value(
-                    "digest_length",
-                    i64::from(projection.hashes.algorithm.digest_length),
-                ),
-                int_value(
-                    "canonical_encoder_version",
-                    i64::from(projection.hashes.algorithm.canonical_encoder_version),
-                ),
-                int_value(
-                    "hash_version",
-                    i64::from(projection.hashes.algorithm.hash_version),
-                ),
-                string("row_state", projection.hashes.rows.state.as_str()),
-                int_value("row_count", projection.hashes.rows.row_count),
-                string("range_state", projection.hashes.ranges.state.as_str()),
-                int_value("range_count", projection.hashes.ranges.range_count),
-                string("root_state", projection.hashes.root.state.as_str()),
-                string(
-                    "root_digest",
-                    projection.hashes.root.digest.unwrap_or_default(),
-                ),
-            ]
-        })
-        .collect()
+fn pg_projection_hashes_row(projection: ProjectionMeta) -> VirtualRow {
+    vec![
+        string("projection_name", projection.collection),
+        string("algorithm", projection.hashes.algorithm.algorithm),
+        int_value(
+            "digest_length",
+            i64::from(projection.hashes.algorithm.digest_length),
+        ),
+        int_value(
+            "canonical_encoder_version",
+            i64::from(projection.hashes.algorithm.canonical_encoder_version),
+        ),
+        int_value(
+            "hash_version",
+            i64::from(projection.hashes.algorithm.hash_version),
+        ),
+        string("row_state", projection.hashes.rows.state.as_str()),
+        int_value("row_count", projection.hashes.rows.row_count),
+        string("range_state", projection.hashes.ranges.state.as_str()),
+        int_value("range_count", projection.hashes.ranges.range_count),
+        string("root_state", projection.hashes.root.state.as_str()),
+        string(
+            "root_digest",
+            projection.hashes.root.digest.unwrap_or_default(),
+        ),
+    ]
 }
 
 fn pg_projection_integrity_reports_rows(catalog: &Catalog) -> Vec<VirtualRow> {
@@ -376,4 +382,70 @@ fn pg_projection_comparison_reports_rows(catalog: &Catalog) -> Vec<VirtualRow> {
             ]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{ProjectionMeta, ProjectionVerificationState};
+    use cassie_core::types::Value;
+
+    /// Refs #1630.
+    #[test]
+    fn should_report_pending_projection_hashes_without_invalidating_bindings() {
+        // Arrange
+        let catalog = Catalog::new();
+        let collection = "postgres.public.items";
+        let mut metadata = ProjectionMeta::new(collection, 1);
+        metadata.lag = 7;
+        metadata.verification.state = ProjectionVerificationState::Verified;
+        for coverage in [
+            &mut metadata.hashes.rows,
+            &mut metadata.hashes.ranges,
+            &mut metadata.hashes.root,
+        ] {
+            coverage.state = ProjectionVerificationState::Current;
+            coverage.digest = Some("published-digest".to_owned());
+        }
+        catalog.register_projection_metadata(metadata);
+        let previous_version = catalog.version();
+        let binding_revision = catalog.binding_revision();
+
+        // Act
+        catalog.mark_collection_projection_hashes_incomplete(collection);
+        let pending_version = catalog.version();
+        catalog.mark_collection_projection_hashes_incomplete(collection);
+
+        // Assert
+        let hashes = rows(&catalog, "pg_catalog.pg_projection_hashes").expect("hashes view");
+        let operations =
+            rows(&catalog, "pg_catalog.pg_projection_operations").expect("operations view");
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(operations.len(), 1);
+        let hashes = &hashes[0];
+        let operations = &operations[0];
+        for (row, key, expected) in [
+            (hashes, "row_state", "incomplete"),
+            (hashes, "range_state", "incomplete"),
+            (hashes, "root_state", "incomplete"),
+            (hashes, "root_digest", ""),
+            (operations, "root_state", "incomplete"),
+            (operations, "verification_state", "verified"),
+        ] {
+            let (_, value) = row
+                .iter()
+                .find(|(name, _)| name.as_str() == key)
+                .expect("named column");
+            assert_eq!(value, &Value::String(expected.to_owned()));
+        }
+        let metadata = catalog
+            .get_projection_metadata(collection)
+            .expect("projection");
+        assert_eq!(metadata.lag, 7);
+        assert_eq!(metadata.hashes.rows.digest, None);
+        assert_eq!(metadata.hashes.ranges.digest, None);
+        assert!(pending_version > previous_version);
+        assert_eq!(catalog.version(), pending_version);
+        assert_eq!(catalog.binding_revision(), binding_revision);
+    }
 }

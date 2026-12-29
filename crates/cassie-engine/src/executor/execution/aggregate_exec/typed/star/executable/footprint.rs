@@ -141,8 +141,8 @@ impl Bytes {
 
     fn projection(&mut self, controls: &QueryExecutionControls, star: &Star) -> Option<()> {
         self.vector(&star.specs)?;
-        self.vector(&star.hidden)?;
-        self.vector(&star.outputs)?;
+        self.vector(&star.program.hidden)?;
+        self.vector(&star.program.outputs)?;
         for spec in &star.specs {
             self.add(spec.function.capacity())?;
             self.add(ColumnName::text_bytes(spec.name.len()))?;
@@ -150,7 +150,7 @@ impl Bytes {
                 self.expression(controls, expr)?;
             }
         }
-        for output in &star.outputs {
+        for output in &star.program.outputs {
             if let Output::Expression { expr, name } = output {
                 self.add(ColumnName::text_bytes(name.len()))?;
                 self.expression(controls, expr)?;

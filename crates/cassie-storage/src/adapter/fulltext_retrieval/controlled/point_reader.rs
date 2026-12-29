@@ -16,6 +16,17 @@ use crate::adapter::streaming_scans::{
 use crate::adapter::{CassieError, DataReadTransaction, Midge, StorageRequestContext};
 use crate::row_blob::{RowDecodePlan, RowSchema};
 
+#[cfg(test)]
+thread_local! {
+    static POINT_PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn build_plan(schema: &RowSchema, projection: Option<&HashSet<String>>) -> RowDecodePlan {
+    #[cfg(test)]
+    POINT_PLANS.with(|count| count.set(count.get() + 1));
+    RowDecodePlan::new(schema, projection, false)
+}
+
 /// Point reads of one relation, with one projection, through a single
 /// resolved read state.
 pub struct RelationPointReader {
@@ -85,7 +96,7 @@ impl Midge {
             };
             Some(HeapState {
                 proof,
-                plan: RowDecodePlan::new(&schema, projection.as_ref(), false),
+                plan: build_plan(&schema, projection.as_ref()),
                 terms,
                 tx: self.begin_data_readonly_tx_for(&collection)?,
                 schema,

@@ -74,8 +74,8 @@
     ],
     "files": 2309,
     "rust_files": 2277,
-    "rust_test_declarations": 15402,
-    "registered_rust_instances": 15410,
+    "rust_test_declarations": 15403,
+    "registered_rust_instances": 15411,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -398850,6 +398850,37 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join",
+      "name": "should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 966,
+      "end_line": 995,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/set_functions.rs::should_return_the_value_of_a_function_named_in_the_select_list",
       "name": "should_return_the_value_of_a_function_named_in_the_select_list",
       "current_file": "tests/sql_queries/issues/set_functions.rs",
@@ -505817,9 +505848,9 @@
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 962,
-      "sha256": "9de6217671c75a6015539d2909a2ae303ed782f8020859ec7eb96dcebd83330f",
-      "test_declarations": 27,
+      "lines": 995,
+      "sha256": "f74acd499e2ae0b1e704c2e5c40519eabcf4a1a2dce57da30ee6d5d92a451096",
+      "test_declarations": 28,
       "registered_suites": [
         "sql_queries"
       ],

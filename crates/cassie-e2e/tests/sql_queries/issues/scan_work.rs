@@ -960,3 +960,36 @@ fn should_report_staged_aggregate_work_only_for_the_current_request() {
         assert_eq!(typed["declines"], 0, "{plan}");
     }
 }
+
+/// Refs #1851 and #1864.
+#[test]
+fn should_fold_the_same_wrapped_and_conditional_totals_over_a_table_and_a_join() {
+    // Arrange
+    let fixture = observed_fixture(&[
+        "CREATE TABLE accounts (id INT PRIMARY KEY)",
+        "CREATE TABLE postings (id INT PRIMARY KEY, account_id INT, credit INT, debit INT)",
+        "INSERT INTO accounts VALUES (1), (2)",
+        "INSERT INTO postings VALUES (1, 1, 10, 3), (2, 2, 0, 5), (3, 1, 4, NULL)",
+    ]);
+    let table = "SELECT COALESCE(SUM(credit - debit), 0) AS total, \
+                 SUM(CASE WHEN credit > 0 THEN credit - debit ELSE 0 END) AS eligible, \
+                 COUNT(*) AS lines FROM postings";
+    let joined = format!("{table} JOIN accounts ON accounts.id = postings.account_id");
+
+    // Act
+    let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {table}"));
+    let totals = fixture.rows(table);
+    let (star, joins) = measured(&fixture, [("joins", "executions")], &joined);
+
+    // Assert
+    let typed = &plan["analyze"]["typed_aggregate"];
+    assert_eq!(typed["attempts"], 1, "{plan}");
+    assert_eq!(typed["completions"], 1, "{plan}");
+    assert_eq!(typed["declines"], 0, "{plan}");
+    assert_eq!(
+        totals,
+        [vec![Value::Int64(2), Value::Int64(7), Value::Int64(3)]]
+    );
+    assert_eq!(star, totals);
+    assert_eq!(joins, [0]);
+}

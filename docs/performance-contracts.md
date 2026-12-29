@@ -240,6 +240,12 @@ The output reservation continues through text-field discovery and exact-sized ba
 then remains attached to the returned rows. Join success and adaptive replacement success are
 published after that handoff and the final control check. Bounded join probes use controlled
 source and point readers, retaining source decode guards through projected and qualified copies.
+Each heap point reader resolves its schema, snapshot, proof and size terms at
+open. A complete typed row needs no document decoder. The first admitted row
+that requires document decoding prepares one plan from that reader's schema
+and projection, with historical aliases disabled. Both read methods reuse
+that plan for the reader's lifetime. Missing rows and failed admissions skip
+this preparation.
 RowStore probe cursors merge authoritative rows and legacy documents by row identity; queries
 without `ORDER BY` do not promise the earlier modern-first visitation order.
 

@@ -210,7 +210,7 @@ impl Midge {
         publication: HashPublication<'_>,
     ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         let tx = self.begin_data_rw_tx_for(collection)?;
-        self.publish_buffered_hashes_in_tx(tx, collection, finish, publication)
+        self.publish_buffered_hashes_in_tx(tx, collection, finish, publication, |_, _| {})
     }
 
     pub(super) fn publish_buffered_hashes_in_tx(
@@ -219,6 +219,7 @@ impl Midge {
         collection: &str,
         finish: &BufferedHashFinish,
         publication: HashPublication<'_>,
+        committed: impl FnOnce(&HashDebtCleanup, ProjectionMeta),
     ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         if !tx.publishes_natively() {
             return Ok(None);
@@ -301,6 +302,7 @@ impl Midge {
             }
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
+            committed(&cleanup, metadata);
             #[cfg(feature = "storage-test-hooks")]
             if stale {
                 run_stale_publication_hook(collection, true);

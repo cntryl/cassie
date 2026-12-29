@@ -38,7 +38,7 @@ impl Midge {
         collection: &str,
         generation: u64,
         row_delta: Option<i64>,
-    ) -> Result<(), CassieError> {
+    ) -> Result<bool, CassieError> {
         let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
         let previous = tx.get(&key).map_err(CassieError::from)?;
         let pending_row_delta = match previous.as_deref() {
@@ -47,9 +47,9 @@ impl Midge {
                 let Some(marker) = PendingHashDebt::decode(raw, collection) else {
                     // An opaque marker still blocks reads. Fence it without
                     // replacing bytes that only recovery can interpret.
-                    return tx
-                        .assert_expected_value(key, &ExpectedStorageValue::Present(raw.to_vec()))
-                        .map_err(CassieError::from);
+                    tx.assert_expected_value(key, &ExpectedStorageValue::Present(raw.to_vec()))
+                        .map_err(CassieError::from)?;
+                    return Ok(false);
                 };
                 marker
                     .pending_row_delta
@@ -63,7 +63,8 @@ impl Midge {
             overlapping: previous.is_some(),
         };
         tx.put(key, marker.encode()?, None)
-            .map_err(CassieError::from)
+            .map_err(CassieError::from)?;
+        Ok(pending_row_delta.is_some())
     }
 }
 

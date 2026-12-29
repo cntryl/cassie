@@ -19,10 +19,20 @@ pub(super) struct DocumentWriteBatchContext<A = ()> {
     pub(super) needs_existing_payload: bool,
 }
 
+impl<A> DocumentWriteBatchContext<A> {
+    pub(super) fn can_defer_hash_only(&self) -> bool {
+        !self.uses_column_store
+            && !self.has_column_index
+            && self.fulltext_indexes.is_empty()
+            && self.vector_indexes.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PreparedDocumentWriteBatches {
     pub(super) reports: BTreeMap<String, DocumentWriteBatchReport>,
-    pub(super) changed_collections: Vec<String>,
+    /// The changed collections and whether each can defer hash-only maintenance.
+    pub(super) changed_collections: Vec<(String, bool)>,
     pub(super) vector: VectorBatchWork,
     pub(super) fulltext_indexes_by_collection: BTreeMap<String, Vec<IndexMeta>>,
     /// The changed collections that have a column index.

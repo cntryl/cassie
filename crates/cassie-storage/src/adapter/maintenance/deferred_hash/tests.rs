@@ -49,7 +49,7 @@ fn write_deferred_row(midge: &Midge, collection: &str, id: &str, value: i64) {
 
 /// Refs #1630.
 #[test]
-fn should_finish_current_overlapping_hash_debt_after_column_maintenance() {
+fn should_finish_current_overlapping_hash_debt() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();
     let collection = collection_with_current_hash(&midge, "deferred_hashes");
@@ -58,9 +58,6 @@ fn should_finish_current_overlapping_hash_debt_after_column_maintenance() {
     write_deferred_row(&midge, &collection, "new", 3);
 
     // Act
-    midge
-        .refresh_replayable_sql_column_maintenance_after_commit(&collection, &["new".to_owned()])
-        .unwrap();
     let pending = midge
         .maintenance_debt_for(&collection, PROJECTION_HASH_ARTIFACT)
         .unwrap();
@@ -87,6 +84,45 @@ fn should_finish_current_overlapping_hash_debt_after_column_maintenance() {
         Some(root.digest.as_str())
     );
     assert_eq!(metadata.hashes.rows.row_count, 2);
+}
+
+/// Refs #1630.
+#[test]
+fn should_require_a_trusted_delta_to_stage_hash_only_post_commit_work() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let collection = collection_with_current_hash(&midge, "hash_only_admission");
+    let current = midge.collection_generation(&collection).unwrap();
+    let policy = midge.write_options_buffered();
+    let mut plain = midge.begin_data_rw_tx_for(&collection).unwrap();
+    let mut old = midge.begin_data_rw_tx_for(&collection).unwrap();
+    Midge::record_projection_hash_maintenance_debt_in_tx(&mut old, &collection, current).unwrap();
+    old.commit(policy).unwrap();
+    let mut legacy = midge.begin_data_rw_tx_for(&collection).unwrap();
+
+    // Act
+    let plain_hash_only = Midge::record_row_write_debt_in_tx(
+        &mut plain,
+        &collection,
+        current + 1,
+        Some(1),
+        None,
+        (false, policy),
+    )
+    .unwrap();
+    let legacy_hash_only = Midge::record_row_write_debt_in_tx(
+        &mut legacy,
+        &collection,
+        current + 1,
+        Some(1),
+        None,
+        (false, policy),
+    )
+    .unwrap();
+
+    // Assert
+    assert!(plain_hash_only);
+    assert!(!legacy_hash_only);
 }
 
 /// Refs #1630.

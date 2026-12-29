@@ -154,6 +154,8 @@ pub struct DocumentWriteBatchReport {
     /// The owning batch was confirmed by a native local buffered commit.
     /// Staged overlays and suppressed publications never set this receipt.
     pub native_buffered_commit: bool,
+    /// A confirmed local Buffered write whose only outstanding work is owned hash debt.
+    pub hash_only_post_commit: bool,
 }
 
 impl DocumentWriteBatchReport {

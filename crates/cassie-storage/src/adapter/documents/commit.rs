@@ -113,7 +113,7 @@ impl Midge {
         let mut generations = BTreeMap::new();
         let mut fulltext_tallies = Vec::<FulltextWriteTally>::new();
         let mut deferred_fulltext_rebuilds = Vec::new();
-        for collection in &changed_collections {
+        for (collection, hash_only_candidate) in &changed_collections {
             let generation = Self::increment_collection_generation_in_tx(&mut tx, collection)?;
             self.stamp_vector_generations_in_tx(
                 &mut tx,
@@ -121,7 +121,7 @@ impl Midge {
                 generation,
                 vector.writes_by_collection.get(collection),
             )?;
-            Self::record_row_write_debt_in_tx(
+            let trusted_hash_only_debt = Self::record_row_write_debt_in_tx(
                 &mut tx,
                 collection,
                 generation,
@@ -131,6 +131,9 @@ impl Midge {
                     .map(|report| report.changed_ids.as_slice()),
                 (column_indexed.contains(collection), options.commit),
             )?;
+            let hash_only_post_commit = trusted_hash_only_debt
+                && *hash_only_candidate
+                && Self::fence_other_derived_debt_absence(&mut tx, collection)?;
             if options.record_rollup_maintenance_debt {
                 Self::record_rollup_maintenance_debt_in_tx(&mut tx, collection, generation)?;
             }
@@ -149,7 +152,7 @@ impl Midge {
                     &mut deferred_fulltext_rebuilds,
                 )?);
             }
-            generations.insert(collection.clone(), generation);
+            generations.insert(collection.clone(), (generation, hash_only_post_commit));
         }
         let epoch = if changed_collections.is_empty() {
             None
@@ -180,7 +183,7 @@ impl Midge {
         let mut sorted_changed_collections = changed_collections;
         sorted_changed_collections.sort();
 
-        for collection in &sorted_changed_collections {
+        for (collection, _) in &sorted_changed_collections {
             let Some(report) = reports.get_mut(collection) else {
                 if options.replay.is_some() {
                     return Err(CassieError::from(cntryl_midge::MidgeError::OutcomeUnknown(
@@ -192,15 +195,18 @@ impl Midge {
                 )));
             };
             report.data_epoch = epoch;
-            report.collection_generation = generations.get(collection).copied();
+            if let Some(&(generation, hash_only_post_commit)) = generations.get(collection) {
+                report.collection_generation = Some(generation);
+                report.hash_only_post_commit = hash_only_post_commit;
+            }
             report.native_buffered_commit = native_buffered_commit;
             report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
         }
 
         if options.refresh_after_commit {
-            for collection in sorted_changed_collections {
+            for (collection, _) in sorted_changed_collections {
                 if let Some(report) = reports.get(&collection) {
-                    self.finish_batch_maintenance(&collection, generations[&collection], report);
+                    self.finish_batch_maintenance(&collection, generations[&collection].0, report);
                 }
             }
         }

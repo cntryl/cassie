@@ -15,7 +15,7 @@ use super::storage::{
 };
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
-    compute_row_hash_record, row_record, AdapterTransaction, CassieError, Midge,
+    compute_row_hash_record, row_record, AdapterTransaction, CassieError, Midge, ProjectionMeta,
     ProjectionOutputFailurePoint, Query, RangeHashRecord, RootHashRecord, RowHashRecord, RowSchema,
     PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
 };
@@ -227,13 +227,14 @@ impl Midge {
         row_schema: &RowSchema,
         finish: &BufferedHashFinish,
         (base_rows, current_rows): (u64, u64),
+        committed: impl FnOnce(&HashDebtCleanup, ProjectionMeta),
     ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         let stale = HashPublication::Stale {
             row_count: current_rows,
             retire_against_count: Some(base_rows),
         };
         if current_rows > u64::from(EAGER_HASH_REBUILD_ROW_LIMIT) {
-            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale);
+            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale, committed);
         }
         if !Self::deferred_hash_rows_fit(&tx, collection, row_schema)? {
             return Ok(None);
@@ -253,14 +254,14 @@ impl Midge {
         let stored_rows = scan(Self::row_hash_prefix(collection))?;
         let stored_ranges = scan(Self::range_hash_prefix(collection))?;
         if stored_rows.len() + stored_ranges.len() >= limit {
-            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale);
+            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale, committed);
         }
 
         let generation = Self::load_collection_generation_from_tx(&tx, collection)?;
         let hashes = ComputedHashes::from_documents(collection, row_schema, generation, documents);
         let changes = self.hash_changes(collection, &hashes, stored_rows, stored_ranges);
         if changes.len() >= limit {
-            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale);
+            return self.publish_buffered_hashes_in_tx(tx, collection, finish, stale, committed);
         }
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
         self.publish_buffered_hashes_in_tx(
@@ -272,6 +273,7 @@ impl Midge {
                 root: &hashes.root,
                 changes: &changes,
             },
+            committed,
         )
     }
 

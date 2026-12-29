@@ -124,6 +124,7 @@ impl Midge {
     /// A buffered native write of a table that has no column index, and no
     /// column debt from before, records none. An index that is built at the same
     /// time is published only for the generation that it was built from.
+    /// Returns whether only a hash marker with a trusted delta was staged.
     pub(super) fn record_row_write_debt_in_tx(
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
@@ -131,14 +132,14 @@ impl Midge {
         row_delta: Option<i64>,
         changed_ids: Option<&[String]>,
         (has_column_index, commit): (bool, cntryl_midge::WriteOptions),
-    ) -> Result<(), CassieError> {
+    ) -> Result<bool, CassieError> {
         let native_buffered =
             tx.publishes_natively() && commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
         let column_debt = Self::maintenance_debt_key(collection, COLUMN_BATCH_ARTIFACT);
-        if native_buffered
+        let skip_column_debt = native_buffered
             && !has_column_index
-            && tx.get(&column_debt).map_err(CassieError::from)?.is_none()
-        {
+            && tx.get(&column_debt).map_err(CassieError::from)?.is_none();
+        if skip_column_debt {
             // Checked with the other expected values, so that it does not make
             // Midge check every row of a large commit.
             tx.assert_expected_value(column_debt, &ExpectedStorageValue::Missing)
@@ -149,14 +150,16 @@ impl Midge {
             Self::record_column_batch_maintenance_debt_in_tx(tx, collection, generation)?;
         }
         if !native_buffered {
-            return Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation);
+            Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation)?;
+            return Ok(false);
         }
-        Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
+        let trusted_hash_debt =
+            Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
         let root = Self::root_hash_key(collection);
         if tx.get(&root).map_err(CassieError::from)?.is_some() {
             tx.delete(root).map_err(CassieError::from)?;
         }
-        Ok(())
+        Ok(skip_column_debt && trusted_hash_debt)
     }
 
     pub(super) fn record_projection_hash_maintenance_debt_in_tx(
@@ -674,23 +677,6 @@ impl Midge {
         replayable_relation: Option<u64>,
     ) -> Result<(), CassieError> {
         let generation = self.collection_generation(collection)?;
-        let column_batches =
-            self.refresh_column_maintenance_after_commit(collection, generation, changed_ids);
-        let projection_hashes = self.complete_projection_hash_maintenance_inner(
-            collection,
-            generation,
-            row_delta,
-            HashFinish::Acknowledged(replayable_relation),
-        );
-        column_batches.and(projection_hashes)
-    }
-
-    fn refresh_column_maintenance_after_commit(
-        &self,
-        collection: &str,
-        generation: u64,
-        changed_ids: &[String],
-    ) -> Result<(), CassieError> {
         if self
             .collection_uses_column_store(collection)
             .unwrap_or(false)
@@ -699,7 +685,15 @@ impl Midge {
             // refresh only costs skipped segments, never correctness.
             let _ = self.refresh_column_store_summaries(collection, Some(changed_ids));
         }
-        self.complete_column_batch_maintenance(collection, generation, Some(changed_ids))
+        let column_batches =
+            self.complete_column_batch_maintenance(collection, generation, Some(changed_ids));
+        let projection_hashes = self.complete_projection_hash_maintenance_inner(
+            collection,
+            generation,
+            row_delta,
+            HashFinish::Acknowledged(replayable_relation),
+        );
+        column_batches.and(projection_hashes)
     }
 
     ///

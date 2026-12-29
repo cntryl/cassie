@@ -447,6 +447,9 @@ impl Midge {
         options: &DocumentWriteBatchOptions,
     ) -> Result<PreparedDocumentWriteBatches, CassieError> {
         let mut applied = PreparedDocumentWriteBatches::default();
+        let report_hash_only = options.requests_hash_only_post_commit()
+            && self.native_memory_configuration().mode == "local"
+            && !self.has_active_transactional_ddl_scope();
         for (collection, context, prepared_collection) in prepared_writes {
             let (report, vector_work) = self.apply_prepared_collection_writes(
                 tx,
@@ -476,7 +479,10 @@ impl Midge {
                 if context.has_column_index {
                     applied.column_indexed.insert(collection.to_owned());
                 }
-                applied.changed_collections.push(collection.to_owned());
+                applied.changed_collections.push((
+                    collection.to_owned(),
+                    report_hash_only && context.can_defer_hash_only(),
+                ));
             }
             applied.reports.insert(collection.to_owned(), report);
         }

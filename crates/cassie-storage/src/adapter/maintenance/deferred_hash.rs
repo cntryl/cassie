@@ -4,28 +4,30 @@ use cntryl_lexkey::LexKey;
 use cntryl_midge::DurabilityPolicy;
 
 use crate::adapter::commit_source::{CommitSource, CommitSourceScope};
+use crate::adapter::transactions::ExpectedStorageValue;
 use crate::catalog::{canonical_relation_name, ProjectionMeta};
 
 use super::{
-    check_projection_hash_maintenance_failure_point, BufferedHashFinish, CassieError,
-    HashDebtCleanup, Midge, ObservedHashDebt, PROJECTION_HASH_ARTIFACT,
+    check_projection_hash_maintenance_failure_point, AdapterTransaction, BufferedHashFinish,
+    CassieError, HashDebtCleanup, Midge, ObservedHashDebt, MATERIALIZED_PROJECTION_ARTIFACT,
+    PROJECTION_HASH_ARTIFACT, ROLLUP_ARTIFACT,
 };
 
 type ProjectionHashDebtPage = (Vec<String>, Option<Vec<u8>>);
 
 impl Midge {
-    /// Refreshes the column artifacts after a SQL write whose hash debt a server owns.
-    ///
-    /// # Errors
-    /// Returns an error when the table generation or column-batch refresh fails.
-    #[doc(hidden)]
-    pub fn refresh_replayable_sql_column_maintenance_after_commit(
-        &self,
+    pub(in crate::adapter) fn fence_other_derived_debt_absence(
+        tx: &mut AdapterTransaction,
         collection: &str,
-        changed_ids: &[String],
-    ) -> Result<(), CassieError> {
-        let generation = self.collection_generation(collection)?;
-        self.refresh_column_maintenance_after_commit(collection, generation, changed_ids)
+    ) -> Result<bool, CassieError> {
+        for artifact in [ROLLUP_ARTIFACT, MATERIALIZED_PROJECTION_ARTIFACT] {
+            let key = Self::maintenance_debt_key(collection, artifact);
+            if tx.get(&key)?.is_some() {
+                return Ok(false);
+            }
+            tx.assert_expected_value(key, &ExpectedStorageValue::Missing)?;
+        }
+        Ok(true)
     }
 
     /// Returns projection hash debt from a page of at most `limit` maintenance keys.
@@ -124,27 +126,13 @@ impl Midge {
             &schema,
             &finish,
             (base_rows, row_count),
+            |cleanup, metadata| {
+                if matches!(cleanup, HashDebtCleanup::Staged) {
+                    publish(metadata);
+                }
+            },
         )?;
-        let Some(cleanup) = cleanup else {
-            return Ok(true);
-        };
-        if !matches!(cleanup, HashDebtCleanup::Staged) {
-            return Ok(false);
-        }
-
-        let confirmed = self.begin_data_readonly_tx_for(&collection)?;
-        let current_generation = Self::load_collection_generation_from_tx(&confirmed, &collection)?;
-        if ObservedHashDebt::read(&confirmed, &collection, current_generation)?.is_some() {
-            return Ok(false);
-        }
-        let current_schema = Self::load_row_schema_from_tx(&confirmed, &collection)?;
-        if current_generation == generation && current_schema.as_ref() == Some(&schema) {
-            if let Some(metadata) = Self::load_projection_metadata_from_tx(&confirmed, &collection)?
-            {
-                publish(metadata);
-            }
-        }
-        Ok(true)
+        Ok(cleanup.is_none_or(|cleanup| matches!(cleanup, HashDebtCleanup::Staged)))
     }
 }
 

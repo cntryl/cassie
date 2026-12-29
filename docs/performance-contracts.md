@@ -150,12 +150,22 @@ field set. A matching read keeps its owner through the scan and recomputes
 the current filter and aggregate. An initially smaller demand bypasses reuse. Ordinary
 dispatch keeps its current lane policy pending paired direct-path evidence.
 
-The #1875 direct star join path combines surviving dimension pages with
-one column of charged scratch for integer, DATE and TEXT projections.
-It preserves page and selection order and uses the existing dictionary
-threshold. Each statement applies its predicates and builds its own hash
-index. The existing finished-input lookup remains limited to a complete
-single-page dimension on this path.
+The #1875 direct star join path can admit one through four original heap
+lane pages, up to 1,024 rows, into this same cache on the first complete
+dimension scan. The cursor must prove the family, relation, schema, field
+order and visible version and reach EOF without a document fallback. Empty,
+oversized, staged, mixed and unproved reads follow ordinary execution.
+Admission is optional. Local or shared pressure can retire a provisional
+capture before publication. Older or equal fills leave a newer or equal
+owner in place. Pinned pages count against the cap until the last reader drops.
+
+Each star join qualifies and filters the unfiltered pages in their original
+order. A hit charges local exposure page by page, releasing rejected pages
+and retaining borrowed columns through their use. Surviving pages combine
+with one column of charged scratch for integer, DATE and TEXT projections,
+preserving selection order and dictionary thresholds. Each statement builds
+its own hash index. The separate diagnostic heap scan keeps its second-read
+admission policy.
 
 Every commit published for a database family advances the family's publication epoch, so two read-only snapshots that report the same epoch hold the same committed family state. Catalog metadata decodes (row schemas, collection metadata, constraints and scalar index records) are shared among snapshots at exactly one epoch: each family keeps the decodes of its latest observed epoch, bounded to 4096 entries and 8 MiB of stored bytes, and a read at a newer epoch replaces them. A cached decode reserves the same query memory as a stored decode. Snapshots without a known epoch (writable, staged, native-writer, shared-writer, cloud, retired or dropped families) read storage as before.
 

@@ -40,6 +40,50 @@ fn cache_counts(cassie: &Cassie) -> (u64, u64) {
     )
 }
 
+/// Refs #1864
+#[test]
+fn should_release_the_preflight_parse_after_eviction() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let sql = "SELECT 41 + 1 AS answer";
+    let view = cassie
+        .preflight_statement_for_session(&session, sql)
+        .unwrap();
+    let super::Reused::Cached(entry) = &view.0 else {
+        panic!("expected a cached parse");
+    };
+    let owner = std::sync::Arc::downgrade(entry);
+
+    // Act
+    cassie.runtime.invalidate_statement_cache();
+    let held = owner.upgrade().is_some();
+    let raw_sql = view.raw_sql.clone();
+    drop(view);
+
+    // Assert
+    assert!(held);
+    assert_eq!(raw_sql, sql);
+    assert!(owner.upgrade().is_none());
+}
+
+/// Refs #1864
+#[test]
+fn should_keep_oversized_preflight_text_out_of_the_shared_view() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let cap = crate::runtime::statement_cache::MAX_CACHED_STATEMENT_BYTES;
+    let sql = format!("SELECT 1 /* {} */", "x".repeat(cap));
+
+    // Act
+    let view = cassie
+        .preflight_statement_for_session(&session, &sql)
+        .unwrap();
+
+    // Assert
+    assert_eq!(view.raw_sql, sql);
+    assert!(matches!(view.0, super::Reused::Uncached(_)));
+}
+
 #[test]
 fn should_parse_repeated_statement_text_once() {
     // Arrange

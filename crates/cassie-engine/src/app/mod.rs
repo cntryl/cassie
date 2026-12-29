@@ -194,6 +194,8 @@ mod query_wire_memo;
 pub(crate) use domain_enforcement::DomainRowRule;
 mod type_scope;
 pub(crate) use query_feedback::USER_SEARCH_PATH_ENTRY;
+#[doc(hidden)]
+pub use type_scope::PreflightStatement;
 mod external_role;
 #[cfg(test)]
 mod external_role_tests;

@@ -19,6 +19,28 @@ enum Reused {
     Uncached(Box<ParsedStatement>),
 }
 
+/// Immutable view for wire preflight. Only the worker's own lookup may
+/// supply an executable parse in its current session and catalog context.
+#[doc(hidden)]
+pub struct PreflightStatement(Reused);
+
+impl std::ops::Deref for PreflightStatement {
+    type Target = ParsedStatement;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.0 {
+            Reused::Cached(entry) => entry.parsed(),
+            Reused::Uncached(parsed) => parsed,
+        }
+    }
+}
+
+impl From<ParsedStatement> for PreflightStatement {
+    fn from(parsed: ParsedStatement) -> Self {
+        Self(Reused::Uncached(Box::new(parsed)))
+    }
+}
+
 #[cfg(test)]
 #[path = "statement_cache_tests.rs"]
 mod statement_cache_tests;
@@ -77,6 +99,26 @@ impl Cassie {
             Reused::Cached(entry) => entry.parsed().clone(),
             Reused::Uncached(parsed) => *parsed,
         })
+    }
+
+    /// Classify one Simple Query statement without copying a cached tree.
+    ///
+    /// # Errors
+    /// Returns the same syntax or type-resolution errors as
+    /// [`Self::parse_statement_for_session`].
+    #[doc(hidden)]
+    pub fn preflight_statement_for_session(
+        &self,
+        session: &CassieSession,
+        sql: &str,
+    ) -> Result<PreflightStatement, CassieError> {
+        if sql.len() > crate::runtime::statement_cache::MAX_CACHED_STATEMENT_BYTES {
+            return self
+                .parse_statement_for_session(Some(session), sql)
+                .map(Into::into);
+        }
+        self.parse_statement_reusing(Some(session), sql)
+            .map(PreflightStatement)
     }
 
     /// Parses `sql` as [`Self::parse_statement_for_session`] does and returns

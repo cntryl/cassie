@@ -31,6 +31,9 @@ use crate::types::semantic_index::KeyedMap;
 use crate::types::{ColumnName, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
+#[cfg(test)]
+mod memo_tests;
+
 /// One aggregate the group rows carry, in `aggregate_specs` order.
 struct Input {
     /// The canonical joined column read directly, when available.
@@ -419,38 +422,42 @@ impl Fold<'_> {
             .map(|key| batch.lanes(*key))
             .collect::<Option<Vec<_>>>();
         let mut memo = Memo::new(controls, keys.len())?;
-        let mut identity = Vec::with_capacity(keys.len());
+        let mut composite = Vec::new();
+        if keys.len() > 1 {
+            composite.reserve_exact(keys.len());
+        }
         for lane in 0..batch.len() {
             check_lane_controls(controls, lane)?;
             let position = batch.position(lane)?;
-            identity.clear();
-            let remembered = match &key_lanes {
-                Some(key_lanes) => key_lanes
-                    .iter()
-                    .map(|lanes| lanes.identity(position))
-                    .try_for_each(|id| id.map(|id| identity.push(id)))
-                    .and_then(|()| memo.get(&identity)),
-                None => None,
+            let single;
+            let identity = match key_lanes.as_deref() {
+                Some([lanes]) => {
+                    single = lanes.identity(position);
+                    single.as_slice()
+                }
+                Some(lanes) => {
+                    composite.clear();
+                    for column in lanes {
+                        let Some(id) = column.identity(position) else {
+                            break;
+                        };
+                        composite.push(id);
+                    }
+                    composite.as_slice()
+                }
+                None => &[],
+            };
+            let remembered = if identity.len() == keys.len() {
+                memo.get(identity)
+            } else {
+                None
             };
             let slot = if let Some(slot) = remembered {
                 slot
             } else {
-                let (key, values) = lane_key(&keys, batch, lane)?;
-                let slot = if let Some(slot) = self.groups.position(&key) {
-                    slot
-                } else {
-                    self.memory.add(group_bytes(&key, &values, self.fixed)?)?;
-                    self.groups.insert(
-                        key,
-                        Group {
-                            values,
-                            states: templates(self.inputs),
-                        },
-                    )?;
-                    self.groups.len() - 1
-                };
+                let slot = self.group_slot(&keys, batch, lane)?;
                 if identity.len() == keys.len() {
-                    memo.remember(&identity, slot)?;
+                    memo.remember(identity, slot)?;
                 }
                 slot
             };
@@ -490,13 +497,47 @@ impl Fold<'_> {
         }
         Ok(())
     }
+
+    /// Distinct lane identities may still describe the same semantic group.
+    fn group_slot(
+        &mut self,
+        keys: &[usize],
+        batch: &TypedBatch,
+        lane: usize,
+    ) -> Result<usize, QueryError> {
+        let (key, values) = lane_key(keys, batch, lane)?;
+        if let Some(slot) = self.groups.position(&key) {
+            return Ok(slot);
+        }
+        self.memory.add(group_bytes(&key, &values, self.fixed)?)?;
+        self.groups.insert(
+            key,
+            Group {
+                values,
+                states: templates(self.inputs),
+            },
+        )?;
+        Ok(self.groups.len() - 1)
+    }
 }
 
 /// Groups found earlier in one batch, by lane identity.
 pub(super) struct Memo {
+    direct: [Option<usize>; DIRECT_SLOTS],
+    direct_count: usize,
     slots: std::collections::HashMap<Box<[u64]>, usize, foldhash::fast::RandomState>,
     memory: cassie_runtime::controls::QueryMemoryReservation,
     entry_bytes: usize,
+}
+
+const DIRECT_SLOTS: usize = 16;
+
+fn direct_index(identity: &[u64]) -> Option<usize> {
+    let [id] = identity else {
+        return None;
+    };
+    let index = usize::try_from(*id).ok()?;
+    (index < DIRECT_SLOTS).then_some(index)
 }
 
 impl Memo {
@@ -509,6 +550,8 @@ impl Memo {
         keys: usize,
     ) -> Result<Self, QueryError> {
         Ok(Self {
+            direct: [None; DIRECT_SLOTS],
+            direct_count: 0,
             slots: std::collections::HashMap::default(),
             memory: controls.reserve_query_memory(0)?,
             entry_bytes: add(mul(keys, size_of::<u64>())?, 64)?,
@@ -516,13 +559,22 @@ impl Memo {
     }
 
     pub(super) fn get(&self, identity: &[u64]) -> Option<usize> {
-        self.slots.get(identity).copied()
+        if let Some(index) = direct_index(identity) {
+            self.direct[index]
+        } else {
+            self.slots.get(identity).copied()
+        }
     }
 
     pub(super) fn remember(&mut self, identity: &[u64], slot: usize) -> Result<(), QueryError> {
-        if self.slots.len() < Self::LIMIT {
+        if self.direct_count + self.slots.len() < Self::LIMIT {
             self.memory.try_grow(self.entry_bytes)?;
-            self.slots.insert(identity.into(), slot);
+            if let Some(index) = direct_index(identity) {
+                self.direct_count += usize::from(self.direct[index].is_none());
+                self.direct[index] = Some(slot);
+            } else {
+                self.slots.insert(identity.into(), slot);
+            }
         }
         Ok(())
     }

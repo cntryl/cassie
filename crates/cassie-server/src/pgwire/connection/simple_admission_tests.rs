@@ -72,7 +72,7 @@ fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
                 &mut waiting_wire,
                 &waiting,
                 (vec![read.to_owned()], read.to_owned(), None),
-                vec![Ok(read_statement)],
+                vec![Ok(read_statement.into())],
             ));
             let read_first =
                 poll_fn(|context| Poll::Ready(read_request.as_mut().poll(context))).await;
@@ -84,7 +84,7 @@ fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
                 &mut completing_wire,
                 &completing,
                 (vec![commit.to_owned()], commit.to_owned(), None),
-                vec![Ok(commit_statement)],
+                vec![Ok(commit_statement.into())],
             ));
             let commit_first =
                 poll_fn(|context| Poll::Ready(commit_request.as_mut().poll(context))).await;

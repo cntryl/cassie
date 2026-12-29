@@ -25,6 +25,26 @@ fn put(midge: &Midge, key: &[u8], value: &[u8]) {
         .expect("commit");
 }
 
+/// Refs #1630.
+#[test]
+fn should_stage_a_native_put_in_its_original_value_buffer() {
+    // Arrange
+    let midge = memory_engine();
+    let mut tx = writer(&midge);
+    let key = b"native-owned-value";
+    let value = vec![0x5a_u8; 128];
+    let original = value.as_ptr();
+
+    // Act
+    tx.put(key.to_vec(), value, None).expect("stage native put");
+    let staged = tx.get(key).expect("transaction read").expect("staged value");
+
+    // Assert
+    assert_eq!(staged.as_ref(), &[0x5a_u8; 128]);
+    // The published in-memory write set lends the same Bytes allocation.
+    assert!(std::ptr::eq(staged.as_ptr(), original));
+}
+
 #[test]
 fn should_scan_the_complete_staged_snapshot() {
     // Arrange

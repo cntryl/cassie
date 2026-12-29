@@ -31,7 +31,7 @@ use crate::sql::functions::{is_aggregate_function, projection_or_order_has_aggre
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::semantic_index::KeyedSet;
-use crate::types::{ColumnName, DataType, Value};
+use crate::types::{ColumnName, DataType};
 use cassie_runtime::memory::retained::{add, mul};
 
 mod dimension;

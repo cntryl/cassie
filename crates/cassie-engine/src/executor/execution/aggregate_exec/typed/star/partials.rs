@@ -225,7 +225,7 @@ impl<'a> Plan<'a> {
         if !memory.has_headroom(workspace.max(DECODE_HEADROOM)) {
             return Ok(false);
         }
-        let Some(scratch) = memory.reserve_optional(scratch_bytes) else {
+        let Some(mut scratch) = memory.reserve_optional(scratch_bytes) else {
             return Ok(false);
         };
         let schema = [
@@ -248,7 +248,9 @@ impl<'a> Plan<'a> {
         let batch = TypedBatch::from_columns(env.controls, &schema, &values, rows.len(), None)?;
         drop(values);
         drop(schema);
-        drop(scratch);
+        // The batch still shares the names we created, including their Arc
+        // headers. Only the temporary value vectors have been released.
+        scratch.shrink_to(text);
 
         let predicate = join.relations[..2].iter().find_map(|r| r.filter.first());
         let batch = filter(env, batch, predicate, None)?;

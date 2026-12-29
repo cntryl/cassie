@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from math import ceil
+from math import ceil, exp, log
 from statistics import median
 from time import perf_counter_ns
 
-from psycopg import ClientCursor, sql
+from psycopg import ClientCursor, Cursor, sql
 
 from .workloads import accounting, rbac, sales
 from .workloads.model import Query, Row, Workload
 
 WARMUPS = 5
+# One text message per request, and Bind/Describe/Execute of a server-side prepared statement.
+PROTOCOLS = ("simple", "prepared")
 INSERT_BATCH = 250
 
 
@@ -58,10 +60,15 @@ def difference(actual: list[tuple], expected: tuple[Row, ...]) -> str | None:
     return None
 
 
-def timed(cursor: ClientCursor, query: Query) -> float:
+def use_schema(cursor: Cursor, workload: Workload) -> None:
+    cursor.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(workload.name)))
+
+
+def timed(cursor: Cursor, query: Query, protocol: str = "simple") -> float:
     """Run one checked request; return its milliseconds."""
+    options = {"prepare": True} if protocol == "prepared" else {}
     start = perf_counter_ns()
-    cursor.execute(query.sql)
+    cursor.execute(query.sql, **options)
     rows = cursor.fetchall()
     elapsed = (perf_counter_ns() - start) / 1_000_000
     if (problem := difference(rows, query.expected)) is not None:
@@ -84,20 +91,27 @@ def check(cursors: dict[str, ClientCursor]) -> list[dict]:
     return failures
 
 
-def trial(cursors: dict[str, ClientCursor], order: tuple[str, str], pairs: int) -> dict:
-    """Load in `order`, then time each query with alternating request pairs."""
-    samples = {}
+def trial(cursors: dict[str, dict[str, Cursor]], order: tuple[str, str], pairs: int) -> dict:
+    """Load in `order`, then time each query with alternating request pairs.
+
+    `cursors` holds one cursor per protocol and engine. The result holds the
+    samples per protocol, query and engine.
+    """
+    samples = {protocol: {} for protocol in PROTOCOLS}
     for workload in workloads():
         for engine in order:
-            load(cursors[engine], workload, analyze=engine == "postgres")
+            load(cursors["simple"][engine], workload, analyze=engine == "postgres")
+            use_schema(cursors["prepared"][engine], workload)
         for index, query in enumerate(workload.queries):
-            times = {engine: [] for engine in order}
+            times = {protocol: {engine: [] for engine in order} for protocol in PROTOCOLS}
             for request in range(WARMUPS + pairs):
-                for engine in order[::-1] if (index + request) % 2 else order:
-                    elapsed = timed(cursors[engine], query)
-                    if request >= WARMUPS:
-                        times[engine].append(elapsed)
-            samples[query.name] = times
+                for protocol in PROTOCOLS:
+                    for engine in order[::-1] if (index + request) % 2 else order:
+                        elapsed = timed(cursors[protocol][engine], query, protocol)
+                        if request >= WARMUPS:
+                            times[protocol][engine].append(elapsed)
+            for protocol in PROTOCOLS:
+                samples[protocol][query.name] = times[protocol]
     return samples
 
 
@@ -125,3 +139,13 @@ def assess(trials: list[dict]) -> dict:
             "pass": matches(pooled["postgres"], pooled["cassie"]) and wins >= min(2, len(runs)),
         }
     return verdict
+
+
+def geomean(verdict: dict) -> dict:
+    """Cassie's time over PostgreSQL's, as the geometric mean over the queries.
+
+    It shows progress that the pass rule cannot; it decides nothing.
+    """
+    return {percentile: exp(sum(log(row["cassie"][percentile] / row["postgres"][percentile])
+                                for row in verdict.values()) / len(verdict))
+            for percentile in ("p50", "p95")}

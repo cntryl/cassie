@@ -21,16 +21,26 @@ use std::time::Instant;
 use tokio::io::AsyncWrite;
 use tracing::Instrument as _;
 
-/// Protocol-local failures capture contemporaneously on a blocking worker.
+/// Runs a short step over the in-memory transaction state. It runs here while
+/// no worker holds the transaction, and otherwise waits on a blocking worker,
+/// so that the connection task never blocks on another worker's lock.
+async fn on_transaction<T: Send + 'static>(
+    session: &CassieSession,
+    step: impl FnOnce(&CassieSession) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    if session.transaction_is_uncontended() {
+        return Ok(step(session));
+    }
+    let session = session.clone();
+    super::worker_lease::spawn_owned_blocking(move || step(&session)).await
+}
+
+/// Protocol-local failures capture contemporaneously.
 pub(super) async fn capture_protocol_owner(session: &CassieSession) {
     if !session.may_capture_protocol_owner() {
         return;
     }
-    let session = session.clone();
-    let _ = super::worker_lease::spawn_owned_blocking(move || {
-        crate::app::FailureAuthority::capture_for_operation(&session)
-    })
-    .await;
+    let _ = on_transaction(session, crate::app::FailureAuthority::capture_for_operation).await;
 }
 
 #[cfg(test)]
@@ -41,9 +51,8 @@ pub(super) fn observe_portal_cleanup(session: &CassieSession) {
 pub(super) async fn capture_and_validate_protocol_owner(
     session: &CassieSession,
 ) -> Result<(), CassieError> {
-    let session = session.clone();
-    super::worker_lease::spawn_owned_blocking(move || {
-        let authority = crate::app::FailureAuthority::capture_for_operation(&session);
+    on_transaction(session, |session| {
+        let authority = crate::app::FailureAuthority::capture_for_operation(session);
         CassieSession::ensure_admitted_operation_owner(&authority)
     })
     .await
@@ -133,8 +142,9 @@ pub(super) async fn commit_implicit_sync(
         .ok_or_else(|| CassieError::Execution("pgwire backend is not registered".to_owned()))?;
     let active = registration.begin_query();
     let cancellation = active.handle();
+    let immediate = session.implicit_commit_is_immediate();
     let transaction_session = session.clone();
-    let result = super::run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
+    let commit = move |cassie: Arc<Cassie>| {
         let started = Instant::now();
         let mut controls = cassie
             .runtime()
@@ -143,8 +153,12 @@ pub(super) async fn commit_implicit_sync(
         let committed = cassie.commit_transaction_with_controls(&transaction_session, &controls);
         cassie.end_temporary_transaction(&transaction_session);
         committed
-    })
-    .await;
+    };
+    let result = if immediate {
+        commit(cassie)
+    } else {
+        super::run_pgwire_blocking(cassie, "pgwire_implicit_commit", commit).await
+    };
     drop(active);
     result
 }

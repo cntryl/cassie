@@ -90,3 +90,34 @@ fn should_wait_for_an_alter_table_that_publishes_as_it_runs() {
     assert!(cassie.catalog_publication.try_write().is_some());
     assert!(cassie.table_alteration.alter(&controls).is_ok());
 }
+
+/// Refs #1864
+#[test]
+fn should_commit_a_read_at_once_while_a_schema_change_publishes() {
+    // Arrange
+    let (cassie, _writer) = open_writer();
+    let reader = cassie.create_session("reader", None);
+    let begin = || {
+        reader
+            .begin_implicit_transaction_for_operation(None)
+            .expect("implicit transaction");
+    };
+    begin();
+    cassie
+        .execute_sql(&reader, COUNT, Vec::new())
+        .expect("read in the implicit transaction");
+    let immediate = reader.implicit_commit_is_immediate();
+
+    // Act
+    let result = commit_behind(&cassie, &reader, cassie.catalog_publication.write());
+
+    // Assert
+    assert!(immediate);
+    result.expect("a read has nothing to wait for");
+    assert_eq!(reader.transaction_status(), "idle");
+    begin();
+    cassie
+        .execute_sql(&reader, "INSERT INTO waited VALUES (2, 0)", Vec::new())
+        .expect("staged row");
+    assert!(!reader.implicit_commit_is_immediate());
+}

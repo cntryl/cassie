@@ -19,6 +19,17 @@ enum Reused {
     Uncached(Box<ParsedStatement>),
 }
 
+/// What the result columns of a prepared statement were derived from, besides
+/// its text and declared parameter types.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResultShapeContext {
+    binding_revision: u64,
+    schema_epoch: u64,
+    /// The user, database and resolved search path.
+    scope: u64,
+}
+
 /// Immutable view for wire preflight. Only the worker's own lookup may
 /// supply an executable parse in its current session and catalog context.
 #[doc(hidden)]
@@ -183,6 +194,43 @@ impl Cassie {
             database: bindings.database,
             binding_revision,
             schema_epoch,
+        })
+    }
+
+    /// The context in which `parsed` has the result columns that a Describe
+    /// derives now. Two equal contexts give the same columns. `None` when the
+    /// columns can depend on more than the context holds: a transaction-local
+    /// catalog, an external authority, storage that needs recovery, or a
+    /// statement whose output is not planned.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn result_shape_context(
+        &self,
+        session: &CassieSession,
+        parsed: &ParsedStatement,
+    ) -> Option<ResultShapeContext> {
+        if !matches!(parsed.statement, crate::sql::ast::QueryStatement::Select(_))
+            && !Self::is_prepared_dml_statement(&parsed.statement)
+        {
+            return None;
+        }
+        if session.uses_aws_iam() || self.check_storage_recovery_required().is_err() {
+            return None;
+        }
+        // An Execute asks before its operation owns the transaction, and the
+        // overlay itself is hidden from it until then.
+        if session.transaction_catalog_version().is_some() {
+            return None;
+        }
+        let context = self.statement_context(Some(session))?;
+        Some(ResultShapeContext {
+            binding_revision: context.binding_revision,
+            schema_epoch: context.schema_epoch,
+            scope: crate::runtime::stable_fingerprint(&(
+                &session.user,
+                &context.database,
+                &context.search_path,
+            )),
         })
     }
 

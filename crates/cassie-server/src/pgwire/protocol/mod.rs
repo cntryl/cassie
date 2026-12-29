@@ -113,6 +113,9 @@ pub struct PreparedStatement {
 pub(crate) struct PreparedResultDescriptor {
     pub(crate) columns: Vec<cassie_runtime::ColumnMeta>,
     pub(crate) catalog_version: std::sync::atomic::AtomicU64,
+    /// The context that `columns` were last derived in, when it is known to
+    /// determine them.
+    pub(crate) shape: parking_lot::Mutex<Option<crate::app::ResultShapeContext>>,
     pub(crate) _memory: cassie_runtime::controls::QueryMemoryReservation,
 }
 
@@ -122,9 +125,16 @@ impl PreparedResultDescriptor {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    pub(crate) fn set_catalog_version(&self, version: u64) {
+    /// Records where a new derivation gave these same columns.
+    pub(crate) fn confirm(&self, version: u64, shape: Option<crate::app::ResultShapeContext>) {
         self.catalog_version
             .store(version, std::sync::atomic::Ordering::Release);
+        *self.shape.lock() = shape;
+    }
+
+    /// Whether a derivation in `shape` is known to give these columns.
+    pub(crate) fn holds_in(&self, shape: Option<crate::app::ResultShapeContext>) -> bool {
+        shape.is_some() && *self.shape.lock() == shape
     }
 }
 

@@ -2,7 +2,8 @@
 
 1. Correctness: the SQL corpus and the 14 workload queries must match.
 2. Performance: with 2 vCPU and 4 GiB each, Cassie must match or beat
-   PostgreSQL at p50 and p95 for every workload query.
+   PostgreSQL at p50 and p95 for every workload query, sent as text and as a
+   prepared statement.
 3. Writes: the write cases are timed against PostgreSQL with
    synchronous_commit off and on, and reported. They do not decide parity.
 
@@ -20,7 +21,7 @@ from pathlib import Path
 from subprocess import SubprocessError
 import sys
 
-from psycopg import Error
+from psycopg import Error, connect
 
 from . import columnar, corpus, perf, writes
 from .docker import POSTGRES, POSTGRES_VERSION, Limits, architecture, build_cassie, docker, git, start
@@ -89,9 +90,18 @@ def performance(image: str, trials: int, pairs: int) -> dict:
         order = ("postgres", "cassie") if number % 2 == 0 else ("cassie", "postgres")
         log("performance", PROFILE.name, "trial", number + 1)
         with ExitStack() as stack:
-            _, cursors = servers(stack, image, PROFILE, order)
-            runs.append(perf.trial(cursors, order, pairs))
-    return {PROFILE.name: {"queries": perf.assess(runs), "samples": runs}}
+            live, simple = servers(stack, image, PROFILE, order)
+            prepared = {engine: stack.enter_context(
+                stack.enter_context(connect(server.conninfo(), autocommit=True)).cursor())
+                for engine, server in live.items()}
+            runs.append(perf.trial({"simple": simple, "prepared": prepared}, order, pairs))
+    result = {}
+    for protocol in perf.PROTOCOLS:
+        samples = [run[protocol] for run in runs]
+        verdict = perf.assess(samples)
+        result[f"{PROFILE.name}-{protocol}"] = {
+            "queries": verdict, "geomean": perf.geomean(verdict), "samples": samples}
+    return result
 
 
 def write_comparison(image: str, cases, trials: int, pairs: int) -> dict:
@@ -105,12 +115,14 @@ def write_comparison(image: str, cases, trials: int, pairs: int) -> dict:
 
 
 def table(report: dict) -> None:
-    print(f"\n{'profile':16} {'query':28} {'postgres p50/p95':>18} {'cassie p50/p95':>18}  result")
+    print(f"\n{'profile':22} {'query':28} {'postgres p50/p95':>18} {'cassie p50/p95':>18}  result")
     for profile, data in report["performance"].items():
         for name, row in data["queries"].items():
             pg, ours = row["postgres"], row["cassie"]
-            print(f"{profile:16} {name:28} {pg['p50']:8.3f}/{pg['p95']:<8.3f} "
+            print(f"{profile:22} {name:28} {pg['p50']:8.3f}/{pg['p95']:<8.3f} "
                   f"{ours['p50']:8.3f}/{ours['p95']:<8.3f}  {'PASS' if row['pass'] else 'FAIL'}")
+        ratio = perf.geomean(data["queries"])
+        print(f"{profile:22} {'geomean cassie/postgres':28} {ratio['p50']:.3f}x p50, {ratio['p95']:.3f}x p95")
     print("\nparity", "PASS" if report["parity"] else "FAIL (quick runs never establish parity)" if report["quick"] else "FAIL")
 
 

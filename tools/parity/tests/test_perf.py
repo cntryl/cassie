@@ -1,7 +1,9 @@
 from decimal import Decimal
 import unittest
+from unittest.mock import patch
 
-from tools.parity.perf import assess, difference, percentiles
+from tools.parity.perf import assess, difference, geomean, percentiles, timed, trial
+from tools.parity.workloads.model import Query, Workload
 
 
 def run(pg_middle, pg_tail, cassie_middle, cassie_tail):
@@ -9,7 +11,63 @@ def run(pg_middle, pg_tail, cassie_middle, cassie_tail):
             "cassie": [cassie_middle] * 94 + [cassie_tail] * 6}
 
 
+class FakeCursor:
+    """Answers every request with one row and records how it was sent."""
+
+    def __init__(self, log, engine, protocol):
+        self.log, self.engine, self.protocol = log, engine, protocol
+
+    def execute(self, query, **options):
+        self.log.append((self.engine, self.protocol, options))
+
+    def fetchall(self):
+        return [(1,)]
+
+
 class PerfTests(unittest.TestCase):
+    def test_should_prepare_only_the_requests_of_the_prepared_protocol(self):
+        # Arrange
+        log = []
+        query = Query("q", "SELECT 1", ((1,),))
+
+        # Act
+        for protocol in ("simple", "prepared"):
+            timed(FakeCursor(log, "cassie", protocol), query, protocol)
+
+        # Assert
+        self.assertEqual(log, [("cassie", "simple", {}), ("cassie", "prepared", {"prepare": True})])
+
+    def test_should_time_each_query_in_both_protocols_with_alternating_engines(self):
+        # Arrange
+        log = []
+        cursors = {protocol: {engine: FakeCursor(log, engine, protocol) for engine in ("postgres", "cassie")}
+                   for protocol in ("simple", "prepared")}
+        workload = Workload("w", (), (Query("q", "SELECT 1", ((1,),)),))
+
+        # Act
+        with patch("tools.parity.perf.workloads", return_value=[workload]), \
+                patch("tools.parity.perf.load"), patch("tools.parity.perf.use_schema"):
+            samples = trial(cursors, ("postgres", "cassie"), 4)
+
+        # Assert
+        self.assertEqual(set(samples), {"simple", "prepared"})
+        for protocol, queries in samples.items():
+            self.assertEqual({engine: len(times) for engine, times in queries["q"].items()},
+                             {"postgres": 4, "cassie": 4})
+            sent = [engine for engine, sent_protocol, _ in log if sent_protocol == protocol]
+            self.assertEqual(sent[:4], ["postgres", "cassie", "cassie", "postgres"])
+
+    def test_should_report_the_geometric_mean_of_the_query_ratios(self):
+        # Arrange
+        verdict = assess([{"slow": run(1, 4, 4, 4), "fast": run(4, 8, 1, 8)}])
+
+        # Act
+        ratio = geomean(verdict)
+
+        # Assert
+        self.assertAlmostEqual(ratio["p50"], 1.0)
+        self.assertAlmostEqual(ratio["p95"], 1.0)
+
     def test_should_use_median_and_nearest_rank_p95(self):
         # Arrange
         samples = list(range(1, 301))

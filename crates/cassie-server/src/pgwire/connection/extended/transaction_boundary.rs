@@ -48,14 +48,25 @@ pub(super) async fn admit_statement(
         && !session.is_transaction_failed()
         && super::super::transactions::eligible(parsed, catalog, true)
     {
-        let session = session.clone();
-        super::run_pgwire_blocking(cassie, "pgwire_implicit_begin", move |_| {
-            session.begin_implicit_transaction_for_operation(session.operation_failure_authority())
-        })
-        .await
-        .map_err(|error| ExtendedQueryError::cassie(&error))?;
+        begin_implicit(cassie, session)
+            .await
+            .map_err(|error| ExtendedQueryError::cassie(&error))?;
     }
     Ok(standalone)
+}
+
+async fn begin_implicit(
+    cassie: std::sync::Arc<Cassie>,
+    session: &CassieSession,
+) -> Result<(), cassie_runtime::CassieError> {
+    let begin = |session: &CassieSession| {
+        session.begin_implicit_transaction_for_operation(session.operation_failure_authority())
+    };
+    if session.transaction_is_uncontended() {
+        return begin(session);
+    }
+    let session = session.clone();
+    super::run_pgwire_blocking(cassie, "pgwire_implicit_begin", move |_| begin(&session)).await
 }
 
 /// The owner before Execute, independent from the replacement block's status.

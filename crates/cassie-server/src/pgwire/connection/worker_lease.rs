@@ -105,9 +105,22 @@ fn current() -> Option<Arc<OwnedSemaphorePermit>> {
     CONNECTION_LEASE.try_with(Arc::clone).ok()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Workers that connections on this thread started, whatever their name.
+    static SPAWNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn spawned_for_test() -> u64 {
+    SPAWNED.get()
+}
+
 pub(super) fn spawn_owned_blocking<T: Send + 'static>(
     operation: impl FnOnce() -> T + Send + 'static,
 ) -> tokio::task::JoinHandle<T> {
+    #[cfg(test)]
+    SPAWNED.set(SPAWNED.get() + 1);
     // Capture on the async connection, never by reading task-local state on
     // the blocking thread. Lexical ownership covers unwinding as well.
     let lease = current();

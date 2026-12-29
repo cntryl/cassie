@@ -2,10 +2,10 @@
 
 use super::{
     bind_parameters, bind_planning, check_prepared_storage_admission, current_catalog_version,
-    describe_prepared, missing_statement_error, session_vector_oid, validate_format_codes,
-    validate_format_count, validate_prepared_result_types, validate_result_formats,
-    write_bind_complete, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, Portal,
-    RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
+    describe_prepared, descriptors, missing_statement_error, session_vector_oid,
+    validate_format_codes, validate_format_count, validate_result_formats, write_bind_complete,
+    Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, Portal, RuntimeState, SessionState,
+    MAX_PORTALS_PER_CONNECTION,
 };
 use cassie_runtime::CassieError;
 
@@ -141,6 +141,11 @@ async fn validate_bind_result(
     prepared: &crate::pgwire::protocol::PreparedStatement,
     result_formats: &[i16],
 ) -> Result<(), ExtendedQueryError> {
+    if let Some(descriptor) = descriptors::reusable(cassie, session, state, prepared) {
+        return validate_result_formats(&descriptor.columns, result_formats)
+            .map_err(|error| ExtendedQueryError::protocol_from_io(&error));
+    }
+    let shape = descriptors::shape_context(cassie, session, prepared);
     let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
     let catalog_version = current_catalog_version(cassie, session);
     let descriptor_is_stale = previous_descriptor.as_ref().is_some_and(|descriptor| {
@@ -150,9 +155,9 @@ async fn validate_bind_result(
     if !result_formats.is_empty() || descriptor_is_stale {
         let columns =
             describe_prepared(Arc::clone(cassie), session.clone(), prepared.clone()).await?;
-        validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
+        descriptors::validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
         if let Some(descriptor) = previous_descriptor {
-            descriptor.set_catalog_version(catalog_version);
+            descriptor.confirm(catalog_version, shape);
         }
         if !result_formats.is_empty() {
             validate_result_formats(&columns, result_formats)

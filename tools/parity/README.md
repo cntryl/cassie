@@ -99,13 +99,24 @@ remaining #1871 invalidation matrix have separate acceptance criteria.
 
 The 14 workload queries run on one baseline profile: 2 vCPU with 4 GiB for each
 server, and a 256 MiB query budget for Cassie. The run uses 3 trials on fresh
-server pairs, and the second trial reverses start and load order. Each query
-gets 5 checked warmups, then 100 alternating request pairs, and every response
-is checked.
+server pairs, and the second trial reverses start and load order. Each query is
+timed in two protocols, because drivers and poolers use both and they take
+different paths through the server:
+
+| Protocol | One timed request |
+| --- | --- |
+| `simple` | the query as one text message |
+| `prepared` | `Bind`, `Describe`, `Execute` and `Sync` of a statement prepared once |
+
+In each protocol a query gets 5 checked warmups, then 100 alternating request
+pairs, and every response is checked. `report.json` keeps them apart as
+`cpu2-mem4096-simple` and `cpu2-mem4096-prepared`.
 
 A query passes when Cassie matches or beats PostgreSQL at both p50 and
 nearest-rank p95, pooled over all trials and within at least two of the trials.
-**Parity means every query passes.** There is no noise allowance. A `--quick`
+**Parity means every query passes in both protocols.** There is no noise
+allowance. The table also prints the geometric mean of the Cassie to PostgreSQL
+ratios per protocol. Use it to see progress between runs; it decides nothing. A `--quick`
 run uses 1 trial and 20 pairs, and never counts as parity.
 
 ## 3. Writes

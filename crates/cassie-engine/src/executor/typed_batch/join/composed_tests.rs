@@ -148,6 +148,50 @@ fn should_distinguish_equal_length_maps_from_unrelated_gathers() {
 
 /// Refs #1864
 #[test]
+fn should_check_each_parent_domain_before_reusing_an_inner_owner() {
+    // Arrange
+    let controls = controls();
+    let wide = batch(
+        &controls,
+        DataType::BigInt,
+        vec![Value::Int64(1), Value::Int64(2)],
+    );
+    let narrow = batch(&controls, DataType::BigInt, vec![Value::Int64(3)]);
+    let map = crate::executor::typed_batch::shared_map(&controls, &[0, 1]).expect("map");
+    let first = wide.columns.get()[0]
+        .gather_with_join_map(&controls, map.clone())
+        .expect("first view");
+    // Deliberately violate the internal map contract for the second parent.
+    let second = narrow.columns.get()[0]
+        .gather_with_join_map(&controls, map)
+        .expect("narrow view");
+    let left = TypedBatch::from_views(
+        &controls,
+        &[
+            ("wide".into(), DataType::BigInt),
+            ("narrow".into(), DataType::BigInt),
+        ],
+        &[first, second],
+        2,
+        None,
+    )
+    .expect("input");
+    let before = controls.current_query_memory_bytes();
+
+    // Act
+    let result = super::super::gather_output(&controls, &left, &narrow, &[1], &[Some(0)]);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(crate::executor::QueryError::General(message))
+        if message.contains("gather code is outside parent domain")
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), before);
+}
+
+/// Refs #1864
+#[test]
 fn should_restart_map_sharing_after_an_intervening_direct_column() {
     // Arrange
     let controls = controls();
@@ -286,6 +330,58 @@ fn output(
     super::super::gather_output(controls, left, right, &[2, 0, 2, 1], &[Some(0); 4])
 }
 
+fn limited_controls(bytes: usize) -> QueryExecutionControls {
+    QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: bytes,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    )
+}
+
+/// Refs #1864
+#[test]
+fn should_admit_the_first_composed_map_before_its_column_view() {
+    // Arrange
+    let source = controls();
+    let left = first_join(&source);
+    let right = batch(&source, DataType::BigInt, vec![Value::Int64(1)]);
+    let cancellation = QueryCancellationHandle::new();
+    let scratch = QueryExecutionControls::with_cancellation(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    cancellation.cancel();
+    // Stop at the first column after the output scratch is admitted.
+    assert!(output(&scratch, &left, &right).is_err());
+    let initial = scratch.peak_query_memory_bytes();
+    let map = crate::executor::typed_batch::owner_bytes::<Vec<usize>>(4 * size_of::<usize>())
+        .expect("composed owner");
+    let exact = limited_controls(initial + map);
+    let short = limited_controls(initial + map - 1);
+
+    // Act
+    let admitted = output(&exact, &left, &right);
+    let refused = output(&short, &left, &right);
+
+    // Assert
+    // The exact budget fits the map alone. Both requests must still refuse.
+    assert!(matches!(
+        admitted.map_err(CassieError::from),
+        Err(CassieError::ResourceLimit(_))
+    ));
+    assert!(matches!(
+        refused.map_err(CassieError::from),
+        Err(CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(exact.peak_query_memory_bytes(), initial + map);
+    assert_eq!(short.peak_query_memory_bytes(), initial);
+    assert_eq!(exact.current_query_memory_bytes(), 0);
+    assert_eq!(short.current_query_memory_bytes(), 0);
+}
+
 /// Refs #1864
 #[test]
 fn should_release_composed_map_owners_at_the_exact_admission_boundary() {
@@ -297,17 +393,8 @@ fn should_release_composed_map_owners_at_the_exact_admission_boundary() {
     let reference = controls();
     drop(output(&reference, &left, &right).expect("reference"));
     let peak = reference.peak_query_memory_bytes();
-    let limits = |bytes| {
-        QueryExecutionControls::from_limits(
-            &CassieRuntimeLimits {
-                query_memory_budget_bytes: bytes,
-                ..CassieRuntimeLimits::default()
-            },
-            Instant::now(),
-        )
-    };
-    let exact = limits(peak);
-    let limited = limits(peak - 1);
+    let exact = limited_controls(peak);
+    let limited = limited_controls(peak - 1);
 
     // Act
     let refused = output(&limited, &left, &right);

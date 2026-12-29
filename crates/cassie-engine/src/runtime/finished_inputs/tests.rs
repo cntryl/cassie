@@ -116,3 +116,67 @@ fn should_release_a_multi_page_input_only_after_the_last_reader_drops() {
     assert_eq!(pool.current_bytes(), 0);
     assert_eq!(cache.capacity.current_bytes(), 0);
 }
+
+/// Refs #1875
+#[test]
+fn should_keep_a_newer_finished_dimension_when_an_older_reader_publishes() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits {
+        shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+        ..CassieRuntimeLimits::default()
+    })
+    .unwrap();
+    let controls = runtime.query_controls(Instant::now());
+    let cache = &runtime.finished_inputs;
+    let schema = [("k".into(), DataType::Int)];
+    let page = TypedBatch::from_columns(&controls, &schema, &[vec![Value::Int64(1)]], 1, None)
+        .expect("page");
+    let newer = (1, 2, 3, 7);
+    drop(cache.insert(newer, &page, &controls).expect("newer"));
+    let before = cache.metrics();
+
+    // Act
+    drop(cache.insert((1, 2, 3, 6), &page, &controls));
+    drop(cache.insert(newer, &page, &controls));
+    let after = cache.metrics();
+    let hit = cache.lookup(newer, &schema, &controls).expect("lookup");
+
+    // Assert
+    assert!(hit.is_some());
+    assert_eq!(before["evictions"], after["evictions"]);
+    assert_eq!(before["retained_bytes"], after["retained_bytes"]);
+}
+
+/// Refs #1875
+#[test]
+fn should_avoid_mandatory_refusal_telemetry_for_optional_dimension_retention() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits {
+        shared_query_memory_budget_bytes: NonZeroUsize::new(128 * 1024),
+        query_memory_budget_bytes: 16 * 1024,
+        ..CassieRuntimeLimits::default()
+    })
+    .unwrap();
+    let controls = runtime.query_controls(Instant::now());
+    let memory = controls.request_memory();
+    let cache = &runtime.finished_inputs;
+    let page = TypedBatch::from_columns(
+        &controls,
+        &[("k".into(), DataType::Int)],
+        &[vec![Value::Int64(1)]],
+        1,
+        None,
+    )
+    .expect("page");
+    let remaining = memory.budget() - memory.current_bytes();
+    let _mandatory = memory.reserve(remaining).expect("fill request");
+    let before = memory.budget_refusal_revision();
+
+    // Act
+    let skipped = cache.insert((1, 2, 3, 4), &page, &controls);
+
+    // Assert
+    assert!(skipped.is_none());
+    assert_eq!(memory.budget_refusal_revision(), before);
+    assert_eq!(cache.capacity.current_bytes(), 0);
+}

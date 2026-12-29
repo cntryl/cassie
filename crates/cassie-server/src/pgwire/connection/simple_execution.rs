@@ -620,6 +620,11 @@ async fn run_indexed_table_batch(
     Ok(operation)
 }
 
+#[cfg(test)]
+thread_local! {
+    static NOTICE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The NOTICE or WARNING PostgreSQL sends before the completion of `parsed`.
 /// `standalone` is false for a statement of a multi-statement Simple Query,
 /// which PostgreSQL runs inside an implicit transaction block.
@@ -629,6 +634,8 @@ pub(super) fn statement_notice(
     parsed: &ParsedStatement,
     standalone: bool,
 ) -> Option<WireNotice> {
+    #[cfg(test)]
+    NOTICE_CHECKS.set(NOTICE_CHECKS.get() + 1);
     missing_relation_notice(cassie, session, parsed)
         .map(WireNotice::from)
         .or_else(|| {

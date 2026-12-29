@@ -12,6 +12,10 @@ use crate::catalog::{is_temporary_schema, parse_name, ParsedName};
 use crate::sql::ast::TemporaryTableEnd;
 use cassie_runtime::CassieError;
 
+#[cfg(test)]
+#[path = "temporary_tables_tests.rs"]
+pub(super) mod tests;
+
 /// A schema of an ended session, with its database.
 type Abandoned = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -139,6 +143,8 @@ impl Cassie {
         statement: &QueryStatement,
         run: impl FnOnce() -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
+        #[cfg(test)]
+        tests::inspect(statement);
         let Some(tables) = session.temporary.get() else {
             return run();
         };

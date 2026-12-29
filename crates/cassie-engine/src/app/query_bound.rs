@@ -244,6 +244,8 @@ impl Cassie {
         mode: ExecutionMode,
         scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
+        #[cfg(test)]
+        super::temporary_tables::tests::observe(&parsed.statement);
         let statement = parsed.statement.clone();
         self.with_temporary_tables(session, &statement, || {
             self.execute_bound_statement_in_session(

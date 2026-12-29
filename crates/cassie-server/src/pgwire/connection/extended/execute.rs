@@ -229,7 +229,7 @@ async fn execute_fresh_portal(
 ) -> Result<(), ExtendedQueryError> {
     let prepared = prepared_for_portal(state, portal)?;
     refresh_prepared_descriptor(&cassie, session, state, &prepared).await?;
-    let Some(parsed) = prepared.parsed.as_deref().cloned() else {
+    let Some(parsed) = prepared.parsed.as_ref() else {
         super::super::transactions::capture_and_validate_protocol_owner(session)
             .await
             .map_err(|error| ExtendedQueryError::cassie(&error))?;
@@ -242,7 +242,7 @@ async fn execute_fresh_portal(
         Arc::clone(&cassie),
         state,
         session,
-        &parsed,
+        parsed,
         &cassie.catalog,
         first_execute,
     )

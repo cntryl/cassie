@@ -20,7 +20,7 @@ discards both sets of writes, and a successful commit publishes both. Other
 sessions can see committed permanent rows and have no access to the temporary
 relation.
 
-[Midge 0.11.2](https://crates.io/crates/cntryl-midge/0.11.2) applies
+[Midge 0.11.10](https://crates.io/crates/cntryl-midge/0.11.10) applies
 `WriteOptions` to the entire call to `Transaction::commit` or
 `commit_with_sequence`. Its `Transaction::put` and `Transaction::delete`
 take no per-key durability option. `WriteOptions::best_effort` applies to

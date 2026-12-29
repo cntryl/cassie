@@ -218,10 +218,8 @@ fn prepare(
         work.finish("memo", "size", 0);
         return run(env, plan, &star, false);
     };
-    star.inputs = Some(super::super::shared::Inputs::prepare(
-        &star.bind(),
-        env.controls,
-    ));
+    star.program
+        .prepare_inputs(&Star::bind(&star.specs), env.controls);
     work.finish("memo", "admission", 0);
     let result = run(env, plan, &star, true)?;
     let work = Work::start();

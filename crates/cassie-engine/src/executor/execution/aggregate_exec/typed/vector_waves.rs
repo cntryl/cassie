@@ -28,6 +28,7 @@ struct Partial {
 /// Runs the ungrouped aggregate over `scan`.
 pub(super) fn consume_ungrouped(
     scan: &PartitionedScan<'_>,
+    inputs: &super::shared::Inputs,
     specs: &mut [Spec],
     predicate: Option<&Expr>,
     scope: Scope<'_>,
@@ -69,7 +70,6 @@ pub(super) fn consume_ungrouped(
             },
         )?
     } else {
-        let inputs = super::shared::Inputs::prepare(specs, controls);
         scan.run(
             0,
             |batches| filtered_batches(batches, predicate, scope, controls, &rows),

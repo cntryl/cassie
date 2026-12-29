@@ -6,7 +6,6 @@ use super::QueryError;
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::FunctionMeta;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
-#[cfg(test)]
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::executor::scan;
 use crate::executor::typed_batch::{
@@ -31,6 +30,7 @@ mod grouped;
 mod having;
 mod partials;
 mod predicate;
+mod program;
 mod shared;
 mod star;
 mod star_groups;
@@ -439,7 +439,7 @@ pub(in crate::executor::execution) fn explain_shape(
     if !plan.group_by.is_empty() {
         return grouped::explain_shape(plan, schema, params, controls);
     }
-    let Some(mut prepared) = prepare_specs(plan, schema, controls)? else {
+    let Some((mut prepared, _)) = prepare_specs(plan, schema, controls)? else {
         return Ok(PlanShape::Aggregate);
     };
     if !predicate::prepare(plan.filter.as_ref(), schema, params, &mut prepared)? {
@@ -531,35 +531,68 @@ fn prepare_specs(
     plan: &LogicalPlan,
     schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
-) -> Result<Option<PreparedSpecs>, QueryError> {
+) -> Result<Option<(PreparedSpecs, program::Program)>, QueryError> {
     let mut memory = controls.reserve_query_memory(mul(
         plan.projection.len(),
         add(size_of::<Spec>(), size_of::<String>())?,
     )?)?;
     let mut specs = Vec::with_capacity(plan.projection.len());
     let mut fields = Vec::with_capacity(plan.projection.len());
+    let mut program = program::Program::default();
+    let wrapped = plan
+        .projection
+        .iter()
+        .any(|item| program::wrapped_sum(item).is_some());
+    if wrapped {
+        // The program owns its projection and hidden directory. The names,
+        // finished values and the hidden row can all live until evaluation.
+        let slots = add(size_of::<program::Output>(), size_of::<usize>())?;
+        let scratch = mul(2, size_of::<(ColumnName, Value)>())?;
+        memory.try_grow(add(
+            size_of::<BatchRow>(),
+            mul(plan.projection.len(), add(slots, scratch)?)?,
+        )?)?;
+        program.outputs.reserve_exact(plan.projection.len());
+        program.hidden.reserve_exact(plan.projection.len());
+    }
     for item in &plan.projection {
-        let SelectItem::Function { function, alias } = item else {
-            return Ok(None);
+        let wrapper = program::wrapped_sum(item);
+        let (function, alias) = match (wrapper, item) {
+            (Some((_, sum)), _) => {
+                let [argument] = sum.args.as_slice() else {
+                    return Ok(None);
+                };
+                if !program::integer_sum(argument, schema) {
+                    return Ok(None);
+                }
+                (sum, None)
+            }
+            (None, SelectItem::Function { function, alias }) => (function, alias.as_deref()),
+            _ => return Ok(None),
         };
-        let Some(spec) = prepare_spec(
-            function,
-            alias.as_deref(),
-            schema,
-            controls,
-            &mut fields,
-            &mut memory,
-        )?
+        let Some(mut spec) =
+            prepare_spec(function, alias, schema, controls, &mut fields, &mut memory)?
         else {
             return Ok(None);
         };
+        if let Some((outer, sum)) = wrapper {
+            spec.name =
+                program.bind_wrapper(outer, sum, item, specs.len(), &mut memory, controls)?;
+        } else if wrapped {
+            program
+                .outputs
+                .push(program::Output::Aggregate(specs.len()));
+        }
         specs.push(spec);
     }
-    Ok(Some(PreparedSpecs {
-        specs,
-        fields,
-        memory,
-    }))
+    Ok(Some((
+        PreparedSpecs {
+            specs,
+            fields,
+            memory,
+        },
+        program,
+    )))
 }
 
 fn prepare_spec(
@@ -682,7 +715,10 @@ fn prepare_expression(
     memory.try_grow(crate::sql::parse_analysis::expression_clone_bytes(
         expression, 0, controls,
     )?)?;
-    if !predicate::collect_fields(expression, schema, fields, memory)? {
+    if !predicate::collect_fields(expression, schema, fields, memory)?
+        && !(matches!(state, State::Sum { .. })
+            && program::collect_difference(expression, schema, fields, memory)?)
+    {
         return Ok(None);
     }
     let source_schema = crate::types::Schema::from_iter(
@@ -850,6 +886,9 @@ mod vector_tests;
 
 #[cfg(test)]
 mod expression_sql_tests;
+
+#[cfg(test)]
+mod program_tests;
 
 #[cfg(test)]
 mod shared_tests;

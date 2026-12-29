@@ -488,6 +488,9 @@ mod numeric_probe_tests;
 #[path = "probe_keys_tests.rs"]
 mod probe_keys_tests;
 
+#[path = "composed_tests.rs"]
+mod composed_tests;
+
 fn key_batch(
     controls: &QueryExecutionControls,
     data_type: DataType,

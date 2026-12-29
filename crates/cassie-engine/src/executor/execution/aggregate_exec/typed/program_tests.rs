@@ -1,10 +1,11 @@
 //! Scalar aggregate arguments and outputs over heap and joined input.
 use super::{try_execute, Cassie, CassieSession, QueryError, Value};
 use crate::executor::typed_batch::input_work;
+use cassie_runtime::CassieError;
 use std::collections::HashMap;
 use std::time::Instant;
 
-const JOIN: &str = " FROM amounts JOIN dimensions ON dimensions.id = amounts.link";
+const JOIN: &str = " FROM amounts AS a JOIN dimensions AS d ON d.id = a.link";
 const TABLE: &str = " FROM amounts";
 
 fn fixture() -> (Cassie, CassieSession) {
@@ -172,6 +173,14 @@ fn should_skip_overflow_outside_a_selected_case_branch() {
     assert_eq!(flat.as_deref(), Some(expected.as_slice()));
 }
 
+fn assert_integer_range_error(error: &CassieError) {
+    let descriptor = error.descriptor();
+    assert_eq!(
+        (descriptor.sql_state, descriptor.message.as_str()),
+        ("22003", "integer out of range")
+    );
+}
+
 /// Refs #1864
 #[test]
 fn should_preserve_the_first_selected_integer_overflow() {
@@ -191,14 +200,8 @@ fn should_preserve_the_first_selected_integer_overflow() {
     let joined = cassie.execute_sql(&session, &format!("SELECT SUM(n - m){JOIN}"), vec![]);
 
     // Assert
-    assert_eq!(
-        error.expect_err("checked subtraction").to_string(),
-        "integer out of range"
-    );
-    assert_eq!(
-        joined.expect_err("checked subtraction").to_string(),
-        "integer out of range"
-    );
+    assert_integer_range_error(&CassieError::from(error.expect_err("checked subtraction")));
+    assert_integer_range_error(&joined.expect_err("checked subtraction"));
 }
 
 /// Refs #1864
@@ -355,7 +358,7 @@ fn should_preserve_aggregate_error_priority_when_checked_widths_differ() {
             .expect_err("ordinary error");
 
         // Assert
-        assert_eq!(error.to_string(), "integer out of range");
+        assert_integer_range_error(&error);
         assert!(matches!(typed, Ok(None)), "{count} rows: {typed:?}");
     }
 }

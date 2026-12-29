@@ -33,6 +33,8 @@ use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 #[cfg(test)]
 mod memo_tests;
+#[cfg(test)]
+mod partial_tests;
 
 /// One aggregate the group rows carry, in `aggregate_specs` order.
 struct Input {

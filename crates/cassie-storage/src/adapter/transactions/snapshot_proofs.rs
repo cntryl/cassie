@@ -37,7 +37,10 @@ fn should_stage_a_native_put_in_its_original_value_buffer() {
 
     // Act
     tx.put(key.to_vec(), value, None).expect("stage native put");
-    let staged = tx.get(key).expect("transaction read").expect("staged value");
+    let staged = tx
+        .get(key)
+        .expect("transaction read")
+        .expect("staged value");
 
     // Assert
     assert_eq!(staged.as_ref(), &[0x5a_u8; 128]);

@@ -2,10 +2,10 @@
 use std::mem::size_of;
 
 use super::{
-    accounting, check_query_controls, chunk_rows_controlled, output_sort_key, sort_rows_by_key,
-    sort_rows_with_controls, sort_set_rows_scalar, top_k_batches_with_context, top_k_by_key, Batch,
-    EvalInput, Expr, KeyPart, OrderExpr, RowAccess, RowKey, SelectItem, SemanticValue,
-    SortRetentionContext, Value,
+    accounting, check_query_cancellation, check_query_controls, check_query_controls_at,
+    chunk_rows_controlled, output_sort_key, sort_rows_by_key, sort_rows_with_controls,
+    sort_set_rows_scalar, top_k_batches_with_context, top_k_by_key, Batch, EvalInput, Expr,
+    KeyPart, OrderExpr, RowAccess, RowKey, SelectItem, SemanticValue, SortRetentionContext, Value,
 };
 use crate::executor::batch::BatchRow;
 use crate::executor::typed_batch::{relational_diagnostics, row_bridge};
@@ -183,8 +183,8 @@ pub(super) fn flatten(
     // The rows' own leases cover the directories this one replaces.
     let _memory = controls.reserve_query_memory(mul(count, size_of::<BatchRow>())?)?;
     let mut rows = Vec::with_capacity(count);
-    for row in batches.into_iter().flatten() {
-        check_query_controls(controls)?;
+    for (lane, row) in batches.into_iter().flatten().enumerate() {
+        check_query_controls_at(controls, lane)?;
         rows.push(row);
     }
     Ok(rows)
@@ -299,8 +299,8 @@ fn direct_columns(
     let mut columns = Vec::with_capacity(order.len());
     for order in order {
         let mut previous = None;
-        for row in rows {
-            check_query_controls(controls)?;
+        for (lane, row) in rows.iter().enumerate() {
+            check_query_controls_at(controls, lane)?;
             let index = match (order.position, &order.expr) {
                 (Some(position), _) => position
                     .index()
@@ -334,8 +334,18 @@ fn direct_key(
 ) -> Result<RowKey, crate::executor::QueryError> {
     let mut memory = controls.reserve_query_memory(mul(order.len(), size_of::<KeyPart>())?)?;
     let mut parts = Vec::with_capacity(order.len());
+    // Only the checked sort and top-k row loops supply native columns. Their
+    // short primitive keys belong to that lane; streaming and semantic keys
+    // still take the full check. A diagnostic pause forces every clock read.
+    let bounded_native = native.is_some()
+        && order.len() < cassie_runtime::request::DEADLINE_CHECK_LANES
+        && !controls.deadline_due(1);
     for (index, order) in order.iter().enumerate() {
-        check_query_controls(controls)?;
+        if bounded_native {
+            check_query_cancellation(controls)?;
+        } else {
+            check_query_controls(controls)?;
+        }
         let semantic = if let Some(columns) = native {
             SemanticValue::from_value(&row.entries()[columns[index]].1)
         } else if let Some(position) = order.position {

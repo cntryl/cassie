@@ -20,7 +20,7 @@ impl Drop for LocalDataDir {
 
 /// Refs #1630
 #[test]
-fn should_acknowledge_rows_and_checkpoint_before_local_hash_repair() {
+fn should_publish_projection_event_before_local_hash_repair() {
     // Arrange
     let path = LocalDataDir::new();
     let cassie =

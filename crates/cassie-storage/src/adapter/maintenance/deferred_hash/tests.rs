@@ -127,7 +127,7 @@ fn should_require_a_trusted_delta_to_stage_hash_only_post_commit_work() {
 
 /// Refs #1630.
 #[test]
-fn should_page_hash_debt_past_other_artifacts_and_a_retired_cursor() {
+fn should_resume_hash_debt_discovery_after_a_retired_cursor() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();
     let collection = collection_with_current_hash(&midge, "\"acquiring.hash.debt\"");
@@ -157,7 +157,7 @@ fn should_page_hash_debt_past_other_artifacts_and_a_retired_cursor() {
 
 /// Refs #1630.
 #[test]
-fn should_find_and_repair_hash_debt_in_a_quoted_database() {
+fn should_retire_hash_debt_in_a_quoted_database() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();
     let database = "TenantCase";

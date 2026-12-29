@@ -97,7 +97,7 @@ mod tests {
 
     /// Refs #1630.
     #[test]
-    fn should_hide_cached_projection_hashes_during_and_after_native_repair() {
+    fn should_hide_cached_projection_hashes_without_matching_native_authority() {
         // Arrange
         let cassie =
             Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())

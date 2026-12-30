@@ -10,6 +10,8 @@ use tokio::task::JoinSet;
 mod client;
 #[path = "tier4_projection_sustained/fixture.rs"]
 mod fixture;
+#[path = "tier4_projection_sustained/remote.rs"]
+mod remote;
 #[path = "tier4_projection_sustained/verification.rs"]
 mod verification;
 
@@ -33,8 +35,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (clients, seconds) = sustained_settings()?;
     let source =
         std::env::var("CASSIE_SUSTAINED_SOURCE").expect("set exact source and build identity");
+    let remote = remote::Remote::load()?;
+    if let Some(remote) = &remote {
+        if let Some(report) = &remote.verify_from {
+            return remote.verify_reopen(&source, clients, report).await;
+        }
+    }
     let path = std::env::temp_dir().join(format!("cassie-sustained-{}", uuid::Uuid::new_v4()));
-    let instance = fixture::Fixture::open(&path).await?;
+    let instance = if let Some(remote) = &remote {
+        fixture::Fixture::remote(remote.address)
+    } else {
+        fixture::Fixture::open(&path).await?
+    };
+    let storage_path = remote.is_none().then_some(&path);
+    let server_source = remote.as_ref().map(|remote| &remote.source);
     let (admin, admin_connection) = instance.connect().await?;
     admin.batch_execute("CREATE TABLE sustained_projection_rows (owner BIGINT, seq BIGINT, payload TEXT, PRIMARY KEY (owner, seq))").await?;
     admin.batch_execute("CREATE TABLE sustained_projection_checkpoint (owner BIGINT PRIMARY KEY, position BIGINT)").await?;
@@ -70,7 +84,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "{}",
         json!({
             "record": "measurement", "status": "pending_verification", "source": source,
-            "storage_path": path, "clients": clients,
+            "storage_path": storage_path, "server_source": server_source, "clients": clients,
             "elapsed_ns_including_start_barrier_and_drain": elapsed.as_nanos().to_string(),
             "client_reports": reports, "join_errors": join_errors
         })
@@ -79,38 +93,30 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(admin);
     admin_connection.await??;
     instance.close().await?;
-    let recovered = fixture::Fixture::open(&path).await?;
-    let (admin, admin_connection) = recovered.connect().await?;
-    let recovered_progress = verification::progress(&admin, &reports).await?;
-    drop(admin);
-    admin_connection.await??;
     let eligible = join_errors.is_empty()
         && reports.len() == clients
         && reports.iter().all(|report| report.error.is_none())
-        && initial_progress.iter().all(|item| item.matches)
-        && recovered_progress.iter().all(|item| item.matches);
-    let replayed = if eligible {
-        Some(verification::replay_next(&recovered, &reports).await?)
+        && initial_progress.iter().all(|item| item.matches);
+    let recovery = if remote.is_none() {
+        Some(verification::reopen(&path, &reports, eligible).await?)
     } else {
         None
     };
-    recovered.close().await?;
-    let valid = eligible
-        && replayed
-            .as_ref()
-            .is_some_and(|rows| rows.iter().all(|row| row.matches));
+    let valid = eligible && recovery.as_ref().is_none_or(verification::Recovery::valid);
     let acknowledged: u64 = reports.iter().map(|report| report.acknowledged).sum();
     let throughput = cassie::types::numeric::u64_to_f64(acknowledged) / elapsed.as_secs_f64();
     println!(
         "{}",
         json!({
-            "record": "verification", "source": source, "storage": "local", "storage_path": path, "clients": clients,
+            "record": "verification", "source": source, "server_source": server_source,
+            "storage": "local", "storage_path": storage_path, "clients": clients,
             "duration_seconds_per_client": seconds, "elapsed_ns_including_start_barrier_and_drain": elapsed.as_nanos().to_string(),
             "closed_loop_acknowledged_per_second_including_start_barrier_and_drain": throughput,
             "acknowledged": acknowledged, "valid": valid, "client_reports": reports, "join_errors": join_errors,
-            "initial_progress": initial_progress, "recovered_progress": recovered_progress,
-            "replayed_next_event": replayed,
-            "recovery_boundary": "clean shutdown and reopen; next deterministic event replayed from each recovered checkpoint; not a crash test",
+            "initial_progress": initial_progress,
+            "recovered_progress": recovery.as_ref().map(|recovery| &recovery.progress),
+            "replayed_next_event": recovery.as_ref().and_then(|recovery| recovery.replayed.as_ref()),
+            "recovery_boundary": if remote.is_some() { "live readback; reopen requires a separate verification run" } else { "clean shutdown and reopen; next deterministic event replayed from each recovered checkpoint; not a crash test" },
             "workload": "one connection and checkpoint row per client; each transaction writes one owner/sequence row and advances that owner's checkpoint",
             "start_scope": "barrier releases prepared clients together; it does not prove their transactions overlapped",
             "sample_retention": "first 20,000 successful latencies per client; samples_dropped records later successes; a truncated subset can be biased and must not be reported as the full-run distribution",

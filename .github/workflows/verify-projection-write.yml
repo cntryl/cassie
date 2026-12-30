@@ -1,0 +1,75 @@
+name: Verify pgwire projection writes
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/verify-projection-write.yml
+      - .github/scripts/verify-projection-write.sh
+      - crates/cassie-e2e/benches/tier4_projection_write*
+      - crates/cassie-e2e/benches/tier4_projection_write/**
+      - crates/cassie-e2e/benches/tier4_projection_sustained*
+      - crates/cassie-e2e/benches/tier4_projection_sustained/**
+      - docs/pgwire-projection-write-benchmark.md
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Full Cassie commit used to build the driver and the Containers image
+        type: string
+        required: true
+      image_digest:
+        description: Immutable GHCR digest from Containers for the same commit (sha256:…)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check workflow helper and receipt validator
+        shell: bash
+        run: |
+          bash -n .github/scripts/verify-projection-write.sh
+          bash .github/scripts/verify-projection-write.sh --check-validator
+
+  verify:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    env:
+      PROJECTION_SOURCE_REVISION: ${{ inputs.source_revision }}
+      PROJECTION_IMAGE_DIGEST: ${{ inputs.image_digest }}
+    steps:
+      - name: Validate immutable inputs
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/projection-write"
+          [[ $PROJECTION_SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]
+          [[ $PROJECTION_IMAGE_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - name: Check the selected revision's workflow helper and receipt validator
+        shell: bash
+        run: |
+          [[ $(git rev-parse HEAD) == "$PROJECTION_SOURCE_REVISION" ]]
+          bash -n .github/scripts/verify-projection-write.sh
+          bash .github/scripts/verify-projection-write.sh --check-validator
+      - name: Build matched drivers and verify Docker loopback projection writes
+        timeout-minutes: 90
+        run: bash .github/scripts/verify-projection-write.sh "$RUNNER_TEMP/projection-write"
+      - name: Upload projection benchmark receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pgwire-projection-write-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/projection-write
+          if-no-files-found: warn

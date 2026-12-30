@@ -360,6 +360,60 @@ fn should_decline_selections_with_a_field_that_has_no_lane_carrier() {
     );
 }
 
+/// Refs #1870
+#[test]
+fn should_match_typed_document_pages_at_the_same_cursor_demand() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    midge.configure_lane_cache_budget(0);
+    put(&midge, "a", json!({"day": i32::MIN, "total": 7}));
+    put(&midge, "b", json!({"day": 0, "total": null}));
+    put(&midge, "c", json!({"day": i32::MAX, "total": -7}));
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let selected = ["day", "total"];
+    let mut documents = cursor(&midge, &selected);
+    let mut lanes = cursor(&midge, &selected);
+
+    // Act
+    let pages = [(); 3].map(|()| {
+        let document_page = documents
+            .try_next_typed_documents(&midge, 2, &request)
+            .expect("documents")
+            .expect("eligible documents");
+        let lane_page = lanes
+            .try_next_lanes(&midge, 2, &request)
+            .expect("lanes")
+            .expect("eligible lanes");
+        (document_page, lane_page)
+    });
+
+    // Assert
+    assert_eq!(
+        pages.each_ref().map(|(documents, _)| documents.len()),
+        [2, 1, 0]
+    );
+    assert_eq!(pages.each_ref().map(|(_, lanes)| lanes.rows()), [2, 1, 0]);
+    assert_eq!(pages[0].0[0].id(), "a");
+    assert_eq!(pages[0].0[1].id(), "b");
+    assert_eq!(pages[1].0[0].id(), "c");
+    assert_eq!(
+        pages[0].0[1].document().payload.get("total"),
+        Some(&json!(null))
+    );
+    for (documents, lanes) in &pages {
+        for (index, document) in documents.iter().enumerate() {
+            for name in selected {
+                assert_eq!(
+                    Some(&lane_json(raw(lanes, name), index)),
+                    document.document().payload.get(name)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn should_bound_a_lane_page_by_the_requested_rows() {
     // Arrange

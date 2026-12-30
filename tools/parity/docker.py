@@ -37,6 +37,7 @@ class Server:
     port: int
     password: str
     rest_port: int | None = None
+    container_id: str | None = None
 
     def conninfo(self) -> str:
         return (f"host={LOOPBACK} port={self.port} user={USER} password={self.password} "
@@ -132,7 +133,7 @@ def start(stack: ExitStack, engine: str, image: str, limits: Limits, *,
         if len(bindings) != 1 or bindings[0].get("HostIp") != LOOPBACK:
             raise RuntimeError("disposable Cassie REST must be published only on host loopback")
         rest_port = int(bindings[0]["HostPort"])
-    server = Server(engine, port, password, rest_port)
+    server = Server(engine, port, password, rest_port, container)
     deadline = monotonic() + 60
     while True:
         try:

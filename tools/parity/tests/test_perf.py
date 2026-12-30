@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from psycopg.errors import QueryCanceled
 
-from tools.parity import docker as parity_docker, rbac_phases
+from tools.parity import docker as parity_docker, rbac_cassie_pair, rbac_phases
 from tools.parity.docker import Limits
 from tools.parity.perf import assess, difference, geomean, percentiles, timed, trial
 from tools.parity.workloads.model import Query, Workload
@@ -127,6 +127,86 @@ class PerfTests(unittest.TestCase):
 
 
 class RbacPhaseTests(unittest.TestCase):
+    def test_should_require_two_distinct_full_cassie_revisions(self):
+        # Arrange
+        base, candidate = "a" * 40, "b" * 40
+
+        # Act / Assert
+        self.assertEqual(rbac_cassie_pair.revisions(base, candidate),
+                         {"control": base, "candidate": candidate})
+        for control, proposed in ((base[:12], candidate), (base, ""), (base, base), ("main", candidate)):
+            with self.subTest(control=control, candidate=proposed), self.assertRaises(ValueError):
+                rbac_cassie_pair.revisions(control, proposed)
+
+    def test_should_reject_different_locked_dependencies_before_building(self):
+        # Arrange
+        expected = rbac_cassie_pair.revisions("a" * 40, "b" * 40)
+        sources = [{"sha256": {"Cargo.lock": key}} for key in ("control", "candidate")]
+
+        # Act
+        with (TemporaryDirectory() as directory,
+              patch.object(rbac_cassie_pair, "git", return_value="harness"),
+              patch.object(rbac_cassie_pair, "source_identity", side_effect=sources),
+              patch.object(rbac_cassie_pair, "build_image") as build):
+            output = Path(directory)
+            status = rbac_cassie_pair.run(expected, output, Limits("fixture", "2", 4096, 256))
+            result = json.loads((output / "rbac-cassie-pair.json").read_text())
+
+        # Assert
+        build.assert_not_called()
+        self.assertEqual(status, 1)
+        self.assertEqual(result["stage"], "check_locked_dependencies")
+        self.assertEqual(list(result["sources"].values()), sources)
+
+    def test_should_alternate_checked_cassie_requests_and_capture_both_counter_sets(self):
+        # Arrange
+        log = []
+        order = ("control", "candidate")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {side: FakeCursor(log, side, "prepared") for side in order}
+        before = self.counters({}, {"pgwire_auth": 1})
+        after = self.counters({message: 2 for message in rbac_phases.FRONTEND["prepared"]},
+                              {"pgwire_auth": 1, **self.prepared_workers(2)})
+        metrics = {side: Mock(side_effect=[before, after]) for side in order}
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 0):
+            result = rbac_phases.measure_paired_batch(cursors, query, "prepared", order, metrics, 2)
+
+        # Assert
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual([pair["engine_order"] for pair in result["pairs"]], [order, order[::-1]])
+        self.assertEqual(log, [(side, "prepared", {"prepare": True}) for side in order + order[::-1]])
+        self.assertEqual(set(result["client_latency_ms"]), set(order))
+        for side in order:
+            self.assertEqual(result["pgwire"][side]["delta"]["frontend_messages"],
+                             {"bind": 2, "describe": 2, "execute": 2, "sync": 2})
+            self.assertEqual(metrics[side].call_count, 2)
+
+    def test_should_retain_both_cassie_sides_when_candidate_prepared_counters_fail(self):
+        # Arrange
+        order = ("control", "candidate")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {side: FakeCursor([], side, "prepared") for side in order}
+        workers = {"pgwire_auth": 1, **self.prepared_workers(1)}
+        before = self.counters({}, {"pgwire_auth": 1})
+        messages = dict.fromkeys(rbac_phases.FRONTEND["prepared"], 1)
+        metrics = {
+            "control": Mock(side_effect=[before, self.counters(messages, workers)]),
+            "candidate": Mock(side_effect=[before, self.counters({**messages, "parse": 1}, workers)]),
+        }
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 0):
+            result = rbac_phases.measure_paired_batch(cursors, query, "prepared", order, metrics, 1)
+
+        # Assert
+        self.assertEqual((result["status"], result["stage"], result["engine"]),
+                         ("diagnostic_error", "counter_validation", "candidate"))
+        self.assertEqual(set(result["pairs"][0]["ms"]), set(order))
+        self.assertEqual(result["pgwire"]["control"]["delta"]["frontend_messages"], messages)
+        self.assertEqual(result["pgwire"]["candidate"]["delta"]["frontend_messages"]["parse"], 1)
+
     def test_should_build_worker_observations_from_a_distinct_labeled_recipe(self):
         original = "RUN cargo build --release --locked --bin cassie\n"
         invocations = []

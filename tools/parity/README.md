@@ -40,6 +40,23 @@ upload. Pull requests that change the workflow or harness run focused unit
 checks. Qualification requires a completed full dispatch and a passing
 parity verdict. [Verify PostgreSQL parity](../../.github/workflows/verify-postgresql-parity.yml)
 
+### Same-host Cassie RBAC comparison
+
+Dispatch the same workflow with `rbac_cassie_pair=true` to run its reviewed,
+pinned control and candidate. The harness verifies both checkouts and their
+matching `Cargo.lock` files. Both commits build plain ARM64 images from their
+checked-out Dockerfiles. Three trials run fresh pairs of Cassie containers on
+the same runner, each with 2 vCPU, 4 GiB, and a 256 MiB query budget. The
+seed-42 scale-1 RBAC reverse-permission lookup and indexed lookup each get five
+warmups and 100 alternating request pairs per trial in simple and reused
+prepared protocol. The client checks every result against the fixture oracle.
+
+`rbac-cassie-pair.json` retains source and image identities, the effective
+container limits, the checked samples, per-side pgwire counters, and pooled
+latency summaries for a complete comparison. Build logs stay in runner scratch.
+A completed comparison reports the effect of a Cassie change. The full
+PostgreSQL 19 dispatch decides parity.
+
 ## 1. Correctness
 
 Correctness runs on the 2 vCPU, 4 GiB profile and stops the run when anything

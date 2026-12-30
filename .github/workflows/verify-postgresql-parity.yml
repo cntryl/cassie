@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      rbac_cassie_pair:
+        description: Compare the reviewed Cassie control and candidate on the same RBAC runner
+        required: false
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/verify-postgresql-parity.yml'
@@ -42,11 +47,14 @@ jobs:
 
   full-parity:
     if: github.event_name == 'workflow_dispatch'
-    name: ${{ inputs.rbac_phases && 'RBAC wire phases (Linux ARM64)' || 'Full parity gate (Linux ARM64)' }}
+    name: ${{ inputs.rbac_cassie_pair && 'Same-host Cassie RBAC pair (Linux ARM64)' || inputs.rbac_phases && 'RBAC wire phases (Linux ARM64)' || 'Full parity gate (Linux ARM64)' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       PARITY_OUTPUT: target/parity-actions
+      # The harness verifies these against the literal checkout pins below.
+      RBAC_CONTROL_SHA: ff174355d58549d82c8792d10b211e2a46379e48
+      RBAC_CANDIDATE_SHA: 098d2e1dbcf75b464c8d3e7383a244c7936d7997
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,16 +87,43 @@ jobs:
             echo 'The runner cannot host both 2-CPU, 4-GiB servers and the parity client.' >&2
             exit 1
           fi
+      - name: Validate same-host RBAC mode selection
+        if: inputs.rbac_cassie_pair
+        shell: bash
+        env:
+          CASSIE_IMAGE_DIGEST: ${{ inputs.cassie_image_digest }}
+          PARITY_RBAC_PHASES: ${{ inputs.rbac_phases }}
+        run: |
+          if [[ -n "$CASSIE_IMAGE_DIGEST" || "$PARITY_RBAC_PHASES" == true ]]; then
+            echo 'Choose either a same-host pair of exact source builds or a single-Cassie mode.' >&2
+            exit 1
+          fi
+          printf 'control=%s\ncandidate=%s\n' "$RBAC_CONTROL_SHA" "$RBAC_CANDIDATE_SHA" > "$PARITY_OUTPUT/rbac-pair-request.txt"
+      - name: Checkout exact RBAC control
+        if: inputs.rbac_cassie_pair
+        uses: actions/checkout@v7
+        with:
+          ref: ff174355d58549d82c8792d10b211e2a46379e48
+          path: target/parity-pair-source/control
+          persist-credentials: false
+      - name: Checkout exact RBAC candidate
+        if: inputs.rbac_cassie_pair
+        uses: actions/checkout@v7
+        with:
+          ref: 098d2e1dbcf75b464c8d3e7383a244c7936d7997
+          path: target/parity-pair-source/candidate
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python -m pip install -r tools/parity/requirements.txt
-      - name: ${{ inputs.rbac_phases && 'Run RBAC wire phase diagnostic' || 'Run full parity gate' }}
+      - name: ${{ inputs.rbac_cassie_pair && 'Run same-host Cassie RBAC pair' || inputs.rbac_phases && 'Run RBAC wire phase diagnostic' || 'Run full parity gate' }}
         timeout-minutes: 150
         shell: bash
         env:
           CASSIE_IMAGE_DIGEST: ${{ inputs.cassie_image_digest }}
           PARITY_RBAC_PHASES: ${{ inputs.rbac_phases }}
+          PARITY_RBAC_CASSIE_PAIR: ${{ inputs.rbac_cassie_pair }}
         run: |
           set -euo pipefail
           {
@@ -97,6 +132,10 @@ jobs:
           } >> "$PARITY_OUTPUT/provenance.txt"
 
           args=(--output "$PARITY_OUTPUT")
+          if [[ "$PARITY_RBAC_CASSIE_PAIR" == true ]]; then
+            python -u -m tools.parity "${args[@]}" --rbac-cassie-pair "$RBAC_CONTROL_SHA" "$RBAC_CANDIDATE_SHA" 2>&1 | tee "$PARITY_OUTPUT/parity.log"
+            exit 0
+          fi
           image="cassie-parity:$GITHUB_SHA"
           if [[ "$PARITY_RBAC_PHASES" == true ]]; then
             args+=(--rbac-phases)
@@ -129,7 +168,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ inputs.rbac_phases && 'postgresql-parity-rbac-phases' || 'postgresql-parity' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.rbac_cassie_pair && 'postgresql-parity-rbac-cassie-pair' || inputs.rbac_phases && 'postgresql-parity-rbac-phases' || 'postgresql-parity' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/parity-actions/
           if-no-files-found: error
           retention-days: 30

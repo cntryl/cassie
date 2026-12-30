@@ -12,7 +12,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1.0.157"
-cassie = { path = "../crates/cassie-server" }
+cassie-storage = { path = "../crates/cassie-storage" }
 
 [[bin]]
 name = "column_manifest_decode"

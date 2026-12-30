@@ -133,11 +133,13 @@ Focused evidence already present in the repository includes:
   handler is thin; the rebuild and publication live in
   `Midge::alter_fulltext_index_analyzer`.
 - **Versioning and rebuild.** Persisted metadata records the analyzer
-  configuration, including `stemming` and the synonym map, under persisted state
-  version 5. An older persisted version is rebuilt from source on open (no
-  migration code). This version fence also rebuilds existing postings after a
-  change to the simple analyzer's dotted-I case-folding implementation, because
-  older metadata does not identify which implementation produced its postings.
+  configuration, including `stemming` and the synonym map. English stemming uses
+  state version 6 for Snowball 3.2.1, and other analyzers use version 5. Startup
+  rebuilds postings from source when their version differs from the active
+  analyzer's version. For an existing English-stemmed index, groups whose members
+  acquire the same stem use that stem, and groups that now share a stem are
+  combined. Their original option text is preserved. New or changed analyzer
+  definitions continue to use the validation above.
   The active analyzer generation is the `analyzer_version` index option (absent
   means 1, incremented by every ALTER), visible in `pg_class.reloptions`
   together with non-default `stemming` and `synonyms`.

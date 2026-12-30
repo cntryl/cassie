@@ -4,7 +4,12 @@ import { createDataRuntime } from "@askrjs/askr/data";
 
 import LogoutPage from "@/pages/logout";
 import { isSignedIn, signIn, signOut } from "@/shared/auth";
-import { fetchMock, mockJsonResponse, resetFetchMock } from "./support/mock-fetch";
+import {
+  fetchMock,
+  mockJsonResponse,
+  mockResponseHandler,
+  resetFetchMock,
+} from "./support/mock-fetch";
 import { createTestRouteRegistry } from "./support/test-route-registry";
 
 async function flushUi() {
@@ -66,6 +71,16 @@ describe("logout page", () => {
   it("should_match_the_login_page_auth_panel_layout", async () => {
     // Arrange
     signIn("admin", "password");
+    mockResponseHandler(
+      "/api/v1/auth/logout",
+      (request) =>
+        new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason), {
+            once: true,
+          });
+        }),
+      { method: "POST" },
+    );
 
     // Act
     const root = await mountLogout();

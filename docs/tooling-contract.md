@@ -8,10 +8,9 @@ request to publish or install an unpinned branch build.
 
 ## UI Toolchain
 
-The UI requires Node.js `^24.15.0 || >=26.0.0` and npm `12.2.1`. This is the
-intersection of Cassie's supported Node.js major versions and the pinned npm
-release's engine requirement. The UI manifest and lockfile carry the same Node.js
-range; the container and frontend CI install the pinned npm version.
+The UI requires Node.js `>=26.0.0` for Askr and uses npm `12.2.1`. The UI
+manifest and lockfile carry the same Node.js range. The container builds the UI
+with Node.js 26, and the container and frontend CI install the pinned npm version.
 
 ## Pinned Source
 

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use super::{
     codec, collect_scan, key_encoding, CassieError, FulltextIndexMetadata, FulltextTermRecord,
-    IndexMeta, Midge, PersistedFulltextIndexState, PersistedFulltextPosting, Query, STATE_VERSION,
+    IndexMeta, Midge, PersistedFulltextIndexState, PersistedFulltextPosting, Query,
 };
 use cassie_core::types::numeric::usize_to_f64;
 
@@ -89,7 +89,7 @@ impl Midge {
             ));
         }
         let metadata = FulltextIndexMetadata {
-            version: STATE_VERSION,
+            version: FulltextIndexMetadata::version_for_analyzer(&state.analyzer),
             built_generation: state.built_generation,
             total_documents: state.total_documents,
             documents_with_text: state.documents_with_text,
@@ -157,6 +157,16 @@ impl Midge {
             .ok_or_else(|| CassieError::Execution("fulltext fallback:missing-index".to_string()))?;
         let (relation_id, index_id) = Self::fulltext_storage_ids(&index)?;
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let key = Self::fulltext_index_key(relation_id, index_id);
+        let raw = tx
+            .get(&key)
+            .map_err(CassieError::from)?
+            .ok_or_else(|| CassieError::Execution("fulltext fallback:missing-index".to_string()))?;
+        if !codec::decode_metadata(&raw)?.has_current_version() {
+            return Err(CassieError::Execution(
+                "fulltext fallback:stale-generation".to_string(),
+            ));
+        }
         Self::fulltext_index_terms_in_tx(&tx, relation_id, index_id, term_prefix, limit)
     }
 }

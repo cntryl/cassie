@@ -184,6 +184,61 @@ class RbacPhaseTests(unittest.TestCase):
             rbac_phases.counter_delta(before, {key: value for key, value in after.items()
                                                if key != "worker_observations"})
 
+    def test_should_reject_missing_wire_cycle_completion(self):
+        # Arrange
+        cycles = {"simple": {
+            "started": 2, "completed": 1, "incomplete": 1,
+            "decode_to_worker_return_ns": 10, "worker_return_to_delivery_ns": 2,
+            "delivery_to_ready_write_ns": 1, "ready_write_to_flush_ns": 3,
+            "decode_to_ready_flush_ns": 16, "frontend_buffered_reads": 0,
+            "frontend_buffered_elapsed_ns": 0, "frontend_pending_reads": 0,
+            "frontend_pending_elapsed_ns": 0,
+        }}
+
+        # Act
+        with self.assertRaises(rbac_phases.CounterFault) as fault:
+            rbac_phases.validate_wire_cycles(cycles, "simple", 2)
+
+        # Assert
+        self.assertIn("wire cycle completion", str(fault.exception))
+
+    def test_should_accept_nested_frontend_waits_in_prepared_cycles(self):
+        # Arrange
+        cycles = {"prepared": {
+            "started": 2, "completed": 2, "incomplete": 0,
+            "decode_to_worker_return_ns": 100, "worker_return_to_delivery_ns": 13,
+            "delivery_to_ready_write_ns": 8, "ready_write_to_flush_ns": 6,
+            "decode_to_ready_flush_ns": 127, "frontend_buffered_reads": 11,
+            "frontend_buffered_elapsed_ns": 7, "frontend_pending_reads": 1,
+            "frontend_pending_elapsed_ns": 3,
+        }}
+
+        # Act
+        validated = rbac_phases.validate_wire_cycles(cycles, "prepared", 2)
+
+        # Assert
+        self.assertIsNone(validated)
+
+    def test_should_read_wire_counters_after_the_final_flush_is_published(self):
+        def current(completed):
+            raw = self.counters({})
+            empty = dict.fromkeys(rbac_phases.WIRE_FIELDS, 0)
+            raw["pgwire"]["wire_cycle_observations"] = {
+                "simple": empty,
+                "prepared": {**empty, "started": 2, "completed": completed},
+            }
+            return raw
+
+        # Arrange
+        metrics = Mock(side_effect=[current(1), current(2)])
+
+        # Act
+        observed = rbac_phases.settled_wire_snapshot(metrics, ("prepared", 2))
+
+        # Assert
+        self.assertEqual(metrics.call_count, 2)
+        self.assertEqual(observed["wire_cycle_observations"]["prepared"]["completed"], 2)
+
     @staticmethod
     def counters(messages, started=None, *, completed=None, errors=None, join_failed=None):
         started = started or {}

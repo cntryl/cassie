@@ -91,6 +91,25 @@ the complete ordered rows and independent expected rows, and any mismatch or
 SQL error for each arm. This correctness check has its own command and receipt.
 The standard PostgreSQL 19 decision still uses its existing 14 queries.
 
+### RBAC wire-cycle diagnostic
+
+The existing **Verify PostgreSQL parity** workflow option `rbac_phases` compares
+the 194-row reverse permission query and a one-row indexed lookup using the
+same verified simple and reused prepared requests. The benchmark-observation
+image brackets each warmed batch with process-wide pgwire snapshots. It checks
+the protocol message shape and requires one complete decoded Query or Bind
+cycle per verified reply.
+
+`rbac-phases.json` retains the raw cycle counters and means per checked request.
+The four adjacent intervals cover decode to dispatcher worker return, worker
+return to result delivery return, delivery return to the ReadyForQuery write,
+and that write through successful flush. Follow-on frontend reads count ready
+first polls separately from waits that yielded. They use the bounded frontend
+reader and include any response flush before the tag wait. Those intervals and
+the existing worker observations sit inside the cycle, so report them
+separately from the four adjacent intervals. The recorder stores no SQL or row
+values. The regular parity run uses the existing non-observation image.
+
 ### Plan cache under projection commits
 
 ```sh

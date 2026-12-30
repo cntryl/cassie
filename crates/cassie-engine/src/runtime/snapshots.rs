@@ -62,6 +62,8 @@ pub struct PgwireSnapshot {
     pub worker_observations: BTreeMap<String, super::PgwireWorkerTotals>,
     #[cfg(feature = "replay-benchmark-observation")]
     pub query_worker_admission: super::PgwireQueryAdmissionTotals,
+    #[cfg(feature = "replay-benchmark-observation")]
+    pub wire_cycle_observations: super::PgwireCycleObservations,
     pub active_sessions: u64,
     pub sessions_started_total: u64,
     pub sessions_finished_total: u64,

@@ -24,6 +24,8 @@ async fn fail_frontend_message(
     session: &CassieSession,
     error: &PgWireError,
 ) -> ConnectionStep {
+    #[cfg(feature = "replay-benchmark-observation")]
+    super::super::wire_cycle::abandon(&mut state.wire_cycle, runtime);
     let operation = session.with_new_wire_operation();
     super::super::transactions::capture_protocol_owner(&operation).await;
     super::super::transactions::fail_owned_query(runtime, state, &operation).await;
@@ -152,13 +154,13 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     session: &CassieSession,
 ) -> ConnectionStep {
     let trace_parent = state.pending_trace_parent.take();
-    let Some(message) = admission
-        .read_started(read_accounted_frontend_message(
-            reader,
-            &state.portal_memory_controls,
-        ))
-        .await
-    else {
+    let read = admission.read_started(read_accounted_frontend_message(
+        reader,
+        &state.portal_memory_controls,
+    ));
+    #[cfg(feature = "replay-benchmark-observation")]
+    let read = super::super::wire_cycle::observe_frontend(&mut state.wire_cycle, read);
+    let Some(message) = read.await else {
         return ConnectionStep::Break;
     };
     let (message, body_memory) = match message {
@@ -170,6 +172,14 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 .await;
         }
     };
+    #[cfg(feature = "replay-benchmark-observation")]
+    if matches!(&message, FrontendMessage::Bind { .. }) {
+        super::super::wire_cycle::begin(
+            &mut state.wire_cycle,
+            runtime,
+            crate::runtime::PgwireCycleProtocol::Prepared,
+        );
+    }
     if admission.refused() && !matches!(message, FrontendMessage::Sync) {
         return ConnectionStep::Break;
     }
@@ -230,6 +240,8 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
         Ok(DispatchOutcome::Continue) => ConnectionStep::Continue(HandshakeState::Ready),
         Ok(DispatchOutcome::Break) => ConnectionStep::Break,
         Err(error) => {
+            #[cfg(feature = "replay-benchmark-observation")]
+            super::super::wire_cycle::abandon(&mut state.wire_cycle, runtime);
             if let Some((failure, boundary)) = failure {
                 failure.emit(session, boundary, error.pg_error.as_ref());
             }

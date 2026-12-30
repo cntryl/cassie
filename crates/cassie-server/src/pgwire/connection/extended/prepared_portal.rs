@@ -65,6 +65,8 @@ pub(super) async fn execute_prepared_portal(
         controls,
         worker,
     } = run_prepared_portal(&cassie, state, session, request, observation.as_ref()).await?;
+    #[cfg(feature = "replay-benchmark-observation")]
+    super::super::wire_cycle::worker_returned(&mut state.wire_cycle);
     let result = match output {
         sorted_portal::Output::Fitted(result) => {
             session.statement_completed(result.affected_rows());
@@ -124,6 +126,8 @@ pub(super) async fn execute_prepared_portal(
         },
     )
     .await?;
+    #[cfg(feature = "replay-benchmark-observation")]
+    super::super::wire_cycle::delivery_returned(&mut state.wire_cycle);
     if let Some(observation) = observation {
         observation.record_fitted(worker, controls.as_ref().zip(rows));
     }

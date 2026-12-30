@@ -27,6 +27,7 @@ mod replay_mode;
 mod replay_read_ownership;
 #[path = "bench_diagnostics/scaling_fixtures.rs"]
 mod scaling_fixtures;
+use scaling_fixtures::workloads;
 #[path = "bench_diagnostics/relations/semantics.rs"]
 mod semantics;
 #[path = "bench_diagnostics/time_series_mixed_artifacts.rs"]

@@ -66,70 +66,42 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::workloads::pgwire_listener::{PgwireClientConfig, PgwireListener};
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
-use cassie::shutdown::Shutdown;
 use cassie_runtime::CassieError;
 use serde::Serialize;
-use tokio_postgres::NoTls;
 
 pub struct PgwireFixture {
-    pub port: u16,
-    shutdown: Arc<Shutdown>,
-    server: tokio::task::JoinHandle<Result<(), CassieError>>,
+    server: PgwireListener,
+    client_config: PgwireClientConfig,
 }
 
 impl PgwireFixture {
-    /// Starts a PostgreSQL listener for the supplied benchmark database.
+    /// Starts an authenticated PostgreSQL listener for the supplied benchmark database.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the listener cannot bind or does not become ready.
-    pub async fn start(cassie: Arc<Cassie>) -> Self {
+    /// Returns the listener bind, server startup, or initial handshake error.
+    pub async fn start(
+        cassie: Arc<Cassie>,
+        config: &CassieRuntimeConfig,
+    ) -> Result<Self, CassieError> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("bind pgwire fixture listener");
-        let address = listener.local_addr().expect("pgwire fixture address");
-        let port = address.port();
-        let shutdown = Arc::new(Shutdown::new());
-        let config = CassieRuntimeConfig::from_env().expect("pgwire runtime configuration");
-        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
-            listener,
-            cassie,
-            config,
-            Arc::clone(&shutdown),
-        ));
-        let fixture = Self {
-            port,
-            shutdown,
+            .map_err(|error| {
+                CassieError::Execution(format!("bind product pgwire listener: {error}"))
+            })?;
+        let (server, client, connection) = PgwireListener::start(listener, cassie, config).await?;
+        drop(client);
+        connection.await.map_err(|error| {
+            CassieError::Execution(format!("product pgwire handshake task: {error}"))
+        })?;
+        let client_config = PgwireClientConfig::new(server.port(), config);
+        Ok(Self {
             server,
-        };
-        fixture.wait_ready().await;
-        fixture
-    }
-
-    async fn wait_ready(&self) {
-        let config = CassieRuntimeConfig::from_env().expect("pgwire runtime configuration");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let mut client = tokio_postgres::Config::new();
-            client
-                .host("127.0.0.1")
-                .port(self.port)
-                .user("root")
-                .dbname(&config.database);
-            if !config.password.is_empty() {
-                client.password(&config.password);
-            }
-            if client.connect(NoTls).await.is_ok() {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "pgwire fixture did not become ready"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+            client_config,
+        })
     }
 
     /// Opens reader connections and prepares the supplied statement on each one.
@@ -146,27 +118,13 @@ impl PgwireFixture {
         tokio::task::JoinHandle<()>,
         tokio_postgres::Statement,
     )> {
-        let config = CassieRuntimeConfig::from_env().expect("pgwire runtime configuration");
         let mut clients = Vec::with_capacity(count);
         for _ in 0..count {
-            let mut client_config = tokio_postgres::Config::new();
-            client_config
-                .host("127.0.0.1")
-                .port(self.port)
-                .user("root")
-                .dbname(&config.database);
-            if !config.password.is_empty() {
-                client_config.password(&config.password);
-            }
-            let (client, connection) = client_config
-                .connect(NoTls)
+            let (client, connection) = self
+                .client_config
+                .connect()
                 .await
                 .expect("connect prepared pgwire reader");
-            let connection = tokio::spawn(async move {
-                connection
-                    .await
-                    .expect("prepared pgwire connection remains healthy");
-            });
             let statement = client.prepare(sql).await.expect("prepare pgwire reader");
             clients.push((client, connection, statement));
         }
@@ -178,13 +136,11 @@ impl PgwireFixture {
     /// # Panics
     ///
     /// Panics if the server fails or does not stop within the timeout.
-    pub async fn shutdown(self) {
-        self.shutdown.request();
-        tokio::time::timeout(Duration::from_secs(2), self.server)
+    pub async fn shutdown(mut self) {
+        self.server
+            .shutdown()
             .await
-            .expect("pgwire server shuts down")
-            .expect("pgwire server task")
-            .expect("pgwire server result");
+            .expect("stop product pgwire listener");
     }
 }
 

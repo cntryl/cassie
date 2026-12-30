@@ -372,3 +372,36 @@ fn should_count_each_password_sample_once_when_frames_overlap_or_are_missing() {
     assert_eq!(counts.unresolved, 13);
     assert_eq!(counts.total(), 28);
 }
+
+/// Refs #1350
+#[test]
+fn should_start_product_pgwire_from_the_default_password() {
+    use crate::product_mixed::PgwireFixture;
+
+    // Arrange
+    let runtime = super::workloads::runtime();
+    let incoming = CassieRuntimeConfig::default();
+    assert_eq!(incoming.password, "");
+    let config = super::workloads::resolve_tier4_fixture_config(incoming);
+    let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("create product fixture");
+    cassie.startup().expect("start product fixture");
+
+    runtime.block_on(async {
+        // Act
+        let fixture = PgwireFixture::start(Arc::new(cassie), &config)
+            .await
+            .expect("authenticate product fixture");
+        let mut readers = fixture.prepared_clients("SELECT 1::INT", 1).await;
+        let (reader, driver, statement) = readers.pop().expect("prepared reader");
+        let answer = reader
+            .query_one(&statement, &[])
+            .await
+            .expect("read fixture");
+
+        // Assert
+        assert_eq!(answer.get::<_, i32>(0), 1);
+        drop(reader);
+        driver.await.expect("join product reader");
+        fixture.shutdown().await;
+    });
+}

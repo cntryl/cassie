@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
+use cassie::runtime::PgwireSnapshot;
+#[cfg(feature = "replay-benchmark-observation")]
 use cassie::runtime::PgwireWorkerTotals;
 use futures_util::future::join_all;
 use serde_json::json;
@@ -23,6 +25,7 @@ fn process_cpu_ns() -> u128 {
     u128::try_from(time.tv_sec).unwrap() * 1_000_000_000 + u128::try_from(time.tv_nsec).unwrap()
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
 fn auth_worker(cassie: &Cassie) -> PgwireWorkerTotals {
     cassie
         .runtime()
@@ -92,6 +95,7 @@ fn sample_cpu(report: &pprof::Report) -> LoginSamples {
     counts
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
 fn verify_workers(
     cassie: &Cassie,
     before: &PgwireWorkerTotals,
@@ -107,6 +111,35 @@ fn verify_workers(
         "dispatch_to_start_ns": after.dispatch_to_start_elapsed_ns - before.dispatch_to_start_elapsed_ns,
         "operation_ns": after.operation_elapsed_ns - before.operation_elapsed_ns,
         "cleanup_ns": after.cleanup_elapsed_ns - before.cleanup_elapsed_ns,
+    })
+}
+
+fn verify_worker_boundary(
+    before: &PgwireSnapshot,
+    after: &PgwireSnapshot,
+    completed: u64,
+) -> serde_json::Value {
+    let count = |totals: &std::collections::BTreeMap<String, u64>| {
+        totals.get("pgwire_auth").copied().unwrap_or_default()
+    };
+    let started = count(&after.blocking_started_total) - count(&before.blocking_started_total);
+    let finished = count(&after.blocking_completed_total) - count(&before.blocking_completed_total);
+    assert_eq!(started, completed);
+    assert_eq!(finished, completed);
+    assert_eq!(
+        count(&after.blocking_error_total),
+        count(&before.blocking_error_total)
+    );
+    assert_eq!(
+        count(&after.blocking_join_failed_total),
+        count(&before.blocking_join_failed_total)
+    );
+    json!({
+        "started": started,
+        "completed": finished,
+        "sum_of_worker_boundary_wall_ms": count(&after.blocking_elapsed_ms_total)
+            .checked_sub(count(&before.blocking_elapsed_ms_total))
+            .expect("worker boundary elapsed counter must not regress"),
     })
 }
 
@@ -133,6 +166,7 @@ async fn measure(clients: usize, repeat: usize, profile: bool) {
     tokio::time::timeout(DEADLINE, exchange(&client))
         .await
         .expect("warm connection");
+    #[cfg(feature = "replay-benchmark-observation")]
     let before = auth_worker(&cassie);
     let pgwire_before = cassie.runtime().snapshot().pgwire;
     let guard = profile.then(|| {
@@ -163,16 +197,21 @@ async fn measure(clients: usize, repeat: usize, profile: bool) {
         .expect("server task")
         .expect("stop listener");
     let completed = logins.iter().map(Vec::len).sum::<usize>();
-    let workers = verify_workers(&cassie, &before, u64::try_from(completed).unwrap());
+    let completed_u64 = u64::try_from(completed).unwrap();
+    #[cfg(feature = "replay-benchmark-observation")]
+    let workers = verify_workers(&cassie, &before, completed_u64);
+    #[cfg(not(feature = "replay-benchmark-observation"))]
+    let workers = serde_json::Value::Null;
     let pgwire = cassie.runtime().snapshot().pgwire;
+    let worker_boundary = verify_worker_boundary(&pgwire_before, &pgwire, completed_u64);
     assert_eq!(
         pgwire.auth_ok_total - pgwire_before.auth_ok_total,
-        u64::try_from(completed).unwrap()
+        completed_u64
     );
     assert_eq!(pgwire.auth_failed_total, 0);
     assert_eq!(
         pgwire.extended_queries_total - pgwire_before.extended_queries_total,
-        u64::try_from(completed).unwrap()
+        completed_u64
     );
     assert_eq!(pgwire.active_sessions, 0);
     assert_eq!(pgwire.active_password_auth_workers, 0);
@@ -191,6 +230,7 @@ async fn measure(clients: usize, repeat: usize, profile: bool) {
         "wall_ns": wall_ns,
         "process_cpu_ns": process_ns,
         "pgwire_auth": workers,
+        "pgwire_auth_boundary": worker_boundary,
         "exchanges": logins,
         "profiled": profile,
     });
@@ -243,6 +283,7 @@ pub(super) fn run() {
             "storage": "memory",
             "protocol": "pgwire_extended",
             "cpu_scope": "client_and_server",
+            "worker_observations_enabled": cfg!(feature = "replay-benchmark-observation"),
             "warmups": 1,
             "user_attempts_per_minute": CassieRuntimeConfig::default().auth_user_attempts_per_minute,
             "ip_attempts_per_minute": CassieRuntimeConfig::default().auth_ip_attempts_per_minute,

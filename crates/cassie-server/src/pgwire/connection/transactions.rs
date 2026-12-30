@@ -261,6 +261,8 @@ pub(super) async fn finish_query(
         failed = result.err();
     }
     if let Some(error) = failed {
+        #[cfg(feature = "replay-benchmark-observation")]
+        super::wire_cycle::abandon(&mut state.wire_cycle, runtime);
         fail_owned_transaction(session).await;
         write_commit_error(write_half, trace, &error).await?;
     } else {
@@ -273,7 +275,11 @@ pub(super) async fn finish_query(
         &mut state.parameter_statuses,
     )
     .await?;
-    super::write_ready_for_query(write_half, session).await
+    #[cfg(feature = "replay-benchmark-observation")]
+    let result = super::wire_cycle::write_ready(write_half, session, state, runtime).await;
+    #[cfg(not(feature = "replay-benchmark-observation"))]
+    let result = super::write_ready_for_query(write_half, session).await;
+    result
 }
 
 #[derive(Debug, Default)]

@@ -88,6 +88,9 @@ mod transactions;
 mod transport;
 #[path = "connection/transport_close.rs"]
 mod transport_close;
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "connection/wire_cycle.rs"]
+mod wire_cycle;
 pub(crate) mod worker_lease;
 #[path = "connection/writers.rs"]
 mod writers;
@@ -337,6 +340,8 @@ async fn dispatch_session(
     ))
     .await
     {}
+    #[cfg(feature = "replay-benchmark-observation")]
+    wire_cycle::abandon(&mut state.wire_cycle, cassie.runtime());
     // Rolls back an open transaction, so that nobody who waits for it waits for this client.
     state.cleanup_pgwire_objects(cassie.runtime());
     drop(state);
@@ -702,13 +707,14 @@ async fn handle_ready(
     state: &mut SessionState,
     awaiting_sync: &mut bool,
 ) -> ConnectionStep {
-    let next = admission
-        .read(idle_timeout::wait_for_next_message(
-            reader,
-            write_half,
-            state.session.as_ref(),
-        ))
-        .await;
+    let read = admission.read(idle_timeout::wait_for_next_message(
+        reader,
+        write_half,
+        state.session.as_ref(),
+    ));
+    #[cfg(feature = "replay-benchmark-observation")]
+    let read = wire_cycle::observe_frontend(&mut state.wire_cycle, read);
+    let next = read.await;
     let next_tag = match next {
         Some(idle_timeout::IdleWait::Tag(tag)) => tag,
         Some(idle_timeout::IdleWait::TimedOut(kind)) => {
@@ -897,6 +903,8 @@ async fn write_simple_query_error(
     session: &CassieSession,
     error: PgWireError,
 ) -> ConnectionStep {
+    #[cfg(feature = "replay-benchmark-observation")]
+    wire_cycle::abandon(&mut state.wire_cycle, runtime);
     let operation = session.with_new_wire_operation();
     transactions::capture_protocol_owner(&operation).await;
     transactions::fail_owned_query(runtime, state, &operation).await;

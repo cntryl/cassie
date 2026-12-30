@@ -65,7 +65,7 @@ use super::state::{DescribeTarget, FrontendMessage, HandshakeError, HandshakeSta
 use super::writers::{
     append_row_description_frame, write_bind_complete, write_close_complete,
     write_empty_query_response, write_error_response, write_no_data, write_parameter_description,
-    write_parse_complete, write_ready_for_query,
+    write_parse_complete,
 };
 use super::{ConnectionStep, PgwireReader};
 use crate::app::Cassie;
@@ -235,6 +235,8 @@ pub(super) async fn handle_sync(
             ))
             .await;
         if let Err(error) = committed {
+            #[cfg(feature = "replay-benchmark-observation")]
+            super::wire_cycle::abandon(&mut state.wire_cycle, runtime);
             super::transactions::fail_owned_transaction(session).await;
             super::transactions::write_commit_error(write_half, trace, &error)
                 .await
@@ -248,7 +250,14 @@ pub(super) async fn handle_sync(
     }
     super::transactions::clear_owned_idle_portals(runtime, state, session);
     state.extended_cycle = super::transactions::ExtendedCycle::default();
-    let _ = write_sync_ready(write_half, state, session).await;
+    let _ = write_sync_ready(
+        write_half,
+        state,
+        session,
+        #[cfg(feature = "replay-benchmark-observation")]
+        runtime,
+    )
+    .await;
     Ok(())
 }
 
@@ -257,6 +266,7 @@ async fn write_sync_ready(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
+    #[cfg(feature = "replay-benchmark-observation")] runtime: &RuntimeState,
 ) -> io::Result<()> {
     super::writers::write_changed_parameter_statuses(
         write_half,
@@ -264,7 +274,11 @@ async fn write_sync_ready(
         &mut state.parameter_statuses,
     )
     .await?;
-    write_ready_for_query(write_half, session).await
+    #[cfg(feature = "replay-benchmark-observation")]
+    let result = super::wire_cycle::write_ready(write_half, session, state, runtime).await;
+    #[cfg(not(feature = "replay-benchmark-observation"))]
+    let result = super::write_ready_for_query(write_half, session).await;
+    result
 }
 
 fn session_vector_oid(cassie: &Cassie, session: &CassieSession) -> Option<i32> {

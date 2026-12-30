@@ -85,6 +85,12 @@ pub(super) async fn handle_simple_query(
             .await;
         }
     };
+    #[cfg(feature = "replay-benchmark-observation")]
+    super::wire_cycle::begin(
+        &mut state.wire_cycle,
+        runtime,
+        crate::runtime::PgwireCycleProtocol::Simple,
+    );
     if admission.refused() {
         return ConnectionStep::Break;
     }
@@ -128,6 +134,8 @@ pub(super) async fn handle_simple_query(
     ))
     .await
     {
+        #[cfg(feature = "replay-benchmark-observation")]
+        super::wire_cycle::abandon(&mut state.wire_cycle, runtime);
         return step;
     }
 

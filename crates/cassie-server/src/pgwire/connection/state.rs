@@ -147,6 +147,8 @@ pub(super) struct SessionState {
     pub(super) invalidate_portals_on_sync: bool,
     pub(super) portal_invalidation_owner: Option<crate::app::FailureAuthority>,
     pub(super) extended_cycle: super::transactions::ExtendedCycle,
+    #[cfg(feature = "replay-benchmark-observation")]
+    pub(super) wire_cycle: Option<super::wire_cycle::Cycle>,
     pub(super) pending_trace_parent: Option<RemoteParent>,
     pub(super) commit_trace: super::statement_trace::CommitTrace,
 }
@@ -208,6 +210,8 @@ impl SessionState {
             invalidate_portals_on_sync: false,
             portal_invalidation_owner: None,
             extended_cycle: super::transactions::ExtendedCycle::default(),
+            #[cfg(feature = "replay-benchmark-observation")]
+            wire_cycle: None,
             pending_trace_parent: None,
             commit_trace: super::statement_trace::CommitTrace::default(),
         }

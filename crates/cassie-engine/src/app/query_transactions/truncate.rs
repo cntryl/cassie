@@ -64,9 +64,12 @@ impl TruncateFence {
         Ok(())
     }
 
-    pub(super) fn refresh_catalog(cassie: &Cassie, overlay: &StorageOverlay) {
+    pub(super) fn refresh_catalog(cassie: &Cassie, database: &str, overlay: &StorageOverlay) {
         for id in overlay.truncated_relations() {
-            if let Some(collection) = cassie.publication_catalog.collection_name_by_storage_id(id) {
+            if let Some(collection) = cassie
+                .publication_catalog
+                .collection_name_by_storage_id_in_database(id, database, &cassie.default_database)
+            {
                 cassie.refresh_committed_truncate_projection_metadata(&collection);
             }
         }
@@ -74,11 +77,13 @@ impl TruncateFence {
 }
 
 impl Cassie {
-    /// Publishes the reset hash counts while the acknowledged truncate still
-    /// owns its collection gate.
+    /// Retires the planner hint and publishes reset hash counts while the
+    /// acknowledged truncate still owns its collection gate.
     pub(crate) fn refresh_committed_truncate_projection_metadata(&self, collection: &str) {
         let _fresh = crate::app::StatementReadScope::enter(None);
         let collection = self.midge.canonical_collection_name(collection);
+        self.publication_catalog
+            .clear_cardinality_stats(&collection);
         match self.midge.projection_metadata(&collection) {
             Ok(Some(metadata)) => self
                 .publication_catalog

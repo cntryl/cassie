@@ -64,6 +64,7 @@ pub use access::relation_readable;
 pub(crate) use access::{require_table_read, session_is_unprivileged};
 mod cache;
 mod copy_csv;
+mod copy_statistics;
 #[doc(hidden)]
 pub use cassie_catalog::catalog::copy_decode;
 #[doc(hidden)]

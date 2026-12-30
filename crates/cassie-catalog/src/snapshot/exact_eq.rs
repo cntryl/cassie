@@ -33,6 +33,7 @@ scalar_eq!(
     u16,
     u32,
     u64,
+    i128,
     i32,
     i64,
     usize,

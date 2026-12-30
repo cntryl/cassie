@@ -434,9 +434,11 @@ fn publish_selected_groups(
         .apply_document_write_batch_with_options(&meta.output_collection, operations, &options)
         .map_err(QueryError::from)?;
     cassie.catalog.register_rollup(updated);
-    cassie
-        .catalog
-        .adjust_row_cardinality(&meta.output_collection, report.row_delta);
+    cassie.catalog.adjust_committed_row_cardinality(
+        &meta.output_collection,
+        report.collection_generation,
+        report.row_delta,
+    );
     cassie.runtime.record_rollup_refresh(meta.name.clone());
     Ok(Attempt::Refreshed(group_snapshots))
 }

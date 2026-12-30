@@ -29,6 +29,7 @@ mod copy_retry;
 pub mod copy_retry_test_hooks;
 pub use options::DocumentWriteBatchOptions;
 pub use ordered_scan::OrderedRowScanRequest;
+use report::stamp_copy_family;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 
 #[path = "documents/prepare.rs"]
@@ -383,6 +384,7 @@ impl Midge {
             }
 
             let (family, publication) = self.data_epoch_publication(&database)?;
+            let copy_family = copy_controls.map(|_| family);
             let epoch_write = publication.lock_data_epoch_write()?;
             // Commits that write no rows can still get between this
             // transaction and its commit. One that did is kept out next time.
@@ -413,7 +415,7 @@ impl Midge {
             }
 
             match self.finish_document_write_batches(options, tx, prepared, epoch_write) {
-                Ok(reports) => return Ok(reports),
+                Ok(reports) => return Ok(stamp_copy_family(reports, copy_family)),
                 Err(error) if options.replay.is_some() => return Err(error),
                 Err(error) => {
                     copy_retry.record_failure(&error)?;

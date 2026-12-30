@@ -306,7 +306,7 @@ impl Cassie {
                 // it in the session's database with any row writes (#1920).
                 commit(None, Some(&storage_overlay).filter(|o| o.has_changes()))
             }?;
-            truncate::TruncateFence::refresh_catalog(self, &storage_overlay);
+            truncate::TruncateFence::refresh_catalog(self, &database, &storage_overlay);
             Ok(committed)
         };
         let committed = self
@@ -325,7 +325,7 @@ impl Cassie {
             publication.retire();
         }
         self.finish_staged_write_batches(committed, Some(controls));
-        self.mark_truncated_sources_stale(&storage_overlay);
+        self.mark_truncated_sources_stale(&database, &storage_overlay);
         Ok(())
     }
 
@@ -341,9 +341,16 @@ impl Cassie {
     }
 
     /// The rows are committed here, so a failure cannot fail COMMIT.
-    fn mark_truncated_sources_stale(&self, overlay: &cassie_storage::adapter::StorageOverlay) {
+    fn mark_truncated_sources_stale(
+        &self,
+        database: &str,
+        overlay: &cassie_storage::adapter::StorageOverlay,
+    ) {
         for id in overlay.truncated_relations() {
-            let Some(table) = self.publication_catalog.collection_name_by_storage_id(id) else {
+            let Some(table) = self
+                .publication_catalog
+                .collection_name_by_storage_id_in_database(id, database, &self.default_database)
+            else {
                 continue;
             };
             if let Err(error) = crate::executor::mark_truncated_source_stale(self, &table) {

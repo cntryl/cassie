@@ -36,6 +36,7 @@ copy_heap!(
     u16,
     u32,
     u64,
+    i128,
     i64,
     usize,
     f32,

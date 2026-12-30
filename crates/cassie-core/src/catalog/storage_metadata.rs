@@ -95,6 +95,10 @@ pub struct CollectionCardinalityStats {
     #[serde(default)]
     pub built_generation: u64,
     pub row_count: u64,
+    /// Count beyond the planner's display bounds while receipts are out of order.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub row_count_carry: i128,
     pub hydrated: bool,
     #[serde(default)]
     pub indexes: std::collections::BTreeMap<String, IndexCardinalityStats>,
@@ -169,6 +173,16 @@ pub struct FieldHeavyHitter {
 }
 
 impl CollectionCardinalityStats {
+    /// Applies a row delta while preserving a temporary deficit from late receipts.
+    #[doc(hidden)]
+    pub fn apply_row_delta(&mut self, delta: i64) {
+        let live = i128::from(self.row_count)
+            .saturating_add(self.row_count_carry)
+            .saturating_add(i128::from(delta));
+        self.row_count = u64::try_from(live).unwrap_or(if live < 0 { 0 } else { u64::MAX });
+        self.row_count_carry = live - i128::from(self.row_count);
+    }
+
     #[must_use]
     pub fn index_key(kind: &IndexKind, name: &str) -> String {
         let kind = match kind {

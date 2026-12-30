@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 const MAX_ROLLUP_CHANGE_REPORT_BYTES: usize = 64 * 1024;
 const PROJECTED_ENTRY_BYTES: usize = std::mem::size_of::<(String, Value)>();
@@ -150,6 +151,9 @@ pub struct DocumentWriteBatchReport {
     pub data_epoch: Option<u64>,
     /// Generation advanced by this collection's acknowledged source write.
     pub collection_generation: Option<u64>,
+    /// Native database family of the acknowledged autocommit COPY batch.
+    #[doc(hidden)]
+    pub copy_source_family: Option<u32>,
     pub rollup_changes: RollupSourceChangeReport,
     /// The owning batch was confirmed by a native local buffered commit.
     /// Staged overlays and suppressed publications never set this receipt.
@@ -167,6 +171,18 @@ impl DocumentWriteBatchReport {
             || self.stats.metadata_puts > 0
             || self.stats.metadata_deletes > 0
     }
+}
+
+pub(super) fn stamp_copy_family(
+    mut reports: BTreeMap<String, DocumentWriteBatchReport>,
+    family: Option<u32>,
+) -> BTreeMap<String, DocumentWriteBatchReport> {
+    if let Some(family) = family {
+        for report in reports.values_mut() {
+            report.copy_source_family = Some(family);
+        }
+    }
+    reports
 }
 
 #[cfg(test)]

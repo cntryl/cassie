@@ -154,7 +154,10 @@ fn delete_every_row(
             .midge
             .stage_replay_state_reset(&overlay, &collection)
             .map_err(QueryError::from)?;
-        committed_generation(cassie, storage_id)?
+        let database = working
+            .current_database()
+            .unwrap_or(&cassie.default_database);
+        committed_generation(cassie, database, storage_id)?
     };
     let mut overlay = overlay.lock();
     overlay.stage_truncate(ranges);
@@ -176,11 +179,14 @@ fn delete_every_row(
 /// (#2333). A table that the transaction created has no other writer.
 fn committed_generation(
     cassie: &Cassie,
+    database: &str,
     storage_id: Option<u64>,
 ) -> Result<Option<(String, u64)>, QueryError> {
-    let Some(published) =
-        storage_id.and_then(|id| cassie.publication_catalog.collection_name_by_storage_id(id))
-    else {
+    let Some(published) = storage_id.and_then(|id| {
+        cassie
+            .publication_catalog
+            .collection_name_by_storage_id_in_database(id, database, &cassie.default_database)
+    }) else {
         return Ok(None);
     };
     let published = cassie.midge.canonical_collection_name(&published);

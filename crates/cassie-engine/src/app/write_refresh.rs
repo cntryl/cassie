@@ -50,11 +50,7 @@ impl Cassie {
             // This incremental path has no reliable prior row count.
             return Ok(());
         };
-        if row_delta.is_positive() {
-            stats.row_count = stats.row_count.saturating_add(row_delta.unsigned_abs());
-        } else {
-            stats.row_count = stats.row_count.saturating_sub(row_delta.unsigned_abs());
-        }
+        stats.apply_row_delta(row_delta);
         stats.hydrated = true;
         stats.indexes.clear();
         stats.fields.clear();

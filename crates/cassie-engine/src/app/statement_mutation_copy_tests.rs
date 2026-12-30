@@ -165,6 +165,92 @@ fn should_acknowledge_copy_through_guarded_finishing() {
     );
 }
 
+/// Refs #2701.
+#[test]
+fn should_acknowledge_growth_copy_without_writing_planner_statistics() {
+    // Arrange
+    let (cassie, session, table) = fixture();
+    cassie.refresh_cardinality_stats(&table).expect("old hint");
+    let statement = CopyStatement {
+        table: "copy_finish".into(),
+        columns: vec![],
+        format: CopyFormat::Csv,
+        header: false,
+    };
+
+    // Act
+    let affected = cassie
+        .copy_from_csv_stdin(&session, &statement, b"2,1\n3,1\n")
+        .expect("acknowledged COPY");
+
+    // Assert
+    assert_eq!(affected, 2);
+    assert_eq!(
+        cassie
+            .catalog
+            .get_cardinality_stats(&table)
+            .map(|stats| stats.row_count),
+        Some(3)
+    );
+    assert!(cassie
+        .midge
+        .get_cardinality_stats(&table)
+        .expect("generation-fenced hint")
+        .is_none());
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_finish"),
+        vec![vec![Value::Int64(3)]]
+    );
+}
+
+/// Refs #2701.
+#[test]
+fn should_ignore_a_copy_receipt_for_a_retired_database_family() {
+    // Arrange
+    let (cassie, session, table) = fixture();
+    cassie.refresh_cardinality_stats(&table).expect("old hint");
+    cassie
+        .execute_sql(&session, "CREATE DATABASE retired_copy_source", vec![])
+        .expect("other native family");
+    let relation_id = cassie
+        .catalog
+        .collection_storage_id(&table)
+        .expect("table identity");
+    let generation = cassie
+        .midge
+        .collection_generation(&table)
+        .expect("generation");
+    let old_family = cassie
+        .midge
+        .database_family("retired_copy_source")
+        .expect("old family")
+        .id();
+    let report = cassie_storage::adapter::DocumentWriteBatchReport {
+        relation_id,
+        row_delta: 12,
+        collection_generation: Some(generation + 1),
+        copy_source_family: Some(old_family),
+        stats: crate::runtime::ProjectionWriteStats {
+            row_puts: 12,
+            ..crate::runtime::ProjectionWriteStats::default()
+        },
+        ..cassie_storage::adapter::DocumentWriteBatchReport::default()
+    };
+
+    // Act
+    cassie.finish_acknowledged_copy_report(&table, report, None);
+
+    // Assert
+    assert_eq!(
+        cassie
+            .catalog
+            .get_cardinality_stats(&table)
+            .map(|stats| stats.row_count),
+        Some(1)
+    );
+    assert_eq!(cassie.metrics()["cardinality"]["copy_refresh_submitted"], 0);
+}
+
 fn owner_snapshot(cassie: &Cassie, table: &str) -> serde_json::Value {
     serde_json::json!({
         "hint": cassie.catalog.get_cardinality_stats(table),

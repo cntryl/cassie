@@ -82,6 +82,7 @@ pub struct Cassie {
     pub(super) feedback_pending: Arc<Mutex<super::feedback_pending::PendingFeedback>>,
     pub(super) feedback_reconciliation_required: Arc<AtomicBool>,
     pub(super) projection_hash_repair: Arc<super::projection_hash_repair::ProjectionHashRepair>,
+    pub(super) copy_statistics: Arc<super::copy_statistics::CopyStatistics>,
     pub(super) normalized_vector_cache:
         Arc<Mutex<BTreeMap<NormalizedVectorCacheKey, Arc<NormalizedVectorCacheEntry>>>>,
     pub(super) query_embedding_cache: Arc<Mutex<BTreeMap<QueryEmbeddingCacheKey, Arc<Vec<f32>>>>>,

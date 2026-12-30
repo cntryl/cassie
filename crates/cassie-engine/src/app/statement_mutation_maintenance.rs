@@ -36,7 +36,7 @@ impl DeferredRollupRefresh {
 impl Cassie {
     /// Counts the rows of a committed COPY for the planner, also when the work
     /// that follows the commit is canceled.
-    pub(super) fn count_acknowledged_copy_rows(&self, committed: &CommittedWriteBatch) {
+    pub(super) fn account_acknowledged_copy_statistics(&self, committed: &CommittedWriteBatch) {
         // A known source commit has already published its epoch. This small
         // ownership check cannot be skipped by canceled ancillary controls.
         let _catalog = self.catalog_publication.read();
@@ -47,10 +47,24 @@ impl Cassie {
             .collect::<Vec<_>>();
         self.midge.with_collection_write_gates(&names, || {
             for changed in &committed.changed_collections {
-                match self.midge.current_row_schema_identity(&changed.collection) {
+                match self.midge.current_row_schema_identity_in_family(
+                    &changed.collection,
+                    changed.copy_source_family,
+                ) {
                     Ok(Some(identity)) if identity == changed.relation_id => {
-                        self.catalog
-                            .adjust_row_cardinality(&changed.collection, changed.row_delta);
+                        let refresh = self.publication_catalog.account_copy_cardinality(
+                            &changed.collection,
+                            changed.generation,
+                            changed.row_delta,
+                        );
+                        if let Some(family) = changed.copy_source_family.filter(|_| refresh) {
+                            self.copy_statistics.submit(
+                                &self.runtime,
+                                &changed.collection,
+                                identity,
+                                family,
+                            );
+                        }
                     }
                     Ok(_) => {}
                     Err(_) => self.runtime.record_cardinality_unavailable(),
@@ -78,27 +92,21 @@ impl Cassie {
             false,
             &controls.storage_request(),
             || {
-                if self.midge.current_row_schema_identity(collection)?
-                    != Some(committed.relation_id)
+                if self.midge.current_row_schema_identity_in_family(
+                    collection,
+                    committed.copy_source_family,
+                )? != Some(committed.relation_id)
                 {
                     return Ok(false);
                 }
                 // Field and index statistics keep their sampled row count,
                 // so readers that compare it with this count see them as stale.
                 if !copy_finish {
-                    self.catalog
-                        .adjust_row_cardinality(collection, committed.row_delta);
-                }
-                // A load in batches reads the table again each time it has
-                // doubled, not after each batch.
-                if copy_finish && self.catalog.has_outgrown_statistics(collection) {
-                    self.catalog.clear_cardinality_stats(collection);
-                    if self
-                        .refresh_cardinality_stats_with_controls(collection, controls)
-                        .is_err()
-                    {
-                        self.runtime.record_cardinality_unavailable();
-                    }
+                    self.publication_catalog.adjust_committed_row_cardinality(
+                        collection,
+                        committed.generation,
+                        committed.row_delta,
+                    );
                 }
                 let maintenance = if replayable_local_buffered {
                     self.midge.refresh_replayable_sql_maintenance_after_commit(

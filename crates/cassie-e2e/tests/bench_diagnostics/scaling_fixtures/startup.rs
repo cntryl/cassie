@@ -90,6 +90,7 @@ fn should_reopen_startup_cardinality_from_distinct_native_keys() {
         persisted,
         CollectionCardinalityStats {
             built_generation: generation,
+            row_count_carry: 0,
             row_count: 2,
             hydrated: true,
             indexes: std::collections::BTreeMap::new(),

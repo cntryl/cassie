@@ -168,6 +168,11 @@ pub struct CardinalitySnapshot {
     pub writes: u64,
     pub rebuilds: u64,
     pub unavailable: u64,
+    pub copy_refresh_submitted: u64,
+    pub copy_refresh_coalesced: u64,
+    pub copy_refresh_retried: u64,
+    pub copy_refresh_refused: u64,
+    pub copy_refresh_published: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]

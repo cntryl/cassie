@@ -310,6 +310,7 @@ impl Cassie {
             feedback_pending: Arc::default(),
             feedback_reconciliation_required: Arc::new(AtomicBool::new(false)),
             projection_hash_repair: Arc::default(),
+            copy_statistics: Arc::default(),
             normalized_vector_cache: Arc::new(Mutex::new(BTreeMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(BTreeMap::new())),
             vector_search_result_cache,
@@ -414,6 +415,7 @@ impl Cassie {
         self.hydrate_runtime_feedback()?;
         self.runtime.mark_started();
         self.runtime.record_startup(started_at.elapsed());
+        self.copy_statistics.start(self);
         self.started.store(true, Ordering::SeqCst);
         self.drop_temporary_tables_at_startup();
         Ok(())
@@ -548,6 +550,7 @@ impl Cassie {
 
     pub fn shutdown(&self) {
         if self.started.swap(false, Ordering::SeqCst) {
+            self.copy_statistics.shutdown();
             // Feedback is advisory: a failed final flush leaves it to be relearned.
             let _ = self.flush_runtime_feedback();
             self.runtime.record_shutdown();

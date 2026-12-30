@@ -120,7 +120,7 @@ fn should_skip_clean_copy_probe_for_successful_transaction_controls() {
             let outside_after_commit = harness.query(&read).expect("read committed row");
 
             // Assert
-            assert!(outside_before_commit.rows().is_empty());
+            assert_eq!(outside_before_commit.rows(), &[] as &[Vec<Value>]);
             assert_eq!(outside_after_commit.rows(), &[vec![Value::Int64(value)]]);
         }
         harness.stop().await;

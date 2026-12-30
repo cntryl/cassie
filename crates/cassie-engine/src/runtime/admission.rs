@@ -18,7 +18,7 @@ pub struct PgwireQueryAdmission {
     pub(crate) controls: QueryExecutionControls,
     pub(crate) worker: PgwireWorkerAdmission,
     #[cfg(feature = "transport-test-hooks")]
-    pub(crate) observed: Option<ObservedRequest>,
+    pub(crate) observed: Option<Box<ObservedRequest>>,
 }
 
 impl PgwireQueryAdmission {

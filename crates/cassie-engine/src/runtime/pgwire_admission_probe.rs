@@ -110,7 +110,7 @@ impl AdmissionProbe {
         Ok(AdmissionCapture { probe: Some(self) })
     }
 
-    pub(crate) fn begin(&self, backend_pid: impl FnOnce() -> i32) -> Option<ObservedRequest> {
+    pub(crate) fn begin(&self, backend_pid: impl FnOnce() -> i32) -> Option<Box<ObservedRequest>> {
         if !self.armed.load(Ordering::Acquire) {
             return None;
         }
@@ -118,12 +118,12 @@ impl AdmissionProbe {
         let window = current.as_ref()?;
         let backend_pid = backend_pid();
         let index = window.pids.iter().position(|&pid| pid == backend_pid)?;
-        Some(ObservedRequest {
+        Some(Box::new(ObservedRequest {
             window: Arc::clone(window),
             index,
             admission: None,
             worker: None,
-        })
+        }))
     }
 
     fn take_window(&self) -> Option<Arc<Window>> {
@@ -196,7 +196,7 @@ impl ObservedRequest {
         self.admission = Some(sample);
     }
 
-    pub(crate) fn enter_worker(self) -> WorkerObservation {
+    pub(crate) fn enter_worker(self: Box<Self>) -> WorkerObservation {
         WorkerObservation {
             request: self,
             started: Instant::now(),
@@ -228,7 +228,7 @@ thread_local! {
 }
 
 pub(crate) struct WorkerObservation {
-    request: ObservedRequest,
+    request: Box<ObservedRequest>,
     started: Instant,
     previous: Option<FeedbackSample>,
     _thread: PhantomData<Rc<()>>,

@@ -128,7 +128,7 @@ impl Cassie {
                     &controls,
                     cancellation,
                     #[cfg(feature = "transport-test-hooks")]
-                    observed.as_mut(),
+                    observed.as_deref_mut(),
                 )
                 .await
             {

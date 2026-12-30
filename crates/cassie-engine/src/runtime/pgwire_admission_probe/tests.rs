@@ -6,6 +6,23 @@ const PIDS: [i32; 8] = [12, 16, 18, 23, 30, 42, 54, 73];
 
 /// Refs #1874
 #[test]
+fn should_keep_an_idle_observation_handle_pointer_sized() {
+    // Arrange
+    let probe = AdmissionProbe::default();
+
+    // Act
+    let observation = probe.begin(|| panic!("idle probe resolved the backend PID"));
+
+    // Assert
+    assert!(observation.is_none());
+    assert_eq!(
+        std::mem::size_of_val(&observation),
+        std::mem::size_of::<usize>()
+    );
+}
+
+/// Refs #1874
+#[test]
 fn should_record_ordinals_for_registered_backends() {
     // Arrange
     let probe = AdmissionProbe::default();
@@ -119,7 +136,7 @@ fn should_count_a_notified_retry_that_finds_no_worker() {
             let mut admission = pin!(runtime.reserve_pgwire_query_worker_observed(
                 &controls,
                 &cancellation,
-                Some(&mut watched),
+                Some(watched.as_mut()),
             ));
             let initial = poll_fn(|cx| Poll::Ready(admission.as_mut().poll(cx))).await;
             runtime.query_permit_released.notify_waiters();

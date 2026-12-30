@@ -1204,8 +1204,16 @@ from the exact read passes. An untimed pass counts successful Rust
 allocator requests on the synchronous cursor caller thread, including
 requested new sizes for successful reallocations. The benchmark binary
 forwards to the system allocator and leaves counting disarmed during
-timing. The receipt covers cursor work. Engine conversions, typed operator
-batches, and pgwire comparisons require separate evidence.
+timing. The receipt covers cursor work.
+
+The #1870 engine and pgwire follow-up runs in **Bench Tiers 1–3** with
+`tier=tier3`, `profile=full`, and `owner=tier3_system_typed_primitive` on native
+Linux ARM64. It runs after the ordinary owner and Sales counter comparison.
+The sidecar compares direct lanes and typed documents over the same committed
+Sales and accounting queries through the embedded and Simple Query clients.
+It checks every ordered result and records per-interface paired timing,
+transport and conversion counters, separate Rust allocator requests, and
+Midge scan evidence in `tier3-rowstore-transport-pairs.jsonl`.
 
 Keep Cargo target names stable. A material change to the timed operation or
 unit starts a new scenario ID and baseline. Tier 3 stays in `cassie-e2e`,

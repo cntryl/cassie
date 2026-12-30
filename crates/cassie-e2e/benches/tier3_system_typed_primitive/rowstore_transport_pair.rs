@@ -10,10 +10,6 @@ use serde_json::{json, Value};
 
 #[path = "rowstore_transport_pair/allocations.rs"]
 mod allocations;
-#[path = "../tier3_application_queries/fixture.rs"]
-mod fixture;
-#[path = "../support/fixture_dir.rs"]
-mod fixture_dir;
 #[path = "../support/pgwire_listener.rs"]
 mod pgwire_listener;
 #[path = "rowstore_transport_pair/trace.rs"]
@@ -21,11 +17,10 @@ mod trace;
 #[path = "../tier3_application_queries/wire.rs"]
 mod wire;
 
-use fixture::{Database, Query};
+use super::application_fixture::{self as fixture, Database, Query};
+use super::committed_fixture::{FIXTURES, FIXTURE_SHA256};
 use wire::Wire;
 
-const FIXTURES: &[u8] = include_bytes!("../tier3_application_queries/fixtures.json");
-const FIXTURE_SHA256: &str = "449eb8635375e972eb5441dd6a00e48678f58e836d10a1ebb6f63c262b64c228";
 const QUERY_BYTES: usize = 64 * 1024 * 1024;
 const WARM_PAIRS: usize = 4;
 const MEASURED_PAIRS: usize = 20;

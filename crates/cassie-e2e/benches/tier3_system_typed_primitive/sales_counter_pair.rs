@@ -39,7 +39,7 @@ pub(super) fn run_selected() {
     let event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
     let workflow = std::env::var("GITHUB_WORKFLOW").unwrap_or_default();
     let profile = std::env::var("BENCH_PROFILE").unwrap_or_default();
-    let selected = sales_counter_dispatch::selects(&event_name, &workflow, &profile, || {
+    let selected = sales_counter_dispatch::selects(&event_name, &workflow, &profile, None, || {
         let path = std::env::var_os("GITHUB_EVENT_PATH").expect("workflow dispatch event path");
         std::fs::read(path).expect("read workflow dispatch event")
     })

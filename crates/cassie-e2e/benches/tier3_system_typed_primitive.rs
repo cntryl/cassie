@@ -15,6 +15,8 @@ mod fixture;
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
+#[path = "tier3_system_typed_primitive/rowstore_transport_pair.rs"]
+mod rowstore_transport_pair;
 #[path = "tier3_system_typed_primitive/sales_counter_dispatch.rs"]
 mod sales_counter_dispatch;
 #[path = "tier3_system_typed_primitive/sales_counter_pair.rs"]
@@ -149,6 +151,22 @@ fn cpu_profile() {
     println!("typed_primitive_cpu_complete={complete}");
     evidence::write("cpu-profile", &[diagnostic, ready, complete]);
 }
+fn rowstore_transport_selected() -> bool {
+    if !cfg!(all(target_os = "linux", target_arch = "aarch64"))
+        || std::env::var("BENCH_OWNER").as_deref() != Ok(BENCHMARK)
+    {
+        return false;
+    }
+    let event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+    let workflow = std::env::var("GITHUB_WORKFLOW").unwrap_or_default();
+    let profile = std::env::var("BENCH_PROFILE").unwrap_or_default();
+    sales_counter_dispatch::selects(&event_name, &workflow, &profile, Some(BENCHMARK), || {
+        let path = std::env::var_os("GITHUB_EVENT_PATH").expect("workflow dispatch event path");
+        std::fs::read(path).expect("read workflow dispatch event")
+    })
+    .expect("parse workflow dispatch inputs")
+}
+
 fn main() {
     evidence::validate_failure_classification();
     match std::env::var("BENCH_TYPED_PRIMITIVE_MODE")
@@ -158,6 +176,9 @@ fn main() {
         "benchmark" => {
             benchmark();
             sales_counter_pair::run_selected();
+            if rowstore_transport_selected() {
+                rowstore_transport_pair::run();
+            }
         }
         "cpu-profile" => cpu_profile(),
         other => panic!("unsupported primitive measurement mode: {other}"),

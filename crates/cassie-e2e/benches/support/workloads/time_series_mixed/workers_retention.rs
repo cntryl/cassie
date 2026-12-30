@@ -5,11 +5,24 @@ use super::{
     RETENTION_POLICY, TABLE,
 };
 use cassie_runtime::CassieError;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub(super) struct RetentionDeadline {
+    attempted_batch: u64,
+    completed_batches: u64,
+    statement_elapsed_millis: u128,
+    enforcement_elapsed_millis: u128,
+    query_timeout_ms: u64,
+    last_observed_progress: Option<RetentionProgress>,
+}
 
 /// Retention state read from `pg_retention_policies`.
+#[derive(Serialize)]
 struct RetentionProgress {
     pending: bool,
     pending_scanned_rows: u64,
+    pending_deleted_rows: u64,
     last_deleted_rows: u64,
 }
 
@@ -19,37 +32,53 @@ struct RetentionProgress {
 /// order, so every batch that leaves the cutoff pending must advance the
 /// scanned-row counter. A batch that does not is an engine defect and aborts
 /// the run instead of looping.
-pub(super) fn enforce_retention(cassie: &Cassie, session: &CassieSession) -> MaintenanceResult {
+pub(super) fn enforce_retention(
+    cassie: &Cassie,
+    session: &CassieSession,
+) -> Result<MaintenanceResult, RetentionDeadline> {
     let started = Instant::now();
     let mut completed_batches = 0_u64;
-    let mut scanned_before = 0_u64;
+    let mut last_observed_progress = None::<RetentionProgress>;
+    let sql = format!(
+        "ENFORCE RETENTION POLICY {RETENTION_POLICY} DUE AT '{}'",
+        model::RETENTION_AT
+    );
     loop {
-        cassie
-            .execute_sql(
-                session,
-                &format!(
-                    "ENFORCE RETENTION POLICY {RETENTION_POLICY} DUE AT '{}'",
-                    model::RETENTION_AT
-                ),
-                Vec::new(),
-            )
-            .expect("execute one scheduled retention batch");
+        let statement_started = Instant::now();
+        match cassie.execute_sql(session, &sql, Vec::new()) {
+            Err(CassieError::DeadlineExceeded) => {
+                return Err(RetentionDeadline {
+                    attempted_batch: completed_batches.saturating_add(1),
+                    completed_batches,
+                    statement_elapsed_millis: statement_started.elapsed().as_millis(),
+                    enforcement_elapsed_millis: started.elapsed().as_millis(),
+                    query_timeout_ms: cassie.runtime().limits().query_timeout_ms,
+                    last_observed_progress,
+                });
+            }
+            result => {
+                result.expect("execute one scheduled retention batch");
+            }
+        }
         completed_batches = completed_batches.saturating_add(1);
         let progress = retention_progress(cassie, session);
         if !progress.pending {
-            return MaintenanceResult {
+            return Ok(MaintenanceResult {
                 name: "retention_enforcement".to_owned(),
                 elapsed: started.elapsed(),
                 completed_batches,
                 completed: true,
                 deleted_rows: progress.last_deleted_rows,
-            };
+            });
         }
         assert!(
-            progress.pending_scanned_rows > scanned_before,
+            progress.pending_scanned_rows
+                > last_observed_progress
+                    .as_ref()
+                    .map_or(0, |previous| previous.pending_scanned_rows),
             "retention batch {completed_batches} left the cutoff pending without scanning new rows"
         );
-        scanned_before = progress.pending_scanned_rows;
+        last_observed_progress = Some(progress);
     }
 }
 
@@ -68,7 +97,7 @@ fn retention_progress(cassie: &Cassie, session: &CassieSession) -> RetentionProg
 /// The catalog stores the policy under its database-qualified name.
 fn retention_progress_sql() -> String {
     format!(
-        "SELECT pending_cutoff, pending_scanned_rows, last_deleted_rows \
+        "SELECT pending_cutoff, pending_scanned_rows, pending_deleted_rows, last_deleted_rows \
          FROM pg_catalog.pg_retention_policies WHERE policy_name LIKE '%.{RETENTION_POLICY}'"
     )
 }
@@ -84,7 +113,8 @@ fn progress_from_rows(rows: &[Vec<Value>]) -> RetentionProgress {
     RetentionProgress {
         pending: !row[0].is_null(),
         pending_scanned_rows: count(&row[1]),
-        last_deleted_rows: count(&row[2]),
+        pending_deleted_rows: count(&row[2]),
+        last_deleted_rows: count(&row[3]),
     }
 }
 

@@ -60,22 +60,29 @@ the loaded machine; that is a latency observation and is open.
 ## Run command
 
 Run **Bench Product** from `main` with `metric=time-series` and `profile=full`
-for the hosted Linux ARM64 qualification. This selects only the time-series
-benchmark. A `metric=non-vector`, `profile=full` dispatch also includes the
-qualification among its other product benchmarks. The time-series benchmark
-saves the existing single-cell product results first. It then runs the three measured
-phases at 100k events and 16 devices before proceeding to 100k/1,024,
-250k/16, and 250k/1,024. Each mixed phase uses half of that cell's measured
-sustainable ingest-only rate and the registered ten-minute window. Both
-campaigns use the registered 8 GiB per-query memory budget.
+for the hosted Linux ARM64 qualification. This runs the qualification matrix
+directly. A `metric=non-vector`, `profile=full` dispatch includes the same
+matrix after the existing single-cell product benchmark. That single-cell
+benchmark starts from a pinned rate of 2,000 events per second and offers
+1,000 events per second in its mixed phase.
+
+The qualification runs three measured phases at 100k events and 16 devices
+before proceeding to 100k/1,024, 250k/16, and 250k/1,024. Each mixed phase uses
+half of that cell's measured sustainable ingest-only rate and the registered
+ten-minute window. Both campaigns use the registered 8 GiB per-query memory
+budget.
 
 The `qualification-1350` subdirectory of the time-series product artifact
 contains the separate raw phases, stress report and `qualification.json`.
 The receipt lists the phases with raw evidence and records the reason if the
 campaign stops before the next phase or cell. A timing miss stops progression
 through the matrix. A correctness failure also fails the benchmark after its
-available evidence is saved. The `all` and `smoke` choices continue through
-the existing product path.
+available evidence is saved. A scheduled retention statement that reaches
+its request deadline fails the benchmark and saves a separate receipt with
+the attempted batch, completed batches, last observed catalog progress, and
+completed phase evidence. The final oracle is absent because retention may
+have made only partial progress. The `all` and `smoke` choices continue
+through the existing product path.
 
 ### Historical workstation commands
 

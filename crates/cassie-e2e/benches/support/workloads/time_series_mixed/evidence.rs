@@ -110,13 +110,7 @@ struct RawCampaign<'a> {
     report: &'a ScenarioReport,
 }
 
-pub fn write_report(
-    host: &HostProfile,
-    fixture: &Fixture,
-    kind: RunKind,
-    report: &ScenarioReport,
-    qualification_directory: Option<&Path>,
-) -> PathBuf {
+fn evidence_directory(qualification_directory: Option<&Path>) -> PathBuf {
     let directory = qualification_directory.map_or_else(
         || {
             std::env::var_os("CASSIE_BENCH_PRODUCT_OUTPUT_DIR").map_or_else(
@@ -127,6 +121,42 @@ pub fn write_report(
         Path::to_path_buf,
     );
     std::fs::create_dir_all(&directory).expect("create raw mixed-workload evidence directory");
+    directory
+}
+
+pub fn write_retention_deadline(
+    host: &HostProfile,
+    fixture: &Fixture,
+    progress: &serde_json::Value,
+    qualification_directory: Option<&Path>,
+) -> PathBuf {
+    let directory = evidence_directory(qualification_directory);
+    let id = uuid::Uuid::new_v4();
+    let path = directory.join(format!(
+        "mixed-{}-{}devices-retention-deadline-{id}.json",
+        fixture.event_count, fixture.device_count,
+    ));
+    artifacts::write_retention_deadline_artifact(
+        &path,
+        &serde_json::json!({
+            "host": host,
+            "source_revision": std::env::var("GITHUB_SHA").ok(),
+            "seed_event_count": fixture.event_count,
+            "device_count": fixture.device_count,
+            "progress": progress,
+        }),
+    );
+    path
+}
+
+pub fn write_report(
+    host: &HostProfile,
+    fixture: &Fixture,
+    kind: RunKind,
+    report: &ScenarioReport,
+    qualification_directory: Option<&Path>,
+) -> PathBuf {
+    let directory = evidence_directory(qualification_directory);
     let id = uuid::Uuid::new_v4();
     let path = directory.join(format!(
         "{}-{}-{}devices-{id}.json",

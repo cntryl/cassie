@@ -10,8 +10,8 @@
 use super::runtime::{MixedWindow, MixedWindowResult};
 use super::{
     model, thread, Duration, Instant, MaintenanceAction, MaintenanceResult, MeasuredWindow,
-    Ordering, ProbeResult, ProbeScope, Producer, Receiver, SharedMetrics, TryRecvError,
-    WindowCounters,
+    Ordering, ProbeResult, ProbeScope, Producer, Receiver, RetentionDeadline, SharedMetrics,
+    TryRecvError, WindowCounters,
 };
 
 /// Aborts a wedged run. It is a hang guard, never a pass or fail condition.
@@ -27,8 +27,12 @@ pub(super) fn run_mixed_window(mut window: MixedWindow<'_>) -> MixedWindowResult
     let mut progress = MixedProgress::default();
     window.shared.readers_active.store(true, Ordering::Release);
 
+    let mut retention_deadline = None;
     while window.start.elapsed() < window.duration {
-        progress.advance(&window, &producer);
+        if let Err(deadline) = progress.advance(&window, &producer) {
+            retention_deadline = Some(deadline);
+            break;
+        }
         thread::sleep(Duration::from_millis(25));
     }
 
@@ -40,6 +44,7 @@ pub(super) fn run_mixed_window(mut window: MixedWindow<'_>) -> MixedWindowResult
         &producer,
         MeasuredWindow { before, after },
         measured_elapsed,
+        retention_deadline,
     );
     producer.stop();
     result
@@ -68,15 +73,19 @@ struct MixedProgress {
     refresh_receiver: Option<Receiver<MaintenanceResult>>,
     correction_receiver: Option<Receiver<u64>>,
     pending_probes: Vec<Receiver<ProbeResult>>,
-    retention_receiver: Option<Receiver<MaintenanceResult>>,
+    retention_receiver: Option<Receiver<Result<MaintenanceResult, RetentionDeadline>>>,
 }
 
 impl MixedProgress {
-    fn advance(&mut self, window: &MixedWindow<'_>, producer: &Producer) {
+    fn advance(
+        &mut self,
+        window: &MixedWindow<'_>,
+        producer: &Producer,
+    ) -> Result<(), RetentionDeadline> {
         let elapsed = window.start.elapsed();
         self.collect_refresh(window);
         self.collect_corrections(window);
-        self.collect_retention(window);
+        self.collect_retention(window)?;
         self.collect_probes(window);
         if self.refresh == Phase::Waiting && elapsed >= model::scaled(model::REFRESH_AT_SECONDS) {
             self.start_refresh(window);
@@ -89,6 +98,7 @@ impl MixedProgress {
         if elapsed >= model::scaled(model::RETENTION_AT_SECONDS) {
             self.start_retention_when_ready(window);
         }
+        Ok(())
     }
 
     fn start_refresh(&mut self, window: &MixedWindow<'_>) {
@@ -185,17 +195,18 @@ impl MixedProgress {
         }
     }
 
-    fn collect_retention(&mut self, window: &MixedWindow<'_>) {
+    fn collect_retention(&mut self, window: &MixedWindow<'_>) -> Result<(), RetentionDeadline> {
         let Some(receiver) = self.retention_receiver.as_ref() else {
-            return;
+            return Ok(());
         };
         match receiver.try_recv() {
-            Ok(result) => self.complete_retention(window, result),
+            Ok(result) => self.complete_retention(window, result?),
             Err(TryRecvError::Disconnected) => {
                 panic!("retention worker disconnected before reporting completion");
             }
             Err(TryRecvError::Empty) => {}
         }
+        Ok(())
     }
 
     fn complete_retention(&mut self, window: &MixedWindow<'_>, result: MaintenanceResult) {
@@ -244,9 +255,10 @@ impl MixedProgress {
         producer: &Producer,
         measured_work: MeasuredWindow,
         measured_elapsed: Duration,
+        mut retention_deadline: Option<RetentionDeadline>,
     ) -> MixedWindowResult {
         let hang_guard = Instant::now() + PHASE_HANG_GUARD;
-        while self.has_pending_work() {
+        while retention_deadline.is_none() && self.has_pending_work() {
             assert!(
                 Instant::now() < hang_guard,
                 "mixed phase hang guard: refresh_done={} corrections_done={} retention_done={} probes={}",
@@ -257,7 +269,10 @@ impl MixedProgress {
             );
             self.collect_refresh(window);
             self.collect_corrections(window);
-            self.collect_retention(window);
+            if let Err(deadline) = self.collect_retention(window) {
+                retention_deadline = Some(deadline);
+                break;
+            }
             self.collect_probes(window);
             if self.refresh == Phase::Waiting {
                 self.start_refresh(window);
@@ -277,6 +292,7 @@ impl MixedProgress {
             correction_events_expected: self.correction_events_expected,
             correction_events_acknowledged: self.correction_events_acknowledged,
             retention_applied: self.retention == Phase::Done,
+            retention_deadline,
             window: measured_work,
         }
     }

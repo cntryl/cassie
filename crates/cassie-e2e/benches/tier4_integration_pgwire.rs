@@ -10,6 +10,8 @@ const CANCELLATION_INVOCATIONS_PER_SAMPLE: u64 = 8;
 const MULTI_STATEMENT_INVOCATIONS_PER_SAMPLE: u64 = 64;
 const BINARY_EXTENDED_INVOCATIONS_PER_SAMPLE: u64 = 64;
 
+#[path = "tier4_integration_pgwire/mixed_admission.rs"]
+mod mixed_admission;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]
@@ -19,6 +21,15 @@ mod workloads;
 
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier4, BENCHMARK);
+    measure_single_client_cases(&mut runner);
+    let mixed = mixed_admission::declared_case();
+    if runner.is_enabled(&mixed) {
+        mixed_admission::measure(&mut runner, mixed);
+    }
+    runner.finish();
+}
+
+fn measure_single_client_cases(runner: &mut stress::CassieStressRunner) {
     let simple = declared_case("simple_query", stress::OperationUnit::Query);
     let extended = declared_case("extended_query", stress::OperationUnit::Query);
     let portal = declared_case("portal_fetch", stress::OperationUnit::Fetch);
@@ -34,7 +45,6 @@ fn main() {
         runner.is_enabled(&binary_extended),
     ];
     if !enabled.iter().any(|selected| *selected) {
-        runner.finish();
         return;
     }
 
@@ -68,34 +78,34 @@ fn main() {
     };
     if enabled[0] {
         benchmark.simple(
-            &mut runner,
+            runner,
             simple,
             simple_preflight.expect("enabled simple-query preflight"),
         );
     }
     if enabled[1] {
         benchmark.extended(
-            &mut runner,
+            runner,
             extended,
             extended_preflight.expect("enabled extended-query preflight"),
         );
     }
     if enabled[2] {
-        benchmark.portal(&mut runner, portal);
+        benchmark.portal(runner, portal);
     }
     if enabled[3] {
-        benchmark.cancellation(&mut runner, cancellation);
+        benchmark.cancellation(runner, cancellation);
     }
     if enabled[4] {
         benchmark.multi_statement(
-            &mut runner,
+            runner,
             multi_statement,
             multi_statement_preflight.expect("enabled multi-statement preflight"),
         );
     }
     if enabled[5] {
         benchmark.binary_extended(
-            &mut runner,
+            runner,
             binary_extended,
             binary_extended_preflight.expect("enabled binary-query preflight"),
         );
@@ -103,7 +113,6 @@ fn main() {
     runtime
         .block_on(context.shutdown())
         .expect("graceful pgwire benchmark shutdown");
-    runner.finish();
 }
 
 fn declared_case(workload: &str, operation_unit: stress::OperationUnit) -> stress::StressCase {

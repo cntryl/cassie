@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from psycopg.errors import QueryCanceled
 
-from tools.parity import rbac_phases
+from tools.parity import docker as parity_docker, rbac_phases
 from tools.parity.docker import Limits
 from tools.parity.perf import assess, difference, geomean, percentiles, timed, trial
 from tools.parity.workloads.model import Query, Workload
@@ -127,6 +127,63 @@ class PerfTests(unittest.TestCase):
 
 
 class RbacPhaseTests(unittest.TestCase):
+    def test_should_build_worker_observations_from_a_distinct_labeled_recipe(self):
+        original = "RUN cargo build --release --locked --bin cassie\n"
+        invocations = []
+
+        def record_build(*args, **_):
+            recipe = Path(args[2]).read_text(encoding="utf-8") if "--file" in args else None
+            invocations.append((args, recipe))
+
+        with patch.object(parity_docker, "git", side_effect=["", "rev", "", "rev"]), \
+             patch.object(parity_docker.Path, "read_text", autospec=True,
+                          side_effect=lambda path, **_: original if path == Path("Dockerfile")
+                          else path.read_bytes().decode()), \
+             patch.object(parity_docker, "docker", side_effect=record_build):
+            baseline = parity_docker.build_cassie()
+            observed = parity_docker.build_cassie(observe_pgwire_workers=True)
+
+        self.assertEqual(baseline, "cassie-parity:rev")
+        self.assertEqual(observed, "cassie-parity-observed:rev")
+        self.assertIsNone(invocations[0][1])
+        self.assertEqual(invocations[1][1],
+                         "RUN cargo build --release --locked --bin cassie --features replay-benchmark-observation\n")
+        self.assertIn(f"{parity_docker.WORKER_OBSERVATION_LABEL}=true", invocations[1][0])
+
+    def test_should_check_observed_worker_phases_against_completed_boundaries(self):
+        def counters(requests, cleanup_ns):
+            snapshot = self.counters({"query": requests}, {"pgwire_simple_query": requests})
+            snapshot.update(
+                plan_cache={"hits": requests, "misses": 1, "entries": 1},
+                query_cache={"l1_hits": requests, "l1_misses": 1, "l2_hits": 0, "l2_misses": 1,
+                             "candidate_promotions": 0},
+                execution_result_cache={"hits": 0},
+            )
+            snapshot["pgwire"]["worker_observations"] = {"pgwire_simple_query": {
+                "workers": requests,
+                "workers_without_observation": 0,
+                "dispatch_to_start_elapsed_ns": requests * 15,
+                "operation_elapsed_ns": requests * 250,
+                "cleanup_elapsed_ns": cleanup_ns,
+            }}
+            return rbac_phases.snapshot(lambda: snapshot)
+
+        before, after = counters(2, 40), counters(4, 65)
+        pgwire = {"before": before, "after": after, "delta": rbac_phases.counter_delta(before, after)}
+
+        rbac_phases.validate_counters(pgwire, "simple", 2)
+        self.assertEqual(pgwire["delta"]["worker_observations"]["pgwire_simple_query"], {
+            "workers": 2, "workers_without_observation": 0, "dispatch_to_start_elapsed_ns": 30,
+            "operation_elapsed_ns": 500, "cleanup_elapsed_ns": 25,
+        })
+        self.assertEqual(pgwire["delta"]["cache_observations"]["counters"]["plan_cache.hits"], 2)
+        pgwire["delta"]["worker_observations"]["pgwire_simple_query"]["workers"] = 1
+        with self.assertRaisesRegex(rbac_phases.CounterFault, "worker observation count"):
+            rbac_phases.validate_counters(pgwire, "simple", 2)
+        with self.assertRaisesRegex(rbac_phases.CounterFault, "worker observations changed availability"):
+            rbac_phases.counter_delta(before, {key: value for key, value in after.items()
+                                               if key != "worker_observations"})
+
     @staticmethod
     def counters(messages, started=None, *, completed=None, errors=None, join_failed=None):
         started = started or {}

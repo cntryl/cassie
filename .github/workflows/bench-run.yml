@@ -13,6 +13,10 @@ on:
         description: smoke, standard, or full
         type: string
         required: true
+      owner:
+        description: Registered timed target within the selected tiers
+        type: string
+        default: ''
       max-parallel:
         type: number
         required: true
@@ -39,12 +43,22 @@ jobs:
       - run: rustup toolchain install
       - name: Select benchmark owners
         id: owners
+        shell: bash
         env:
           BENCH_TIERS: ${{ inputs.tiers }}
+          BENCH_OWNER_FILTER: ${{ inputs.owner }}
         run: |
           cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
           owners="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry \
-            | jq -c --arg tiers "$BENCH_TIERS" '[.[] | select(.category == "timed" and (.tier | tostring | IN($tiers | split(",")[]))) | .target] | sort')"
+            | jq -c --arg tiers "$BENCH_TIERS" --arg owner "$BENCH_OWNER_FILTER" '
+                [.[] | select(.category == "timed" and
+                  (.tier | tostring | IN($tiers | split(",")[])) and
+                  ($owner == "" or .target == $owner)) | .target] | sort
+              ')"
+          if [[ "$owners" == '[]' ]]; then
+            echo 'No registered timed Cargo target matches the selected tiers and owner.' >&2
+            exit 1
+          fi
           echo "owners=$owners" >> "$GITHUB_OUTPUT"
 
   bench:

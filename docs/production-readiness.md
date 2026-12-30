@@ -195,7 +195,7 @@ active branch protection.
   budget. Refresh, verification, and repair throughput met acceptable or authoritative gate
   quality; replay throughput was noisy on hosted runners and is diagnostic only, not a replay
   latency or capacity objective. Column-store table mode, retained 250k capacity rows, and
-  deployment-profile alert thresholds remain open in [#1752](https://github.com/cntryl/cassie/issues/1752).
+  deployment-profile alert thresholds remain outside this evidence. [Production evidence ledger](https://github.com/cntryl/cassie/issues/849)
 - Canonical v1 column-batch format and corruption tests, automatic typed codecs, selected-value dictionary and FSST decoding, encoded scan and filtered-aggregate parity, generation-fenced range copy-on-write DML, and paired Tier 2 codec acceptance gates. ALP codec version 1 has the retained `should_emit_cross_architecture_stable_alp_bytes` golden fixture, sparse-null and exact-result fallback/rebuild coverage, unknown-version fail-closed coverage, and paired `perf.column.alp_selective_scan.2k` / `perf.column.alp_plain_scan_baseline.2k` owners enforcing at least 75% chunk-byte savings and no more than 5% p95 query regression. FSST codec version 1 has the retained `should_emit_cross_architecture_stable_fsst_bytes` full-CBC1 golden fixture plus sparse-null selected decoding, corrupt-unselected-value rejection, fallback/restart rebuild, and rename/drop lifecycle coverage. Its paired `perf.column.fsst_selective_scan.2k` / `perf.column.fsst_plain_scan_baseline.2k` owners require every candidate chunk to save at least 25% and the selective-query p95 to remain within 5% of forced plain. Each of the four candidate/baseline pairs owns an independent sampling group and alternates within each invocation so unrelated pairs cannot create sustained drift or bias the comparison.
 - Locked UI install, production-dependency audit, generated-client freshness, tests, type checking, lint, and production build.
 - Monaco sanitizer resolution is controlled by the scoped override in
@@ -269,14 +269,21 @@ analytical projection lifecycle remain outside this contract.
 
 [#849](https://github.com/cntryl/cassie/issues/849) owns the final production support envelope and evidence ledger.
 Its prerequisite [#1742](https://github.com/cntryl/cassie/issues/1742), the selected relational semantics, is complete.
-The production children track remaining native evidence on the selected
-workload and frozen revision.
+The selected scale and skew workloads have separate relational read-efficiency evidence.
+[#1751](https://github.com/cntryl/cassie/issues/1751)
 
-| Owner | Pending deliverable |
+The maintainer withdrew the ECS verification, limited verification for this
+work to GitHub Actions, and closed the four stand-alone issues as **Not planned**.
+The evidence below remains missing for the corresponding deployment claims.
+The ledger requires an explicit qualified, excluded, or blocked disposition for
+each selected profile. [Recorded disposition](https://github.com/cntryl/cassie/issues/849#issuecomment-8227252997)
+
+| Historical record | Evidence still missing |
 | --- | --- |
-| [#1751](https://github.com/cntryl/cassie/issues/1751) | Prove relational read efficiency across scale and skew after semantic qualification and the query fixture repair. |
-| [#1752](https://github.com/cntryl/cassie/issues/1752) | Retain complete native Tier 1–6 capacity and soak evidence after both Tier 5 fixture repairs. |
-| [#1753](https://github.com/cntryl/cassie/issues/1753) | Retain separate recovery rehearsals for native Linux amd64 and arm64. |
+| [#1567](https://github.com/cntryl/cassie/issues/1567) | Customer ECS verification with AWS-issued tokens, stock-driver TLS hostname verification, token expiry and reconnect, role-mapping revocation, and live ACM certificate rotation. |
+| [#1689](https://github.com/cntryl/cassie/issues/1689) | Eight ARM64 Fargate/S3 profiles with exact results, fenced restart, resource limits, and scaling evidence. |
+| [#1752](https://github.com/cntryl/cassie/issues/1752) | Complete same-revision native Tier 1–6 capacity bundles, including the two-hour soak, three comparable runs, and a predeclared holdout. |
+| [#1753](https://github.com/cntryl/cassie/issues/1753) | Separate recovery rehearsals on the immutable release image for native Linux amd64 and arm64. |
 
 Cassie uses published Midge 0.11.10 and supports separate cloud runtime and
 startup WAL replay allowances. On a finite Linux cgroup, the server caps
@@ -310,18 +317,15 @@ before recovery.
 The earlier recovery and orderly shutdown procedure covers rollback from
 Midge 0.9.0 to 0.8.0. [#1771](https://github.com/cntryl/cassie/issues/1771) · [Midge migration guide](https://github.com/cntryl/midge/blob/53a9853bded3877c4ddecc2262d2465c0d4fa869/docs/operations/migration-guide.md#080-to-090)
 
-Broader total-process memory accounting and qualification remain open. Measure
-Linux cgroup memory separately from Cassie and Midge reservations. The ARM64
-Fargate/S3 task profiles have separate acceptance criteria. [Process memory #1652](https://github.com/cntryl/cassie/issues/1652) · [Fargate matrix #1689](https://github.com/cntryl/cassie/issues/1689)
+Broader total-process memory accounting and qualification still need evidence. Measure
+Linux cgroup memory separately from Cassie and Midge reservations. [Process memory #1652](https://github.com/cntryl/cassie/issues/1652)
 
 The owned pgwire listener and the complete Tier 5 standard transport artifact
 qualified under [#1750](https://github.com/cntryl/cassie/issues/1750).
 [#1761](https://github.com/cntryl/cassie/issues/1761) tracks evidence to collect
 if the HTTPS reset recurs.
 
-AWS IAM qualification and the live check of ACM certificate rotation
-[#1567](https://github.com/cntryl/cassie/issues/1567), and statement observability [#1614](https://github.com/cntryl/cassie/issues/1614), have separate acceptance
-records.
+Statement observability has a separate acceptance record. [#1614](https://github.com/cntryl/cassie/issues/1614)
 
 - Database-image checksums detect content changes but do not authenticate who produced an image.
   Operators must follow the detached-signature and trusted-identity procedure in

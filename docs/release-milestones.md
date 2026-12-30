@@ -247,23 +247,22 @@ This final product outcome builds on v0.1.0 through v0.9.0 and makes the
 supported read-model workloads operable under named deployment profiles. It
 covers AWS identity qualification, pgwire TLS certificate rotation, tracing and
 metrics, bounded process memory, and workload-specific Fargate qualification.
-Open issues:
 
-| Issue | Outcome |
+| Issue | Evidence scope |
 | --- | --- |
-| [#1753](https://github.com/cntryl/cassie/issues/1753) | Recovery is rehearsed on the release images |
-| [#849](https://github.com/cntryl/cassie/issues/849), [#1751](https://github.com/cntryl/cassie/issues/1751), [#1752](https://github.com/cntryl/cassie/issues/1752) | Supported workloads, scale and sustained load are measured |
+| [#849](https://github.com/cntryl/cassie/issues/849) | Production support envelope for workload scale, sustained load, and release-image recovery |
+| [#1751](https://github.com/cntryl/cassie/issues/1751) | Relational read efficiency across scale and skew |
 | [#1864](https://github.com/cntryl/cassie/issues/1864) | Correctness and speed against PostgreSQL are tracked by workload |
-| [#1652](https://github.com/cntryl/cassie/issues/1652) | Process memory stays bounded in constrained cloud tasks |
+| [#1652](https://github.com/cntryl/cassie/issues/1652) | Process-memory measurements under constrained cloud workloads |
 | [#1614](https://github.com/cntryl/cassie/issues/1614) | Statement spans show phases, access path and memory, with metrics |
 | [#2008](https://github.com/cntryl/cassie/issues/2008) | Scheduled benchmarks pass on `main` |
 | [#1775](https://github.com/cntryl/cassie/issues/1775) | Index builds wait out a write stall |
 | [#1761](https://github.com/cntryl/cassie/issues/1761) | Evidence to collect if the HTTPS reset recurs |
-| [#1567](https://github.com/cntryl/cassie/issues/1567), [#1689](https://github.com/cntryl/cassie/issues/1689) | Checks that need a real AWS environment |
 
-[#849](https://github.com/cntryl/cassie/issues/849) depends on the production evidence mapped
-in [Production Readiness](production-readiness.md#remaining-deployment-evidence),
-which records the required evidence and support limits.
+The stand-alone issues for ECS verification, Fargate/S3 qualification, native
+capacity, and release recovery were closed as **Not planned**. The production
+evidence ledger remains open for profile-specific qualification and support limits.
+[Production Readiness](production-readiness.md#remaining-deployment-evidence) · [#849](https://github.com/cntryl/cassie/issues/849)
 
 ## Deferred catalog compatibility
 

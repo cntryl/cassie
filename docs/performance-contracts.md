@@ -66,10 +66,8 @@ The `execution_result_cache.accounted_retained_bytes` observation reports SQL ca
 retained capacity separately; physically shared allocations count once while
 requester exposure is a distinct query charge. Release evidence follows live
 owners. The selected contract keeps per-query accounting across public result
-transfer and cache retention. Native workload evidence remains tracked by
-[#1751](https://github.com/cntryl/cassie/issues/1751) for relational efficiency,
-[#1752](https://github.com/cntryl/cassie/issues/1752) for capacity and soak, and
-[#1753](https://github.com/cntryl/cassie/issues/1753) for recovery.
+transfer and cache retention. The selected scale and skew workloads have separate
+relational efficiency evidence. [#1751](https://github.com/cntryl/cassie/issues/1751)
 
 `query.current_accounted_memory_bytes` observes the latest recorded query's
 tracker through a weak reference. SQL execution registers the tracker at entry

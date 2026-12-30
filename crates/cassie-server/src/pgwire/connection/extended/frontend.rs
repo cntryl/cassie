@@ -10,6 +10,7 @@ use super::{
     FrontendMessage, HandshakeError, HandshakeState, PgWireError, PgWireSeverity, PgwireReader,
     RuntimeState, SessionState,
 };
+use cassie_runtime::controls::QueryMemoryReservation;
 
 pub(super) enum DispatchOutcome {
     Continue,
@@ -144,6 +145,31 @@ pub(super) fn portal_shape(state: &SessionState, name: &str) -> Option<u64> {
     statement_shape(prepared.parsed.as_deref()?)
 }
 
+async fn read_started_frontend(
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
+    state: &mut SessionState,
+    runtime: &RuntimeState,
+) -> Option<Result<(FrontendMessage, Option<QueryMemoryReservation>), FrontendReadError>> {
+    #[cfg(not(feature = "replay-benchmark-observation"))]
+    let _ = runtime;
+    let read = admission.read_started(read_accounted_frontend_message(
+        reader,
+        &state.portal_memory_controls,
+    ));
+    #[cfg(feature = "replay-benchmark-observation")]
+    let read = super::super::wire_cycle::observe_frontend(&mut state.wire_cycle, read);
+    let message = read.await;
+    #[cfg(feature = "replay-benchmark-observation")]
+    if matches!(&message, Some(Ok((FrontendMessage::Bind { .. }, _)))) {
+        super::super::wire_cycle::begin(
+            &mut state.wire_cycle,
+            runtime,
+            crate::runtime::PgwireCycleProtocol::Prepared,
+        );
+    }
+    message
+}
+
 pub(in crate::pgwire::connection) async fn handle_frontend_message(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -154,13 +180,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     session: &CassieSession,
 ) -> ConnectionStep {
     let trace_parent = state.pending_trace_parent.take();
-    let read = admission.read_started(read_accounted_frontend_message(
-        reader,
-        &state.portal_memory_controls,
-    ));
-    #[cfg(feature = "replay-benchmark-observation")]
-    let read = super::super::wire_cycle::observe_frontend(&mut state.wire_cycle, read);
-    let Some(message) = read.await else {
+    let Some(message) = read_started_frontend((reader, admission), state, runtime).await else {
         return ConnectionStep::Break;
     };
     let (message, body_memory) = match message {
@@ -172,14 +192,6 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 .await;
         }
     };
-    #[cfg(feature = "replay-benchmark-observation")]
-    if matches!(&message, FrontendMessage::Bind { .. }) {
-        super::super::wire_cycle::begin(
-            &mut state.wire_cycle,
-            runtime,
-            crate::runtime::PgwireCycleProtocol::Prepared,
-        );
-    }
     if admission.refused() && !matches!(message, FrontendMessage::Sync) {
         return ConnectionStep::Break;
     }

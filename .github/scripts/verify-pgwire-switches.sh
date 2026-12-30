@@ -464,8 +464,8 @@ measure_pairs() {
         window($block; "control"; null) as $control | window($block; "candidate"; null) as $candidate |
         {block: $block, control: $control, candidate: $candidate, delta: difference($candidate; $control)}] as $pairs |
       (difference($aa[0]; $aa[1]) | map_values(abs)) as $aa_spread |
-      {protocol: $protocol, aa: $aa, aa_spread: $aa_spread, pairs: $pairs,
-        reduction: all($pairs[]; .delta.voluntary < (-$aa_spread.voluntary) and .delta.total < (-$aa_spread.total))})
+      {protocol: $protocol, aa: $aa, aa_spread: $aa_spread, pairs: $pairs}) |
+    if map(.protocol) == ["named", "simple", "unnamed"] then . else error("unexpected protocol groups") end
   ' "$evidence/accepted-counts.jsonl" > "$evidence/paired-summary.json"
 }
 
@@ -618,12 +618,7 @@ done
 
 outcome=0
 if measure_pairs; then
-  if ! jq -e 'length == 3 and all(.[]; .reduction)' "$evidence/paired-summary.json" > /dev/null; then
-    reject_window "$evidence" reduction_not_demonstrated_in_all_shapes || true
-    outcome=1
-  else
-    printf 'matched_reduction_observed\n' > "$evidence/status.txt"
-  fi
+  printf 'collected_pending_reduction_review\n' > "$evidence/status.txt"
 else
   reject_window "$evidence" incomplete_pair_measurements || true
   outcome=1

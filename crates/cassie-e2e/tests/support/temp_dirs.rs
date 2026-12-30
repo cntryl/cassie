@@ -92,7 +92,7 @@ fn unix_fixture_namespace(temp: &Path, uid: u32) -> PathBuf {
 
 struct FixtureRun {
     path: PathBuf,
-    _owner: File,
+    owner: File,
 }
 
 impl FixtureRun {
@@ -107,10 +107,15 @@ impl FixtureRun {
             .open(path.join(OWNER_MARKER))?;
         owner.try_lock()?;
         owner.write_all(id.as_bytes())?;
-        Ok(Self {
-            path,
-            _owner: owner,
-        })
+        Ok(Self { path, owner })
+    }
+}
+
+impl Drop for FixtureRun {
+    fn drop(&mut self) {
+        // A child spawned in parallel can inherit this descriptor until exec.
+        // End ownership even if a duplicate is still open.
+        let _ = self.owner.unlock();
     }
 }
 
@@ -181,6 +186,45 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(first.parent(), Some(temp));
         assert_eq!(second.parent(), Some(temp));
+    }
+
+    /// Refs #2688
+    #[cfg(unix)]
+    #[test]
+    fn should_sweep_an_abandoned_run_with_a_duplicated_owner_handle() {
+        // Arrange
+        let namespace = IsolatedDataDir::new("sweep-duplicated-owner");
+        fs::create_dir(namespace.path()).expect("create sweep namespace");
+        let run = FixtureRun::create(namespace.path()).expect("owned run");
+        let now = SystemTime::now();
+        let old = now - STALE_AFTER - Duration::from_mins(1);
+        run.owner
+            .set_times(FileTimes::new().set_modified(old))
+            .expect("age owner marker");
+        let duplicate = run.owner.try_clone().expect("duplicate owner handle");
+        let path = run.path.clone();
+        let contender = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path.join(OWNER_MARKER))
+            .expect("open independent marker handle");
+
+        // Act
+        let live_lock = contender.try_lock();
+        sweep_stale(namespace.path(), now);
+        let kept_while_owned = path.is_dir();
+        drop(run);
+        sweep_stale(namespace.path(), now);
+
+        // Assert
+        assert!(matches!(live_lock, Err(fs::TryLockError::WouldBlock)));
+        assert!(kept_while_owned, "keep the aged run while its owner lives");
+        assert!(
+            !path.try_exists().expect("inspect abandoned run"),
+            "collect the abandoned run with a duplicate still open; marker lock: {:?}",
+            contender.try_lock()
+        );
+        drop(duplicate);
     }
 
     #[test]

@@ -580,6 +580,22 @@ temporary write, candidate and result totals in `diagnostics` belong to the
 statement. Use the scope and the optional operator measurement when attributing
 work. Keep diagnostic collection outside acceptance timing.
 
+The #1869 source counter comparison runs with a manual **Bench Tiers 1–3**
+dispatch using `tier=tier3` and `profile=full`. The typed primitive owner first
+finishes its registered timings, then runs the embedded Sales quarter-fact scan
+on one Linux ARM64 runner. Each of 100 alternating pairs checks the exact
+result with a fresh 256 MiB request and result caching disabled. Both arms use
+the same SQL entry point and ordinary runtime metrics. Only the enabled arm
+initializes and updates the request-local source-read counters. The timings
+include that initialization and SQL execution. Result checks, private work
+readback and plain EXPLAIN are outside the measured interval.
+
+`tier3-sales-source-counter-pair.json` contains the fixture hash, source and
+runner identity, raw timings, signed paired differences, and p05, p50 and p95
+for each distribution. The separate untimed checks report adapter-wide scan
+opens and entries alongside request-local source reads, typed transport and
+aggregate completion. The plain EXPLAIN in the receipt describes the plan.
+
 `statement_peak_accounted_memory_bytes` reports the analyzed statement's
 request memory high-water mark in bytes at execution completion. The value
 includes earlier allocations charged to the same request, including its base

@@ -247,6 +247,7 @@ impl Drop for WorkerObservation {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum FeedbackLock {
     RuntimeLookup,
     RuntimeMutation,

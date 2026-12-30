@@ -42,12 +42,11 @@ parity verdict. [Verify PostgreSQL parity](../../.github/workflows/verify-postgr
 
 ### Same-host Cassie RBAC comparison
 
-Dispatch the same workflow with `rbac_control_sha` and `rbac_candidate_sha`
-set to distinct, full Cassie commits with matching `Cargo.lock` files. Run it
-on the harness revision that adds the comparison. Both commits build plain
-ARM64 images from their checked-out Dockerfiles. Three trials run fresh pairs
-of Cassie containers on the same runner, each with 2 vCPU, 4 GiB, and a 256 MiB
-query budget. The
+Dispatch the same workflow with `rbac_cassie_pair=true` to run its reviewed,
+pinned control and candidate. The harness verifies both checkouts and their
+matching `Cargo.lock` files. Both commits build plain ARM64 images from their
+checked-out Dockerfiles. Three trials run fresh pairs of Cassie containers on
+the same runner, each with 2 vCPU, 4 GiB, and a 256 MiB query budget. The
 seed-42 scale-1 RBAC reverse-permission lookup and indexed lookup each get five
 warmups and 100 alternating request pairs per trial in simple and reused
 prepared protocol. The client checks every result against the fixture oracle.

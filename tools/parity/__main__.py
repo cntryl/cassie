@@ -138,6 +138,8 @@ def main() -> int:
                       help="only time the write cases, into writes.json; never a parity result")
     mode.add_argument("--columnar-correctness", action="store_true",
                       help="check heap and columnar answers on Cassie, into columnar-correctness.json")
+    mode.add_argument("--rbac-phases", action="store_true",
+                      help="collect RBAC pgwire diagnostics into rbac-phases.json; never a parity result")
     parser.add_argument("--write-case", action="append", metavar="NAME", choices=[case.name for case in CASES],
                         help="with --writes-only, run this case only (repeatable): %(choices)s")
     args = parser.parse_args()
@@ -147,6 +149,12 @@ def main() -> int:
         if args.quick:
             parser.error("--quick configures timing and cannot be combined with --columnar-correctness")
         return columnar_correctness(args.cassie_image, args.output)
+    if args.rbac_phases:
+        if args.quick:
+            parser.error("--rbac-phases requires three trials of 100 pairs")
+        from . import rbac_phases
+
+        return rbac_phases.run(args.cassie_image, args.output, PROFILE, servers)
     trials, pairs = (1, 20) if args.quick else (3, 100)
 
     image = args.cassie_image or build_cassie()

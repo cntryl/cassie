@@ -18,6 +18,10 @@ PROTOCOLS = ("simple", "prepared")
 INSERT_BATCH = 250
 
 
+class WorkloadAnswerMismatch(AssertionError):
+    """A checked workload read returned a different answer from the fixture."""
+
+
 def workloads(modules=(sales, rbac, accounting)) -> list[Workload]:
     return [module.build(1, 42) for module in modules]
 
@@ -72,7 +76,7 @@ def timed(cursor: Cursor, query: Query, protocol: str = "simple") -> float:
     rows = cursor.fetchall()
     elapsed = (perf_counter_ns() - start) / 1_000_000
     if (problem := difference(rows, query.expected)) is not None:
-        raise AssertionError(f"{query.name}: {problem}")
+        raise WorkloadAnswerMismatch(f"{query.name}: {problem}")
     return elapsed
 
 

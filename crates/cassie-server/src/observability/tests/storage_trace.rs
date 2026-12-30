@@ -4,17 +4,21 @@ use super::{
 };
 use std::time::Duration;
 
+#[path = "storage_trace_upload.rs"]
+mod upload;
+
 const PARENT_TRACE: u128 = 0x4441;
 const PARENT_SPAN: u64 = 0x4442;
 const TABLE: &str = "private_storage_trace_table";
 const VALUE: &str = "private_storage_trace_value";
 
 /// Every attribute a storage span may carry. None holds a key, name or value.
-const STORAGE_ATTRIBUTES: [&str; 14] = [
+const STORAGE_ATTRIBUTES: [&str; 15] = [
     "error.type",
     "midge.batch.bytes",
     "midge.batch.operations",
     "midge.cloud.bytes",
+    "midge.cloud.commits",
     "midge.cloud.object_kind",
     "midge.column_family.id",
     "midge.compaction.bytes_read",

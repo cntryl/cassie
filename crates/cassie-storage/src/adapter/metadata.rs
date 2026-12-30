@@ -434,8 +434,15 @@ impl Midge {
     pub fn load_constraints(&self, collection: &str) -> Result<Vec<FieldConstraint>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        Self::load_constraints_from_tx(&tx, &collection)
+    }
+
+    pub(super) fn load_constraints_from_tx(
+        tx: &super::AdapterTransaction,
+        collection: &str,
+    ) -> Result<Vec<FieldConstraint>, CassieError> {
         let raw = tx
-            .get(&Self::constraints_key(&collection))
+            .get(&Self::constraints_key(collection))
             .map_err(CassieError::from)?;
         let Some(raw) = raw else {
             return Ok(Vec::new());
@@ -448,7 +455,7 @@ impl Midge {
         }
         // DROP COLUMN takes the rules of a column with it. An older version left
         // them behind, and they are not rules of the table (#2319).
-        if let Some(row_schema) = Self::load_row_schema_from_tx(&tx, &collection)? {
+        if let Some(row_schema) = Self::load_row_schema_from_tx(tx, collection)? {
             constraints.retain(|constraint| !row_schema.is_dropped_column(&constraint.field));
         }
         Ok(constraints)
@@ -834,7 +841,14 @@ impl Midge {
         if let Ok(Some(row_schema)) = Self::load_row_schema_from_tx(&tx, &name) {
             return Some(row_schema.active_schema());
         }
-        let raw = tx.get(&Self::collection_schema_key(&name)).ok()??;
+        Self::legacy_collection_schema_from_tx(&tx, &name)
+    }
+
+    pub(super) fn legacy_collection_schema_from_tx(
+        tx: &super::AdapterTransaction,
+        name: &str,
+    ) -> Option<Schema> {
+        let raw = tx.get(&Self::collection_schema_key(name)).ok()??;
         serde_json::from_slice(&raw).ok()
     }
 

@@ -106,6 +106,11 @@ pub struct AdapterTransaction {
     value_hooks: super::StorageValueHooks,
 }
 
+fn trim_native_buffer(buffer: Vec<u8>) -> Vec<u8> {
+    // Midge retains the allocation in Bytes and charges for the visible length.
+    buffer.into_boxed_slice().into_vec()
+}
+
 impl AdapterTransaction {
     /// The change tracker of this read-only snapshot's family and an epoch up
     /// to which the snapshot holds every committed row.
@@ -268,17 +273,25 @@ impl AdapterTransaction {
         ttl_seconds: Option<u64>,
     ) -> Result<(), AdapterMutationError> {
         let row_key = self.prepare_row_mutation(&key)?;
-        let expected = if self.stage_writes {
-            self.expected_value_before_change(&key)?
+        let index_relation = super::key_encoding::scalar_index_relation(&key);
+        let (key_bytes, value_bytes) = (key.len(), value.len());
+        let staged = if self.stage_writes {
+            let expected = self.expected_value_before_change(&key)?;
+            self.inner_mut()
+                .put(key.clone(), value.clone(), ttl_seconds)?;
+            Some((key, value, expected))
         } else {
-            ExpectedStorageValue::Untracked
+            self.inner_mut().put(
+                trim_native_buffer(key),
+                trim_native_buffer(value),
+                ttl_seconds,
+            )?;
+            None
         };
-        self.inner_mut()
-            .put(key.clone(), value.clone(), ttl_seconds)?;
-        self.conflicts.count(key.len(), value.len());
+        self.conflicts.count(key_bytes, value_bytes);
         self.install_row_mutation(row_key);
-        self.record_index_write(&key);
-        if self.stage_writes {
+        self.record_index_write(index_relation);
+        if let Some((key, value, expected)) = staged {
             self.record_change(key, Some(value), ttl_seconds, expected);
         }
         Ok(())
@@ -289,16 +302,20 @@ impl AdapterTransaction {
     /// Returns an error if the mutation cannot be staged or applied.
     pub fn delete(&mut self, key: Vec<u8>) -> Result<(), AdapterMutationError> {
         let row_key = self.prepare_row_mutation(&key)?;
-        let expected = if self.stage_writes {
-            self.expected_value_before_change(&key)?
+        let index_relation = super::key_encoding::scalar_index_relation(&key);
+        let key_bytes = key.len();
+        let staged = if self.stage_writes {
+            let expected = self.expected_value_before_change(&key)?;
+            self.inner_mut().delete(key.clone())?;
+            Some((key, expected))
         } else {
-            ExpectedStorageValue::Untracked
+            self.inner_mut().delete(trim_native_buffer(key))?;
+            None
         };
-        self.inner_mut().delete(key.clone())?;
-        self.conflicts.count(key.len(), 0);
+        self.conflicts.count(key_bytes, 0);
         self.install_row_mutation(row_key);
-        self.record_index_write(&key);
-        if self.stage_writes {
+        self.record_index_write(index_relation);
+        if let Some((key, expected)) = staged {
             self.record_change(key, None, None, expected);
         }
         Ok(())
@@ -324,11 +341,10 @@ impl AdapterTransaction {
 
     /// Index entries are cached by probe (`scalar_indexes/probe_cache.rs`),
     /// so a write to one changes its relation like a heap row write does.
-    fn record_index_write(&mut self, key: &[u8]) {
-        if let Some(relation) = super::key_encoding::scalar_index_relation(key) {
-            if !self.index_relations.contains(&relation) {
-                self.index_relations.push(relation);
-            }
+    fn record_index_write(&mut self, relation: Option<u64>) {
+        if let Some(relation) = relation.filter(|relation| !self.index_relations.contains(relation))
+        {
+            self.index_relations.push(relation);
         }
     }
 

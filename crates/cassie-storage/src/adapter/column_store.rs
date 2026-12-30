@@ -690,14 +690,21 @@ impl Midge {
     pub fn collection_metadata(&self, name: &str) -> Result<Option<CollectionMeta>, CassieError> {
         let name = self.canonical_collection_name(name);
         let tx = self.database_tx_for_collection(&name, super::TransactionMode::ReadOnly)?;
-        if let Some(metadata) = Self::load_collection_metadata_from_tx(&tx, &name)? {
+        Self::collection_metadata_from_tx(&tx, &name)
+    }
+
+    pub(super) fn collection_metadata_from_tx(
+        tx: &super::AdapterTransaction,
+        name: &str,
+    ) -> Result<Option<CollectionMeta>, CassieError> {
+        if let Some(metadata) = Self::load_collection_metadata_from_tx(tx, name)? {
             return Ok(Some(metadata));
         }
         let exists = tx
-            .get(&Self::collection_schema_key(&name))
+            .get(&Self::collection_schema_key(name))
             .map_err(CassieError::from)?
             .is_some();
-        Ok(exists.then(|| CollectionMeta::new(&name, None)))
+        Ok(exists.then(|| CollectionMeta::new(name, None)))
     }
 
     pub(crate) fn storage_mode_for_collection(

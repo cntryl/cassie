@@ -108,6 +108,11 @@ impl Cassie {
         }
         let started = Instant::now();
         let controls = self.pgwire_query_controls(session, cancellation, started);
+        #[cfg(feature = "transport-test-hooks")]
+        let mut observed = self
+            .runtime
+            .pgwire_admission_probe
+            .begin(|| session.backend_pid());
         let worker = if completes_transaction {
             PgwireWorkerAdmission::CompleteTransaction
         } else if let Some(permit) = super::activity_read::reads_only_activity(statement)
@@ -119,7 +124,12 @@ impl Cassie {
             let _wait = session.begin_wait(cassie_runtime::backend_wait::WaitKind::QueryWorker);
             match self
                 .runtime
-                .reserve_pgwire_query_worker(&controls, cancellation)
+                .reserve_pgwire_query_worker_observed(
+                    &controls,
+                    cancellation,
+                    #[cfg(feature = "transport-test-hooks")]
+                    observed.as_mut(),
+                )
                 .await
             {
                 Ok(Some(permit)) => PgwireWorkerAdmission::Reserved(permit),
@@ -136,6 +146,8 @@ impl Cassie {
             started,
             controls,
             worker,
+            #[cfg(feature = "transport-test-hooks")]
+            observed,
         })
     }
 
@@ -505,6 +517,13 @@ impl Cassie {
         ) -> Result<T, CassieError>,
     ) -> Result<(T, QueryExecutionControls), CassieError> {
         let (cancellation, admission) = admission;
+        #[cfg(feature = "transport-test-hooks")]
+        let mut admission = admission;
+        #[cfg(feature = "transport-test-hooks")]
+        let _observed_worker = admission
+            .as_mut()
+            .and_then(|admission| admission.observed.take())
+            .map(crate::runtime::pgwire_admission_probe::ObservedRequest::enter_worker);
         let query_started = admission
             .as_ref()
             .map_or_else(Instant::now, |admission| admission.started);

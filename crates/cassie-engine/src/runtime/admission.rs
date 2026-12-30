@@ -1,6 +1,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
+#[cfg(feature = "transport-test-hooks")]
+use super::pgwire_admission_probe::{AdmissionSample, ObservedRequest};
 use super::RuntimeState;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -15,6 +17,8 @@ pub struct PgwireQueryAdmission {
     pub(crate) started: Instant,
     pub(crate) controls: QueryExecutionControls,
     pub(crate) worker: PgwireWorkerAdmission,
+    #[cfg(feature = "transport-test-hooks")]
+    pub(crate) observed: Option<ObservedRequest>,
 }
 
 impl PgwireQueryAdmission {
@@ -212,6 +216,21 @@ impl RuntimeState {
         controls: &QueryExecutionControls,
         cancellation: &QueryCancellationHandle,
     ) -> Result<Option<QueryWorkerPermit>, CassieError> {
+        self.reserve_pgwire_query_worker_observed(
+            controls,
+            cancellation,
+            #[cfg(feature = "transport-test-hooks")]
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn reserve_pgwire_query_worker_observed(
+        self: &Arc<Self>,
+        controls: &QueryExecutionControls,
+        cancellation: &QueryCancellationHandle,
+        #[cfg(feature = "transport-test-hooks")] observed: Option<&mut ObservedRequest>,
+    ) -> Result<Option<QueryWorkerPermit>, CassieError> {
         controls.check_interruption()?;
         let deadline = async {
             match controls.deadline {
@@ -222,8 +241,21 @@ impl RuntimeState {
             }
         };
         #[cfg(feature = "replay-benchmark-observation")]
+        let observe_wait = true;
+        #[cfg(all(
+            feature = "transport-test-hooks",
+            not(feature = "replay-benchmark-observation")
+        ))]
+        let observe_wait = observed.is_some();
+        #[cfg(any(
+            feature = "transport-test-hooks",
+            feature = "replay-benchmark-observation"
+        ))]
         let mut queued_at = None;
-        #[cfg(feature = "replay-benchmark-observation")]
+        #[cfg(any(
+            feature = "transport-test-hooks",
+            feature = "replay-benchmark-observation"
+        ))]
         let mut rewaits = 0_u64;
         let ready = async {
             let mut queued = None;
@@ -236,17 +268,19 @@ impl RuntimeState {
                 if let Some(permit) = self.try_reserve_query_worker() {
                     return Some(permit);
                 }
-                if queued.is_none() {
-                    #[cfg(feature = "replay-benchmark-observation")]
-                    {
+                #[cfg(any(
+                    feature = "transport-test-hooks",
+                    feature = "replay-benchmark-observation"
+                ))]
+                if observe_wait {
+                    if queued.is_none() {
                         queued_at = Some(tokio::time::Instant::now());
-                    }
-                    queued = Some(self.worker_returns.queue_new_statement());
-                } else {
-                    #[cfg(feature = "replay-benchmark-observation")]
-                    {
+                    } else {
                         rewaits = rewaits.saturating_add(1);
                     }
+                }
+                if queued.is_none() {
+                    queued = Some(self.worker_returns.queue_new_statement());
                 }
                 released.await;
             }
@@ -258,12 +292,21 @@ impl RuntimeState {
             permit = ready => permit,
         };
         let outcome = controls.check_interruption().map(|()| permit);
+        #[cfg(any(
+            feature = "transport-test-hooks",
+            feature = "replay-benchmark-observation"
+        ))]
+        let queued_for = queued_at.map(|start| start.elapsed());
+        #[cfg(feature = "transport-test-hooks")]
+        if let (Some(request), Ok(Some(_))) = (observed, &outcome) {
+            request.admitted(AdmissionSample {
+                queued: queued_for.is_some(),
+                wait_ns: queued_for.unwrap_or_default().as_nanos(),
+                rewaits,
+            });
+        }
         #[cfg(feature = "replay-benchmark-observation")]
-        self.record_pgwire_query_admission(
-            queued_at.map(|start| start.elapsed()),
-            rewaits,
-            &outcome,
-        );
+        self.record_pgwire_query_admission(queued_for, rewaits, &outcome);
         outcome
     }
 

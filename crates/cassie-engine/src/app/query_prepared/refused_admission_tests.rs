@@ -51,6 +51,8 @@ fn should_return_extended_capacity_refusal_without_retiring_the_transaction() {
         started,
         controls: cassie.pgwire_query_controls(&operation, &cancellation, started),
         worker: PgwireWorkerAdmission::Refused(query_admission_exhausted()),
+        #[cfg(feature = "transport-test-hooks")]
+        observed: None,
     };
     let rollback = session.with_new_wire_operation();
     let rollback_sql = "ROLLBACK";

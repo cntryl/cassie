@@ -70,6 +70,15 @@ mod operator_workers;
 #[doc(hidden)]
 pub mod test_sync;
 pub(crate) use operator_workers::OperatorWorkerGuard;
+#[cfg(feature = "transport-test-hooks")]
+#[path = "runtime/pgwire_admission_probe.rs"]
+pub(crate) mod pgwire_admission_probe;
+#[cfg(feature = "transport-test-hooks")]
+#[doc(hidden)]
+pub use pgwire_admission_probe::{
+    AdmissionCapture, AdmissionCaptureSamples, AdmissionSample, BackendSamples, FeedbackSample,
+    LockSample, RequestSample, WorkerSample,
+};
 #[cfg(feature = "replay-benchmark-observation")]
 #[path = "runtime/pgwire_observation.rs"]
 mod pgwire_observation;
@@ -219,6 +228,8 @@ pub struct RuntimeState {
     index_feedback_epoch: AtomicU64,
     active_query_permits: AtomicU64,
     query_permit_released: tokio::sync::Notify,
+    #[cfg(feature = "transport-test-hooks")]
+    pub(crate) pgwire_admission_probe: pgwire_admission_probe::AdmissionProbe,
     worker_returns: worker_returns::WorkerReturns,
     active_operator_workers: Arc<AtomicU64>,
     password_auth_workers: Arc<tokio::sync::Semaphore>,
@@ -276,6 +287,8 @@ impl RuntimeState {
             index_feedback_epoch: AtomicU64::new(0),
             active_query_permits: AtomicU64::new(0),
             query_permit_released: tokio::sync::Notify::new(),
+            #[cfg(feature = "transport-test-hooks")]
+            pgwire_admission_probe: pgwire_admission_probe::AdmissionProbe::default(),
             worker_returns: worker_returns::WorkerReturns::default(),
             active_operator_workers: Arc::new(AtomicU64::new(0)),
             password_auth_workers,

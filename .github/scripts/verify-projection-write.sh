@@ -59,6 +59,10 @@ check_serial_report() {
   ' "$report" > /dev/null
 }
 
+runs_empty_query_control() {
+  [[ $1 == exchange-timing && $2 == runner-build ]]
+}
+
 check_empty_query_report() {
   local report=$1 warmups=$2 samples=$3 address=$4
   check_serial_report "$report" empty_query "$warmups" "$samples" 0 true || return 1
@@ -116,6 +120,22 @@ JSON
   fi
   if check_serial_report "$complete" no_write 1 2 0; then
     echo 'Uninstrumented serial validator accepted instrumented samples' >&2
+    return 1
+  fi
+}
+
+should_limit_empty_query_to_runner_build() {
+  # Arrange
+  local diagnostic=exchange-timing full=qualification
+
+  # Act
+  runs_empty_query_control "$diagnostic" runner-build
+
+  # Assert
+  if runs_empty_query_control "$diagnostic" ghcr ||
+     runs_empty_query_control "$full" runner-build ||
+     runs_empty_query_control "$full" ghcr; then
+    echo 'Empty-query control was selected outside runner-built exchange timing' >&2
     return 1
   fi
 }
@@ -526,6 +546,7 @@ if [[ ${1:-} == --check-validator ]]; then
   check_serial_receipt_validator
   should_require_five_exchanges_per_instrumented_sample
   should_require_an_idle_empty_query_witness
+  should_limit_empty_query_to_runner_build
   should_require_a_matching_dispatch_checkout_for_runner_images
   should_reject_mixed_image_origins
   should_validate_the_runner_image_identity
@@ -561,14 +582,16 @@ if [[ $verification_mode == exchange-timing ]]; then
     > "$evidence/exchange-order.txt"
   outcome=0
   if ! run_serial_pairs 1; then outcome=1; fi
-  directory="$evidence/empty-query-control"
-  if serial_arm 1 empty_query "$directory" "$directory/summary.jsonl"; then
-    printf 'verified\n' > "$directory/status.txt"
-  else
-    printf 'invalid_or_incomplete\n' > "$directory/status.txt"
-    outcome=1
+  if runs_empty_query_control "$verification_mode" "$image_origin"; then
+    directory="$evidence/empty-query-control"
+    if serial_arm 1 empty_query "$directory" "$directory/summary.jsonl"; then
+      printf 'verified\n' > "$directory/status.txt"
+    else
+      printf 'invalid_or_incomplete\n' > "$directory/status.txt"
+      outcome=1
+    fi
+    cleanup "$directory"
   fi
-  cleanup "$directory"
   exit "$outcome"
 fi
 sustained_source=$(driver_source "$work/tier4_projection_sustained")

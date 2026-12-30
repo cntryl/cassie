@@ -44,10 +44,11 @@ libpq measurements retain their original client and placement as historical
 evidence in the issue.
 
 Set `verification_mode=exchange-timing` to time the five exchanges in a single
-instrumented write/no-write pair. The diagnostic also records a fresh
-`empty-query-control` arm on the same host and image. Every sample sends five
-sequential empty Simple Query messages on one warmed stock `tokio-postgres`
-connection. The driver requires exactly one `CommandComplete(0)` result per
+instrumented write/no-write pair. With `image_origin=runner-build`, the
+diagnostic also records a fresh `empty-query-control` arm on the same host
+and image using the driver from the exact dispatch checkout. Every sample
+sends five sequential empty Simple Query messages on one warmed stock
+`tokio-postgres` connection. The driver requires exactly one `CommandComplete(0)` result per
 exchange as the client consumes ReadyForQuery. A separate untimed connection
 to the same published port verifies five EmptyQueryResponse frames, each
 followed by an idle ReadyForQuery, with no data frames. The control keeps 200

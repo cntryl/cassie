@@ -10,6 +10,8 @@ use num_traits::ToPrimitive;
 use serde_json::json;
 use tokio_postgres::{Client, NoTls, Statement};
 
+#[path = "tier4_projection_write/empty_query.rs"]
+mod empty_query;
 #[path = "tier4_projection_write/network.rs"]
 mod network;
 #[path = "tier4_projection_write/verification.rs"]
@@ -17,6 +19,7 @@ mod verification;
 
 const DEFAULT_WARMUPS: usize = 200;
 const DEFAULT_SAMPLES: usize = 1_000;
+const PASSWORD: &str = "projection-benchmark";
 
 fn setting(name: &str, default: &str, choices: &[&str]) -> String {
     let value = std::env::var(name).unwrap_or_else(|_| default.to_owned());
@@ -200,6 +203,32 @@ fn worker_observation_enabled(workload: &str) -> Result<bool, Box<dyn std::error
     Ok(enabled)
 }
 
+fn workload_settings() -> (String, bool) {
+    let workload = setting(
+        "CASSIE_PROJECTION_BENCH_WORKLOAD",
+        "transaction",
+        &[
+            "transaction",
+            "no_write",
+            empty_query::WORKLOAD,
+            "insert_transaction",
+            "autocommit",
+            "single_request",
+            "network",
+        ],
+    );
+    let instrument = setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
+    assert!(
+        !instrument
+            || matches!(
+                workload.as_str(),
+                "transaction" | "no_write" | empty_query::WORKLOAD
+            ),
+        "exchange timing applies only to five-exchange workloads"
+    );
+    (workload, instrument)
+}
+
 struct Settings {
     storage: String,
     mode: String,
@@ -235,24 +264,7 @@ impl Settings {
             "unindexed",
             &["indexed", "unindexed"],
         );
-        let workload = setting(
-            "CASSIE_PROJECTION_BENCH_WORKLOAD",
-            "transaction",
-            &[
-                "transaction",
-                "no_write",
-                "insert_transaction",
-                "autocommit",
-                "single_request",
-                "network",
-            ],
-        );
-        let instrument =
-            setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
-        assert!(
-            !instrument || matches!(workload.as_str(), "transaction" | "no_write"),
-            "exchange timing applies only to five-exchange workloads"
-        );
+        let (workload, instrument) = workload_settings();
         let observe_workers = worker_observation_enabled(&workload)?;
         let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
             .unwrap_or_else(|_| "0".to_owned())
@@ -325,13 +337,16 @@ impl Settings {
         match self.workload.as_str() {
             "autocommit" => "default_autocommit",
             "insert_transaction" => "default_explicit_transaction",
-            "network" => "not_applicable",
+            "network" | empty_query::WORKLOAD => "not_applicable",
             _ => &self.mode,
         }
     }
 
     fn writes_rows(&self) -> bool {
-        !matches!(self.workload.as_str(), "network" | "no_write")
+        !matches!(
+            self.workload.as_str(),
+            "network" | "no_write" | empty_query::WORKLOAD
+        )
     }
 
     fn expected_counts(&self) -> (usize, usize) {
@@ -380,7 +395,7 @@ impl Fixture {
         let path =
             std::env::temp_dir().join(format!("cassie-projection-write-{}", uuid::Uuid::new_v4()));
         let config = CassieRuntimeConfig {
-            password: "projection-benchmark".to_owned(),
+            password: PASSWORD.to_owned(),
             ..CassieRuntimeConfig::default()
         };
         let (cassie, target, shutdown, server) = if let Some(address) = remote {
@@ -547,6 +562,7 @@ async fn perform(
         "network" => {
             fixture.client.simple_query("SELECT 1").await?;
         }
+        empty_query::WORKLOAD => empty_query::sample(&fixture.client, trace).await?,
         _ => unreachable!(),
     }
     Ok(())
@@ -779,7 +795,12 @@ fn make_report(
         "warmups": warmups, "samples": sample_count, "p50_ns": median(&samples).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
         "at_or_below_512_final_rows": below_cutoff, "above_512_final_rows": above_cutoff,
         "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": elapsed_including_warmup_ns.to_string(),
-        "operation_unit": if workload == "network" { "query" } else if workload == "autocommit" { "insert" } else { "transaction" },
+        "operation_unit": match workload.as_str() {
+            "network" => "query",
+            "autocommit" => "insert",
+            empty_query::WORKLOAD => "five_empty_queries",
+            _ => "transaction",
+        },
         "operations_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
         "verified_row_count": actual_rows, "verified_checkpoint": actual_checkpoint
     });
@@ -801,6 +822,17 @@ fn make_report(
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::load()?;
+    let empty_query = settings.workload == empty_query::WORKLOAD;
+    if empty_query
+        && (!settings.instrument
+            || settings.remote.is_none()
+            || settings.delay_us != 0
+            || settings.seed != 0)
+    {
+        return Err(std::io::Error::other(
+            "empty-query timing requires instrumentation, an external server, zero seed and no proxy",
+        ).into());
+    }
     if setting(
         "CASSIE_PROJECTION_BENCH_VERIFY_REOPEN",
         "no",
@@ -841,6 +873,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         actual_rows,
         actual_checkpoint,
     );
+    if empty_query {
+        empty_query::verify_wire(fixture.target).await?;
+        report["empty_query_control"] =
+            empty_query::receipt(settings.warmups + settings.sample_count);
+    }
     match fixture.close().await {
         Ok(()) => {
             println!("{report}");
@@ -862,7 +899,7 @@ async fn verify_reopen(settings: &Settings) -> Result<(), Box<dyn std::error::Er
         .remote
         .ok_or_else(|| std::io::Error::other("reopen verification requires a remote address"))?;
     let config = CassieRuntimeConfig {
-        password: "projection-benchmark".to_owned(),
+        password: PASSWORD.to_owned(),
         ..CassieRuntimeConfig::default()
     };
     let (client, connection) = connect(address, &config).await?;

@@ -44,10 +44,19 @@ libpq measurements retain their original client and placement as historical
 evidence in the issue.
 
 Set `verification_mode=exchange-timing` to time the five exchanges in a single
-instrumented write/no-write pair. Published loopback ports, CPU and memory
-limits, live verification and clean-reopen checks also apply to this diagnostic.
-Runner-built verification saves the local image ID, source tree and build log
-in the artifact.
+instrumented write/no-write pair. The diagnostic also records a fresh
+`empty-query-control` arm on the same host and image. Every sample sends five
+sequential empty Simple Query messages on one warmed stock `tokio-postgres`
+connection. The driver requires exactly one `CommandComplete(0)` result per
+exchange as the client consumes ReadyForQuery. A separate untimed connection
+to the same published port verifies five EmptyQueryResponse frames, each
+followed by an idle ReadyForQuery, with no data frames. The control keeps 200
+warmups and 1,000 measured samples. Its own receipt leaves the two-arm
+transaction summary intact and provides a measured floor for that host.
+
+Published loopback ports, CPU and memory limits, live verification and
+clean-reopen checks also apply to this diagnostic. Runner-built verification
+saves the local image ID, source tree and build log in the artifact.
 
 ## Driver options
 
@@ -73,7 +82,7 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` for historical remote servers or to verify rejection of the retired policy |
 | `CASSIE_PROJECTION_BENCH_SHAPE` | `unindexed` | `indexed` |
 | `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
-| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `no_write`, `insert_transaction`, `autocommit`, `single_request`, `network` |
+| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `no_write`, `insert_transaction`, `autocommit`, `single_request`, `network`, `empty_query` |
 | `CASSIE_PROJECTION_BENCH_INSTRUMENT` | `no` | `yes` for separate exchange-timing runs |
 | `CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS` | `no` | `yes` for in-process feature-enabled attribution runs |
 | `CASSIE_PROJECTION_BENCH_DELAY_US` | `0` | Delay on every forwarded proxy read |

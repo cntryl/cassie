@@ -59,6 +59,17 @@ check_serial_report() {
   ' "$report" > /dev/null
 }
 
+check_empty_query_report() {
+  local report=$1 warmups=$2 samples=$3 address=$4
+  check_serial_report "$report" empty_query "$warmups" "$samples" 0 true || return 1
+  jq -e --arg address "$address" --argjson exchanges "$((5 * (warmups + samples)))" '
+    .target == $address and
+    (.empty_query_control | .verified_client_exchanges == $exchanges and
+      .client_result == "CommandComplete(0)" and .raw_witness == {cycles: 5, separate_connection: true, frontend: "Query",
+        empty_query_response_payload_bytes: 0, ready_for_query_status: "I", data_frames: 0})
+  ' "$report" > /dev/null
+}
+
 check_serial_receipt_validator() {
   local fixture
   fixture=$(mktemp "${RUNNER_TEMP:?}/serial-proof.XXXXXX")
@@ -105,6 +116,42 @@ JSON
   fi
   if check_serial_report "$complete" no_write 1 2 0; then
     echo 'Uninstrumented serial validator accepted instrumented samples' >&2
+    return 1
+  fi
+}
+
+should_require_an_idle_empty_query_witness() {
+  local complete invalid
+  complete=$(mktemp "${RUNNER_TEMP:?}/empty-query-proof.XXXXXX")
+  invalid=$(mktemp "${RUNNER_TEMP:?}/empty-query-invalid.XXXXXX")
+
+  # Arrange
+  cat > "$complete" <<'JSON'
+{
+  "status":"valid","errors":0,"workload":"empty_query","warmups":1,"samples":2,
+  "verified_row_count":0,"verified_checkpoint":0,"storage":"local","shape":"unindexed",
+  "seed_rows":0,"topology":"external server","requested_transaction_mode":"replayable",
+  "target":"127.0.0.1:5432","instrumented_exchange_timings":true,"worker_observations_enabled":false,
+  "p50_ns":"18","raw_samples_ns":["17","19"],
+  "exchange_samples_ns":[["1","2","3","4","5"],["1","2","3","4","6"]],
+  "empty_query_control":{
+    "verified_client_exchanges":15,"client_result":"CommandComplete(0)",
+    "raw_witness":{
+      "cycles":5,"separate_connection":true,"frontend":"Query",
+      "empty_query_response_payload_bytes":0,"ready_for_query_status":"I","data_frames":0
+    }
+  }
+}
+JSON
+  jq '.empty_query_control.raw_witness.ready_for_query_status = "T"' "$complete" > "$invalid"
+
+  # Act
+  check_empty_query_report "$complete" 1 2 127.0.0.1:5432
+
+  # Assert
+  if check_empty_query_report "$invalid" 1 2 127.0.0.1:5432 ||
+     check_empty_query_report "$complete" 1 2 127.0.0.1:5433; then
+    echo 'Empty-query validator accepted a non-idle or mismatched wire witness' >&2
     return 1
   fi
 }
@@ -296,6 +343,7 @@ run_driver() {
 
 serial_arm() {
   local block=$1 workload=$2 directory=$3 expected=0 instrumented=false
+  local summary=${4:-"$evidence/serial-summary.jsonl"}
   local resource="$run_id-$block-$workload"
   if [[ $workload == transaction ]]; then expected=1200; fi
   mkdir -p "$directory"/{live,reopened} || return 1
@@ -314,7 +362,11 @@ serial_arm() {
   run_driver "$directory/live/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
     "$work/tier4_projection_write" || return 1
   local report="$directory/live/serial.jsonl"
-  check_serial_report "$report" "$workload" 200 1000 "$expected" "$instrumented" || return 1
+  if [[ $workload == empty_query ]]; then
+    check_empty_query_report "$report" 200 1000 "$pg_address" || return 1
+  else
+    check_serial_report "$report" "$workload" 200 1000 "$expected" "$instrumented" || return 1
+  fi
   stop_server "$directory/live" || return 1
   start_server "$resource-reopened" projection-benchmark "$directory/reopened" || return 1
   run_driver "$directory/reopened/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
@@ -325,7 +377,7 @@ serial_arm() {
   ' "$directory/reopened/serial.jsonl" > /dev/null || return 1
   stop_server "$directory/reopened" || return 1
   jq -c --argjson block "$block" '{block: $block, workload, p50_ns, p95_ns, verified_row_count, verified_checkpoint}' \
-    "$report" >> "$evidence/serial-summary.jsonl"
+    "$report" >> "$summary"
 }
 
 sustained_arm() {
@@ -473,6 +525,7 @@ run_serial_pairs() {
 if [[ ${1:-} == --check-validator ]]; then
   check_serial_receipt_validator
   should_require_five_exchanges_per_instrumented_sample
+  should_require_an_idle_empty_query_witness
   should_require_a_matching_dispatch_checkout_for_runner_images
   should_reject_mixed_image_origins
   should_validate_the_runner_image_identity
@@ -506,8 +559,17 @@ serial_source=$(driver_source "$work/tier4_projection_write")
 if [[ $verification_mode == exchange-timing ]]; then
   printf '%s\n' BEGIN 'SET LOCAL' 'Payload insert or prepared echo' 'Checkpoint update or prepared echo' COMMIT \
     > "$evidence/exchange-order.txt"
-  run_serial_pairs 1
-  exit 0
+  outcome=0
+  if ! run_serial_pairs 1; then outcome=1; fi
+  directory="$evidence/empty-query-control"
+  if serial_arm 1 empty_query "$directory" "$directory/summary.jsonl"; then
+    printf 'verified\n' > "$directory/status.txt"
+  else
+    printf 'invalid_or_incomplete\n' > "$directory/status.txt"
+    outcome=1
+  fi
+  cleanup "$directory"
+  exit "$outcome"
 fi
 sustained_source=$(driver_source "$work/tier4_projection_sustained")
 observer_source=$(driver_source "$work/projection-observer")

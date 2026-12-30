@@ -2,6 +2,8 @@
 mod product;
 #[path = "support/workloads.rs"]
 mod workloads;
+#[path = "tier5_product_projection/writer.rs"]
+mod writer;
 
 use std::sync::Arc;
 use std::thread;
@@ -9,8 +11,7 @@ use std::time::{Duration, Instant};
 
 use product::{FixedRateReport, PgwireFixture};
 use tokio::task::JoinSet;
-
-const TABLE: &str = "product_projection_rows";
+use writer::TABLE;
 
 fn main() {
     let profile = product::profile();
@@ -137,14 +138,7 @@ fn run_window(profile: product::ProductProfile, window: usize) -> WindowReport {
             let id = i64::try_from(sequence % u64::try_from(rows).expect("row count fits u64") + 1)
                 .expect("row id fits i64");
             let position = i64::try_from(sequence + 1).expect("checkpoint fits i64");
-            let email = format!("row-{id}-version-{position}");
-            let sql = format!(
-                "BEGIN; SET LOCAL cassie.projection_write_mode = 'replayable'; UPDATE {TABLE} SET email = '{email}' WHERE id = {id}; UPDATE product_projection_checkpoint SET position = {position}; COMMIT"
-            );
-            cassie
-                .execute_sql(&session, &sql, Vec::new())
-                .map(|_| ())
-                .map_err(|error| error.to_string())
+            writer::apply(&cassie, &session, id, position).map_err(|error| error.to_string())
         })
     });
     let (query_latency_us, consistent_checkpoints) =

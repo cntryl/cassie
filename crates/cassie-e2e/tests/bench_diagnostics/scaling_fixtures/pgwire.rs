@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::Cassie;
+use cassie::app::{Cassie, CassieSession, SessionTransactionStatus};
 use cassie::config::CassieRuntimeConfig;
+use cassie::types::Value;
 use cassie_runtime::CassieError;
 use cassie_test_support::support_sql::with_test_root_password;
 use tokio::net::{TcpListener, TcpStream};
@@ -11,11 +12,91 @@ use super::workloads::{
     pgwire_listener::PgwireListener, prepare_pgwire_client_pool, PgwireTransportBenchContext,
 };
 
+#[path = "../../../benches/tier5_product_projection/writer.rs"]
+mod projection_writer;
+
 fn fixture() -> (Arc<Cassie>, CassieRuntimeConfig) {
     let config = with_test_root_password(CassieRuntimeConfig::default());
     let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("create memory fixture");
     cassie.startup().expect("start memory fixture");
     (Arc::new(cassie), config)
+}
+
+fn product_projection_fixture() -> (Arc<Cassie>, CassieSession, CassieSession) {
+    let (cassie, _) = fixture();
+    let reader = cassie.create_session("root", None);
+    let writer = cassie.create_session("product-projector", None);
+    for sql in [
+        "CREATE TABLE product_projection_rows (id INT PRIMARY KEY, email TEXT NOT NULL)",
+        "INSERT INTO product_projection_rows VALUES (1, 'row-1-seed')",
+        "CREATE TABLE product_projection_checkpoint (position BIGINT NOT NULL CHECK (position >= 0))",
+        "INSERT INTO product_projection_checkpoint VALUES (0)",
+    ] {
+        cassie
+            .execute_sql(&reader, sql, Vec::new())
+            .expect("seed one product projection row and checkpoint");
+    }
+    (cassie, reader, writer)
+}
+
+fn product_projection_rows(cassie: &Cassie, reader: &CassieSession) -> Vec<Vec<Value>> {
+    let sql = "SELECT p.email, c.position FROM product_projection_rows p \
+               CROSS JOIN product_projection_checkpoint c WHERE p.id = 1";
+    cassie
+        .execute_sql(reader, sql, Vec::new())
+        .expect("read the projection and checkpoint from another session")
+        .rows()
+        .to_vec()
+}
+
+/// Refs #1350.
+#[test]
+fn should_publish_the_product_row_and_checkpoint_before_acknowledgement() {
+    // Arrange
+    let (cassie, reader, writer) = product_projection_fixture();
+
+    // Act
+    let acknowledged = projection_writer::apply(&cassie, &writer, 1, 1);
+    let visible = product_projection_rows(&cassie, &reader);
+
+    // Assert
+    acknowledged.expect("acknowledge a committed projection event");
+    assert_eq!(
+        visible,
+        vec![vec![
+            Value::String("row-1-version-1".to_owned()),
+            Value::Int64(1)
+        ]]
+    );
+}
+
+/// Refs #1350.
+#[test]
+fn should_roll_back_the_product_transaction_given_a_checkpoint_error() {
+    // Arrange
+    let (cassie, reader, writer) = product_projection_fixture();
+
+    // Act
+    let failure = projection_writer::apply(&cassie, &writer, 1, -1)
+        .expect_err("reject the invalid checkpoint");
+    let visible = product_projection_rows(&cassie, &reader);
+
+    // Assert
+    assert_eq!(
+        (
+            failure.sql_state(),
+            writer.transaction_status_snapshot(),
+            visible
+        ),
+        (
+            "23514",
+            SessionTransactionStatus::Idle,
+            vec![vec![
+                Value::String("row-1-seed".to_owned()),
+                Value::Int64(0)
+            ]]
+        ),
+    );
 }
 
 pub(super) fn pool_client_config(

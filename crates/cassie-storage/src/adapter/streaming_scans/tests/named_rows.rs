@@ -118,6 +118,60 @@ fn should_return_only_the_named_rows_in_scan_order() {
     assert_eq!(midge.query_scan_entries_for_diagnostics() - before, 4);
 }
 
+/// Refs #1870
+#[test]
+fn should_override_only_the_selected_instance_sequential_lane_read() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let document_fixture = fixture(CollectionStorageMode::RowStore);
+    let direct_fixture = fixture(CollectionStorageMode::RowStore);
+    for midge in [&document_fixture, &direct_fixture] {
+        put(midge, "a", json!({"qty": 1, "note": null}));
+        put(midge, "b", json!({"qty": 2, "note": "second"}));
+    }
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut sequential = cursor(&document_fixture);
+    let mut direct = cursor(&direct_fixture);
+    let mut restricted = cursor(&document_fixture);
+    assert!(restricted.restrict_to(named(&["b"])));
+
+    // Act
+    document_fixture.set_sequential_lanes_enabled_for_test(false);
+    let declined = sequential
+        .try_next_lanes_with_integer_filter(&document_fixture, 1, &request, "qty", 1..=2)
+        .expect("decline sequential lanes");
+    let documents = sequential
+        .try_next_typed_documents(&document_fixture, 1, &request)
+        .expect("typed document read")
+        .expect("eligible documents");
+    let direct = direct
+        .try_next_lanes(&direct_fixture, 1, &request)
+        .expect("unrelated instance read")
+        .expect("eligible lanes");
+    let restricted = restricted
+        .try_next_lanes(&document_fixture, 1, &request)
+        .expect("named read")
+        .expect("eligible named lanes");
+    document_fixture.set_sequential_lanes_enabled_for_test(true);
+    let resumed = sequential
+        .try_next_lanes(&document_fixture, 1, &request)
+        .expect("restore sequential lanes")
+        .expect("eligible lanes");
+
+    // Assert
+    assert!(declined.is_none());
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].id(), "a");
+    assert_eq!(
+        documents[0].document().payload,
+        json!({"qty": 1, "note": null})
+    );
+    assert_eq!(quantities(&direct), &[1]);
+    assert_eq!(quantities(&restricted), &[2]);
+    assert_eq!(quantities(&resumed), &[2]);
+}
+
 #[test]
 fn should_decode_named_rows_into_lanes_page_by_page() {
     // Arrange

@@ -12,6 +12,8 @@ const BINARY_EXTENDED_INVOCATIONS_PER_SAMPLE: u64 = 64;
 
 #[path = "tier4_integration_pgwire/mixed_admission.rs"]
 mod mixed_admission;
+#[path = "tier4_integration_pgwire/plan_cache/mod.rs"]
+mod plan_cache;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]
@@ -27,6 +29,7 @@ fn main() {
         mixed_admission::measure(&mut runner, mixed);
     }
     runner.finish();
+    plan_cache::run_if_selected();
 }
 
 fn measure_single_client_cases(runner: &mut stress::CassieStressRunner) {

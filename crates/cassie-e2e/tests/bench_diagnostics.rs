@@ -19,6 +19,8 @@ pub mod column_profiles;
 mod graph_topology;
 #[path = "bench_operations/artifacts/host_identity.rs"]
 mod host_identity_tests;
+#[path = "../benches/tier4_integration_pgwire/plan_cache/schedule.rs"]
+mod plan_cache_schedule;
 #[path = "bench_diagnostics/replay_index_metadata.rs"]
 mod replay_index_metadata;
 #[path = "bench_diagnostics/replay_mode.rs"]

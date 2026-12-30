@@ -22,6 +22,24 @@ idle machine for a full run. The report goes to `target/parity/report.json` and
 records the verified PostgreSQL version and image. The exit code is 0 only when
 correctness and performance pass.
 
+## GitHub Actions qualification
+
+Dispatch **Verify PostgreSQL parity** on the source revision to qualify. Its
+full gate runs this harness on native Ubuntu ARM64 with Python 3.12 and the
+pinned dependencies. It requires Docker CPU quota, memory and swap controls.
+The checked-out tree builds the Cassie image by default.
+To reuse a published image, supply its `sha256:...` digest as
+`cassie_image_digest`. The workflow verifies the image's revision label
+against the checked-out commit and requires Linux ARM64.
+
+Download the `postgresql-parity-*` artifact for the report, harness output,
+source and runner provenance, and Cassie image identity. The parity step has
+a shorter timeout than the job so the uploader can collect available evidence
+on failure or timeout. A canceled job or lost runner can interrupt the
+upload. Pull requests that change the workflow or harness run focused unit
+checks. Qualification requires a completed full dispatch and a passing
+parity verdict. [Verify PostgreSQL parity](../../.github/workflows/verify-postgresql-parity.yml)
+
 ## 1. Correctness
 
 Correctness runs on the 2 vCPU, 4 GiB profile and stops the run when anything

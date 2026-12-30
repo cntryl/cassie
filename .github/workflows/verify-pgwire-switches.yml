@@ -1,0 +1,61 @@
+name: Verify pgwire context switches
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/verify-pgwire-switches.yml
+      - .github/scripts/verify-pgwire-switches.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check measurement script syntax
+        run: bash -n .github/scripts/verify-pgwire-switches.sh
+      - name: Check row, task identity, and protocol validators
+        run: bash .github/scripts/verify-pgwire-switches.sh --check-validators
+
+  measure:
+    if: github.event_name == 'workflow_dispatch'
+    needs: syntax
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install stock PostgreSQL client and Linux profiling tools
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pgwire-switches"
+          {
+            sudo apt-get update &&
+              sudo apt-get install -y --no-install-recommends jq postgresql-common &&
+              sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y &&
+              sudo apt-get install -y --no-install-recommends postgresql-client-18 && {
+                if ! sudo apt-get install -y --no-install-recommends linux-tools-generic; then
+                  echo 'Profiling tool installation failed. The measurement will check for an available perf binary after counting switches.'
+                fi
+              }
+          } 2>&1 | tee "$RUNNER_TEMP/pgwire-switches/install.log"
+      - name: Measure matched Cassie builds and sample scheduler tracepoints
+        timeout-minutes: 60
+        run: bash .github/scripts/verify-pgwire-switches.sh "$RUNNER_TEMP/pgwire-switches"
+      - name: Upload raw pgwire verification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pgwire-switches-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pgwire-switches
+          if-no-files-found: error
+          compression-level: 1

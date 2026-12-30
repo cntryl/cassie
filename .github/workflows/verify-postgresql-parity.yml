@@ -1,0 +1,125 @@
+name: Verify PostgreSQL parity
+
+on:
+  workflow_dispatch:
+    inputs:
+      cassie_image_digest:
+        description: Optional immutable Cassie image digest for this exact source revision
+        required: false
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/verify-postgresql-parity.yml'
+      - 'tools/parity/**'
+
+permissions:
+  contents: read
+
+jobs:
+  harness-tests:
+    if: github.event_name == 'pull_request'
+    name: Test parity harness
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tools/parity/requirements.txt
+      - run: >-
+          python -m unittest
+          tools.parity.tests.test_corpus
+          tools.parity.tests.test_perf
+          tools.parity.tests.test_writes
+
+  full-parity:
+    if: github.event_name == 'workflow_dispatch'
+    name: Full parity gate (Linux ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      PARITY_OUTPUT: target/parity-actions
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Record source and runner
+        shell: bash
+        run: |
+          mkdir -p "$PARITY_OUTPUT"
+          {
+            printf 'run_id=%s\nrun_attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            date --utc --iso-8601=seconds
+            uname -a
+            lscpu
+            free -b
+            df -Pk .
+            docker version
+            docker info --format 'docker host={{.OSType}}/{{.Architecture}} cpus={{.NCPU}} memory_bytes={{.MemTotal}} storage={{.Driver}} cpu_cfs_quota={{.CPUCfsQuota}} memory_limit={{.MemoryLimit}} swap_limit={{.SwapLimit}}'
+            sha256sum Cargo.lock tools/parity/requirements.txt
+          } > "$PARITY_OUTPUT/provenance.txt" 2>&1
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(uname -m)" == aarch64 ]]
+          read -r cpus memory cpu_quota memory_limit swap_limit <<< "$(docker info --format '{{.NCPU}} {{.MemTotal}} {{.CPUCfsQuota}} {{.MemoryLimit}} {{.SwapLimit}}')"
+          if [[ "$cpu_quota" != true || "$memory_limit" != true || "$swap_limit" != true ]]; then
+            echo 'The Docker daemon must enforce CPU quota, memory and swap limits. See provenance.txt.' >&2
+            exit 1
+          fi
+          if (( cpus < 4 || memory <= 8 * 1024 * 1024 * 1024 )); then
+            echo 'The runner cannot host both 2-CPU, 4-GiB servers and the parity client.' >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tools/parity/requirements.txt
+      - name: Run full parity gate
+        timeout-minutes: 150
+        shell: bash
+        env:
+          CASSIE_IMAGE_DIGEST: ${{ inputs.cassie_image_digest }}
+        run: |
+          set -euo pipefail
+          {
+            python --version
+            python -c 'import psycopg; print(f"psycopg={psycopg.__version__} libpq={psycopg.pq.version()}")'
+          } >> "$PARITY_OUTPUT/provenance.txt"
+
+          args=(--output "$PARITY_OUTPUT")
+          image="cassie-parity:$GITHUB_SHA"
+          if [[ -n "$CASSIE_IMAGE_DIGEST" ]]; then
+            if [[ ! "$CASSIE_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo 'Expected a sha256 digest for a published Cassie image.' >&2
+              exit 1
+            fi
+            image="ghcr.io/cntryl/cassie@$CASSIE_IMAGE_DIGEST"
+            docker pull --platform linux/arm64 "$image"
+            revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")
+            platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+            if [[ "$revision" != "$GITHUB_SHA" || "$platform" != linux/arm64 ]]; then
+              echo 'The Cassie image must match the checked-out commit and Linux ARM64 runner.' >&2
+              exit 1
+            fi
+            args+=(--cassie-image "$image")
+          fi
+
+          status=0
+          python -u -m tools.parity "${args[@]}" 2>&1 | tee "$PARITY_OUTPUT/parity.log" || status=$?
+          if ! docker image inspect --format 'id={{.Id}} platform={{.Os}}/{{.Architecture}} digests={{json .RepoDigests}} revision={{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image" > "$PARITY_OUTPUT/cassie-image.txt" 2>&1; then
+            if (( status == 0 )); then
+              exit 1
+            fi
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: postgresql-parity-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/parity-actions/
+          if-no-files-found: error
+          retention-days: 30

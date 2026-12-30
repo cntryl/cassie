@@ -38,12 +38,44 @@ fn should_select_only_manual_full_tier3_sales_counter_dispatch() {
 
     // Act
     let selected = cases.map(|(event, workflow, profile, payload, _)| {
-        sales_counter_dispatch::selects(event, workflow, profile, || payload)
+        sales_counter_dispatch::selects(event, workflow, profile, None, || payload)
             .expect("valid dispatch event")
     });
 
     // Assert
     assert_eq!(selected, cases.map(|(_, _, _, _, expected)| expected));
+}
+
+/// Refs #1870
+#[test]
+fn should_limit_rowstore_diagnostic_to_named_full_dispatch() {
+    // Arrange
+    let owner = "tier3_system_typed_primitive";
+    let cases = [
+        (Some(owner), true),
+        (Some("tier3_system_query"), false),
+        (Some(""), false),
+        (None, false),
+    ];
+
+    // Act
+    let selected = cases.map(|(requested_owner, _)| {
+        let mut inputs = json!({"tier": "tier3", "profile": "full"});
+        if let Some(requested_owner) = requested_owner {
+            inputs["owner"] = json!(requested_owner);
+        }
+        sales_counter_dispatch::selects(
+            "workflow_dispatch",
+            "Bench Tiers 1–3",
+            "full",
+            Some(owner),
+            || serde_json::to_vec(&json!({"inputs": inputs})).expect("encode dispatch event"),
+        )
+        .expect("valid dispatch event")
+    });
+
+    // Assert
+    assert_eq!(selected, cases.map(|(_, expected)| expected));
 }
 
 #[test]

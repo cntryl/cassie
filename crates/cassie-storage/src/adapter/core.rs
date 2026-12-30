@@ -178,6 +178,8 @@ pub struct Midge {
         super::vector_indexes::VectorIndexMaintenanceMetrics,
     value_hooks: OnceLock<StorageValueHooks>,
     pub(super) lane_cache: super::lane_cache::LaneCache,
+    #[cfg(any(test, feature = "storage-test-hooks"))]
+    pub(super) sequential_lanes_disabled: std::sync::atomic::AtomicBool,
     pub(super) row_cache: super::row_cache::RowCache,
     /// Scalar index probe results (`scalar_indexes/probe_cache.rs`).
     pub(super) index_probe_cache: super::row_cache::RowCache,
@@ -230,6 +232,15 @@ mod value_hook_tests {
 }
 
 impl Midge {
+    /// Selects the sequential heap transport for subsequent calls on this fixture.
+    /// The caller must finish each read before changing the selection.
+    #[cfg(any(test, feature = "storage-test-hooks"))]
+    #[doc(hidden)]
+    pub fn set_sequential_lanes_enabled_for_test(&self, enabled: bool) {
+        self.sequential_lanes_disabled
+            .store(!enabled, Ordering::Relaxed);
+    }
+
     #[cfg(any(test, feature = "storage-test-hooks"))]
     #[doc(hidden)]
     pub fn reset_write_stall_clear_waits_for_test(&self) {
@@ -409,6 +420,8 @@ impl Midge {
                 super::vector_indexes::VectorIndexMaintenanceMetrics::default(),
             value_hooks: OnceLock::new(),
             lane_cache: super::lane_cache::LaneCache::default(),
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            sequential_lanes_disabled: std::sync::atomic::AtomicBool::new(false),
             row_cache: super::row_cache::RowCache::default(),
             index_probe_cache: super::row_cache::RowCache::new(
                 super::row_cache::index_probe_budget(super::row_cache::DEFAULT_ROW_CACHE_MAX_BYTES),

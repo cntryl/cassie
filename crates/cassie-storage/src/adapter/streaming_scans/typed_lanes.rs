@@ -157,6 +157,14 @@ impl MidgeRowCursor {
         let Some(fields) = self.projection.as_ref() else {
             return Ok(None);
         };
+        #[cfg(any(test, feature = "storage-test-hooks"))]
+        if self.named.is_none()
+            && midge
+                .sequential_lanes_disabled
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Ok(None);
+        }
         self.ahead.discard();
         let resolved = match std::mem::take(&mut self.lane_selection) {
             lane_proof::LaneSelection::Unresolved => {

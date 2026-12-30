@@ -7,6 +7,20 @@ executable identity, host and resource limits. The benchmark reports the
 visible cgroup settings when available. A different allocation is a local
 diagnostic.
 
+On GitHub Actions, manually run **Bench Endurance** with `profile=full`.
+The connection-storm owner completes its ordinary benchmark, then profiles
+the exact same benchmark executable in a private Linux ARM64 container. The
+container gives the combined client and Cassie server process a one-CPU quota
+and 2 GiB of memory. The fixture verifies the effective cgroup limits before
+timing and connects only through loopback inside that container. Its
+`password-login-2072` artifact includes the executable and runtime image
+identities, quota, per-connection samples, worker counts and CPU attribution.
+The standard build reports integer millisecond wall time from dispatch through
+completion and exact start/completion counts. Feature builds also provide the
+nanosecond worker phase counters below.
+
+The standalone Unix profile remains available with the observation feature:
+
 ```sh
 CASSIE_STORAGE_MODE=memory BENCH_PASSWORD_LOGIN_PROFILE=1 CARGO_PROFILE_BENCH_DEBUG=1 cargo bench --locked -p cassie-e2e --features replay-benchmark-observation --bench tier5_connection_storm
 ```

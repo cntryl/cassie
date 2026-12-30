@@ -296,6 +296,31 @@ fn should_release_owned_pgwire_socket_when_the_driver_is_cancelled() {
 #[path = "../../../benches/tier5_connection_storm/login_samples.rs"]
 mod login_samples;
 
+#[path = "../../../benches/tier5_connection_storm/login_quota.rs"]
+mod login_quota;
+
+/// Refs #2072.
+#[test]
+fn should_require_the_hosted_password_profile_resource_limits() {
+    // Arrange
+    let cases = [
+        ("100000 100000\n", "2147483648\n", "0\n", true),
+        ("25000 25000", "2147483648", "0", true),
+        ("max 100000", "2147483648", "0", false),
+        ("200000 100000", "2147483648", "0", false),
+        ("0 0", "2147483648", "0", false),
+        ("100000 100000 extra", "2147483648", "0", false),
+        ("100000 100000", "max", "0", false),
+        ("100000 100000", "2147483648", "max", false),
+    ];
+
+    // Act
+    let accepted = cases.map(|(cpu, ram, swap, _)| login_quota::is_hosted_quota(cpu, ram, swap));
+
+    // Assert
+    assert_eq!(accepted, cases.map(|(_, _, _, accepted)| accepted));
+}
+
 /// Refs #2072.
 #[test]
 fn should_count_each_password_sample_once_when_frames_overlap_or_are_missing() {

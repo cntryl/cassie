@@ -668,3 +668,40 @@ fn should_attribute_extracted_subsystems_inside_executor_dispatch() {
     // Assert
     assert_eq!(observed, expected);
 }
+
+#[path = "../tier3_system_typed_primitive/finished_input_gate.rs"]
+mod finished_input_gate;
+
+/// Refs #1875
+#[test]
+fn should_require_the_finished_input_child_marker_on_a_named_dispatch() {
+    // Arrange
+    let valid =
+        br#"{"inputs":{"tier":"tier3","profile":"full","owner":"tier3_system_typed_primitive"}}"#;
+    let wrong_owner =
+        br#"{"inputs":{"tier":"tier3","profile":"full","owner":"tier3_system_query"}}"#;
+    let cases: [(Option<&str>, &str, &[u8], bool); 5] = [
+        (Some("1"), "workflow_dispatch", valid, true),
+        (Some("1"), "workflow_dispatch", wrong_owner, false),
+        (Some("1"), "schedule", valid, false),
+        (None, "workflow_dispatch", valid, false),
+        (Some("other"), "workflow_dispatch", valid, false),
+    ];
+
+    // Act
+    let selected = cases.map(|(marker, event, input, _)| {
+        finished_input_gate::is_selected_child(marker, || {
+            sales_counter_dispatch::selects(
+                event,
+                "Bench Tiers 1–3",
+                "full",
+                Some("tier3_system_typed_primitive"),
+                || input,
+            )
+            .expect("dispatch inputs")
+        })
+    });
+
+    // Assert
+    assert_eq!(selected, cases.map(|(_, _, _, expected)| expected));
+}

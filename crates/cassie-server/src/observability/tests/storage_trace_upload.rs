@@ -8,8 +8,8 @@ use cassie_storage::adapter::Midge;
 use opentelemetry_proto::tonic::common::v1::any_value::Value as AttributeValue;
 use opentelemetry_proto::tonic::trace::v1::status::StatusCode;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_postgres::{NoTls, SimpleQueryMessage};
 
 const PROVIDER_BUCKET: &str = "private_wal_trace_bucket";
@@ -77,6 +77,10 @@ async fn upload_after_client_ack(directory: &Path) -> u64 {
         )
         .expect("open seal-on-demand simulated storage"),
     );
+    let (setup_complete, completed) = mpsc::channel();
+    let startup_storage = Arc::clone(&midge);
+    let setup_sealer =
+        tokio::task::spawn_blocking(move || seal_setup_wal(&startup_storage, &completed));
     let cassie = Cassie::new_with_test_midge_and_config(Arc::clone(&midge), config.clone())
         .expect("initialize Cassie with simulated storage");
     let fixture = Fixture::serve(cassie, config).await;
@@ -96,7 +100,14 @@ async fn upload_after_client_ack(directory: &Path) -> u64 {
         ))
         .await
         .expect("create the traced table");
+    let completion = setup_complete.send(());
+    setup_sealer.await.expect("join the setup WAL sealer");
+    completion.expect("hand the setup WAL boundary to its sealer");
     let before = midge.cloud_wal_trace_metrics_for_test().unwrap();
+    assert_eq!(
+        before.wal_pending_writes, 0,
+        "setup must leave an empty WAL segment"
+    );
 
     // Stock simple_query finishes only after it reads ReadyForQuery.
     let answer = client
@@ -117,6 +128,10 @@ async fn upload_after_client_ack(directory: &Path) -> u64 {
     let acknowledged_at = u64::try_from(acknowledged_at).unwrap();
     let waiting = midge.cloud_wal_trace_metrics_for_test().unwrap();
     assert!(waiting.current_sequence > before.current_sequence);
+    assert_eq!(
+        waiting.wal_cloud_durable_seq, before.wal_cloud_durable_seq,
+        "the cloud WAL frontier must stay at the setup boundary through the INSERT acknowledgement"
+    );
     assert!(waiting.wal_cloud_durable_seq < waiting.current_sequence);
     assert!(waiting.wal_pending_writes > 0);
 
@@ -139,6 +154,42 @@ async fn upload_after_client_ack(directory: &Path) -> u64 {
     fixture.stop().await;
     midge.shutdown_owned_for_test(UPLOAD_DEADLINE).unwrap();
     acknowledged_at
+}
+
+// Startup and DDL wait for durable WAL on their own, including on reopen.
+// Seal only observed setup work, then drain and exit at the fixture's signal.
+fn seal_setup_wal(midge: &Midge, completed: &mpsc::Receiver<()>) {
+    let deadline = Instant::now() + UPLOAD_DEADLINE * 2;
+    let mut setup_complete = false;
+    loop {
+        if !setup_complete {
+            match completed.try_recv() {
+                Ok(()) => setup_complete = true,
+                Err(mpsc::TryRecvError::Empty) => (),
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "simulated setup WAL did not become durable"
+        );
+        let progress = midge
+            .cloud_wal_trace_metrics_for_test()
+            .expect("read startup WAL metrics");
+        let durable = progress.wal_cloud_durable_seq >= progress.current_sequence
+            || ((setup_complete || progress.wal_pending_writes > 0)
+                && midge
+                    .wait_cloud_wal_for_trace_test(
+                        progress.current_sequence,
+                        remaining.min(UPLOAD_DEADLINE),
+                    )
+                    .expect("seal an observed setup WAL sequence"));
+        if setup_complete && durable {
+            return;
+        }
+        std::thread::yield_now();
+    }
 }
 
 fn assert_delayed_upload(exports: &[Span], commit: &Span, acknowledged_at: u64) {

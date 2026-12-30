@@ -73,34 +73,35 @@ driver_source() {
 }
 
 create_volume() {
-  local volume=$1 directory=$2
-  docker volume create "$volume" > "$directory/volume.txt" || return 1
-  active_volume=$volume
+  local directory=$1
+  active_volume=$(docker volume create) || return 1
+  printf '%s\n' "$active_volume" > "$directory/volume.txt"
 }
 
 start_server() {
   local name=$1 password=$2 directory=$3 health attempt rest_address
-  docker run --detach --name "$name" --platform linux/arm64 --cpus 4 --memory 2g \
+  active_container=$(docker create --name "$name" --platform linux/arm64 --cpus 4 --memory 2g \
     --mount "type=volume,source=$active_volume,target=/data" \
     --publish 127.0.0.1::5432 --publish 127.0.0.1::8080 \
     --env "CASSIE_ROOT_PASSWORD=$password" --env CASSIE_STORAGE_MODE=local \
     --env CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN=1 \
     --env CASSIE_AUTH_USER_ATTEMPTS_PER_MINUTE=1000 \
     --env CASSIE_AUTH_IP_ATTEMPTS_PER_MINUTE=1000 \
-    "$image" > "$directory/container-id.txt" 2> "$directory/container-start.log" || return 1
-  active_container=$name
-  pg_address=$(docker port "$name" 5432/tcp) || return 1
-  rest_address=$(docker port "$name" 8080/tcp) || return 1
+    "$image" 2> "$directory/container-create.log") || return 1
+  printf '%s\n' "$active_container" > "$directory/container-id.txt" || return 1
+  docker start "$active_container" > "$directory/container-start.log" 2>&1 || return 1
+  pg_address=$(docker port "$active_container" 5432/tcp) || return 1
+  rest_address=$(docker port "$active_container" 8080/tcp) || return 1
   [[ $pg_address =~ ^127\.0\.0\.1:[0-9]+$ && $rest_address =~ ^127\.0\.0\.1:[0-9]+$ ]] || return 1
   printf '%s\n' "$pg_address" > "$directory/pgwire-address.txt" || return 1
   docker inspect --format '{{json .HostConfig.PortBindings}} {{json .Mounts}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}' \
-    "$name" > "$directory/placement.txt" || return 1
+    "$active_container" > "$directory/placement.txt" || return 1
   health="http://$rest_address/readyz"
   for ((attempt = 0; attempt < 100; attempt++)); do
     if curl --noproxy '*' --silent --fail --max-time 1 "$health" > "$directory/ready.json"; then
       return 0
     fi
-    [[ $(docker inspect --format '{{.State.Running}}' "$name") == true ]] || return 1
+    [[ $(docker inspect --format '{{.State.Running}}' "$active_container") == true ]] || return 1
     sleep 0.2
   done
   echo 'Docker Cassie did not become ready' >&2
@@ -144,7 +145,7 @@ serial_arm() {
   local resource="$run_id-$block-$workload"
   if [[ $workload == transaction ]]; then expected=1200; fi
   mkdir -p "$directory"/{live,reopened} || return 1
-  create_volume "$resource" "$directory" || return 1
+  create_volume "$directory" || return 1
   start_server "$resource-live" projection-benchmark "$directory/live" || return 1
   local -a settings=(
     "CASSIE_PROJECTION_BENCH_SOURCE=$serial_source" "CASSIE_PROJECTION_BENCH_SERVER_SOURCE=$image"
@@ -172,7 +173,7 @@ serial_arm() {
 sustained_arm() {
   local clients=$1 directory=$2 resource="$run_id-sustained-$1"
   mkdir -p "$directory"/{live,reopened} || return 1
-  create_volume "$resource" "$directory" || return 1
+  create_volume "$directory" || return 1
   start_server "$resource-live" sustained-benchmark "$directory/live" || return 1
   local -a settings=(
     "CASSIE_SUSTAINED_SOURCE=$sustained_source" "CASSIE_SUSTAINED_SERVER_SOURCE=$image"

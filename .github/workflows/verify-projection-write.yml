@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   checks:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -40,7 +41,6 @@ jobs:
 
   verify:
     if: github.event_name == 'workflow_dispatch'
-    needs: checks
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 100
     env:
@@ -57,6 +57,12 @@ jobs:
         with:
           ref: ${{ inputs.source_revision }}
           persist-credentials: false
+      - name: Check the selected revision's workflow helper and receipt validator
+        shell: bash
+        run: |
+          [[ $(git rev-parse HEAD) == "$PROJECTION_SOURCE_REVISION" ]]
+          bash -n .github/scripts/verify-projection-write.sh
+          bash .github/scripts/verify-projection-write.sh --check-validator
       - name: Build matched drivers and verify Docker loopback projection writes
         timeout-minutes: 90
         run: bash .github/scripts/verify-projection-write.sh "$RUNNER_TEMP/projection-write"

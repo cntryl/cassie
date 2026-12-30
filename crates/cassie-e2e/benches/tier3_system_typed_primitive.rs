@@ -1,14 +1,24 @@
-//! #1263 measurement only: actual nullable primitive transport and aggregate paths.
+//! Nullable primitive transport and aggregate paths with a hosted Sales counter comparison.
 use std::io::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "tier3_application_queries/fixture.rs"]
+pub mod application_fixture;
+#[path = "tier3_application_queries/committed_fixture.rs"]
+mod committed_fixture;
 #[path = "tier3_system_typed_primitive/evidence.rs"]
 mod evidence;
 #[path = "tier3_system_typed_primitive/fixture.rs"]
 mod fixture;
+#[path = "support/fixture_dir.rs"]
+mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
+#[path = "tier3_system_typed_primitive/sales_counter_dispatch.rs"]
+mod sales_counter_dispatch;
+#[path = "tier3_system_typed_primitive/sales_counter_pair.rs"]
+mod sales_counter_pair;
 #[path = "support/stress.rs"]
 pub mod stress;
 
@@ -145,7 +155,10 @@ fn main() {
         .unwrap_or_else(|_| "benchmark".into())
         .as_str()
     {
-        "benchmark" => benchmark(),
+        "benchmark" => {
+            benchmark();
+            sales_counter_pair::run_selected();
+        }
         "cpu-profile" => cpu_profile(),
         other => panic!("unsupported primitive measurement mode: {other}"),
     }

@@ -22,6 +22,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[cfg(unix)]
 #[path = "tier3_application_queries/classify.rs"]
 mod classify;
+#[path = "tier3_application_queries/committed_fixture.rs"]
+mod committed_fixture;
 #[path = "tier3_application_queries/fixture.rs"]
 mod fixture;
 #[path = "support/fixture_dir.rs"]
@@ -41,13 +43,12 @@ mod wire;
 #[path = "tier3_application_queries/work.rs"]
 mod work;
 
+#[cfg(feature = "replay-benchmark-observation")]
+use committed_fixture::FIXTURES;
+use committed_fixture::FIXTURE_SHA256;
+use fixture as application_fixture;
 use fixture::{Database, Query, Workload};
 use wire::Wire;
-
-// Seed-42 snapshot shared with the PostgreSQL comparison, and its SHA-256.
-// See `tools/parity/README.md` to regenerate it.
-const FIXTURES: &[u8] = include_bytes!("tier3_application_queries/fixtures.json");
-const FIXTURE_SHA256: &str = "449eb8635375e972eb5441dd6a00e48678f58e836d10a1ebb6f63c262b64c228";
 
 struct Settings {
     storage_mode: String,
@@ -147,20 +148,10 @@ fn number(name: &str, default: usize) -> usize {
     })
 }
 
-fn workloads(filter: Option<&str>) -> Vec<Workload> {
-    assert_eq!(
-        fixture::sha256(FIXTURES),
-        FIXTURE_SHA256,
-        "application fixture differs from the seed 42 comparison"
-    );
-    let data = serde_json::from_slice(FIXTURES).expect("decode application fixtures");
-    fixture::select(data, filter).expect("select application queries")
-}
-
 fn main() {
     let settings = Settings::from_env();
     let started = Instant::now();
-    let selected = workloads(settings.filter.as_deref());
+    let selected = committed_fixture::workloads(settings.filter.as_deref());
     match setting("BENCH_APPLICATION_PARTIALS").as_deref() {
         None | Some("0") => {}
         #[cfg(feature = "replay-benchmark-observation")]

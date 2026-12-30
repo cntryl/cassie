@@ -6,6 +6,8 @@ mod classify;
 mod fixture;
 #[path = "observation.rs"]
 mod observation;
+#[path = "../tier3_system_typed_primitive/sales_counter_dispatch.rs"]
+mod sales_counter_dispatch;
 #[path = "work.rs"]
 mod work;
 
@@ -14,6 +16,35 @@ use cassie::runtime::RuntimeMetricsSnapshot;
 use cassie_core::request::RequestMemory;
 use fixture::{select, Database, Workload};
 use serde_json::json;
+
+/// Refs #1869.
+#[test]
+fn should_select_only_manual_full_tier3_sales_counter_dispatch() {
+    // Arrange
+    let manual = "workflow_dispatch";
+    let tiers = "Bench Tiers 1–3";
+    let full_tier3: &[u8] = br#"{"inputs":{"tier":"tier3","profile":"full"}}"#;
+    let full_all: &[u8] = br#"{"inputs":{"tier":"all","profile":"full"}}"#;
+    let standard_tier3: &[u8] = br#"{"inputs":{"tier":"tier3","profile":"standard"}}"#;
+    let cases = [
+        (manual, tiers, "full", full_tier3, true),
+        ("schedule", tiers, "full", b"", false),
+        (manual, "Bench Smoke", "full", b"", false),
+        (manual, tiers, "standard", b"", false),
+        (manual, tiers, "full", full_all, false),
+        (manual, tiers, "full", standard_tier3, false),
+        (manual, tiers, "full", b"{}", false),
+    ];
+
+    // Act
+    let selected = cases.map(|(event, workflow, profile, payload, _)| {
+        sales_counter_dispatch::selects(event, workflow, profile, || payload)
+            .expect("valid dispatch event")
+    });
+
+    // Assert
+    assert_eq!(selected, cases.map(|(_, _, _, _, expected)| expected));
+}
 
 #[test]
 fn should_encode_each_fixture_digest_byte_with_two_lowercase_digits() {

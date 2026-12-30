@@ -201,7 +201,7 @@ impl Query {
     }
 }
 
-pub(super) struct Database {
+pub struct Database {
     pub(super) cassie: Cassie,
     session: CassieSession,
     config: CassieRuntimeConfig,
@@ -307,13 +307,22 @@ impl Database {
         &self.schema
     }
 
+    pub(super) fn session(&self) -> &CassieSession {
+        &self.session
+    }
+
     pub(super) fn execute(&self, sql: &str) -> QueryResult {
         self.cassie
-            .execute_sql(&self.session, sql, vec![])
+            .execute_sql(self.session(), sql, vec![])
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
 
-    pub(super) fn request(&self, sql: &str) -> (QueryResult, RequestMemory) {
+    /// Returns the result and the memory owner for the application diagnostic.
+    ///
+    /// # Panics
+    /// Panics if the fixture query fails.
+    #[must_use]
+    pub fn request(&self, sql: &str) -> (QueryResult, RequestMemory) {
         self.cassie
             .execute_sql_with_cancellation_converted(
                 &self.session,
@@ -325,10 +334,12 @@ impl Database {
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
 
-    pub(super) fn observed_request(
-        &self,
-        sql: &str,
-    ) -> (QueryResult, RequestMemory, StatementWorkCounts) {
+    /// Also returns the general statement work counters for an untimed request.
+    ///
+    /// # Panics
+    /// Panics if the fixture query fails.
+    #[must_use]
+    pub fn observed_request(&self, sql: &str) -> (QueryResult, RequestMemory, StatementWorkCounts) {
         self.cassie
             .execute_sql_with_cancellation_converted(
                 &self.session,

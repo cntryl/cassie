@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -6,22 +7,38 @@ use cassie::config::CassieRuntimeConfig;
 use cassie::shutdown::Shutdown;
 use tokio_postgres::{Client, NoTls};
 
-pub struct Fixture {
+struct EmbeddedServer {
     cassie: Arc<Cassie>,
     shutdown: Arc<Shutdown>,
     server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
-    pub address: std::net::SocketAddr,
-    pub config: CassieRuntimeConfig,
+}
+
+pub struct Fixture {
+    embedded: Option<EmbeddedServer>,
+    address: SocketAddr,
+    config: CassieRuntimeConfig,
 }
 
 impl Fixture {
-    pub async fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let config = CassieRuntimeConfig {
+    fn config() -> CassieRuntimeConfig {
+        CassieRuntimeConfig {
             password: "sustained-benchmark".to_owned(),
             auth_user_attempts_per_minute: 1_000,
             auth_ip_attempts_per_minute: 1_000,
             ..CassieRuntimeConfig::default()
-        };
+        }
+    }
+
+    pub fn remote(address: SocketAddr) -> Self {
+        Self {
+            embedded: None,
+            address,
+            config: Self::config(),
+        }
+    }
+
+    pub async fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let config = Self::config();
         let cassie = Arc::new(Cassie::new_local_with_data_dir_and_config(
             path,
             config.clone(),
@@ -37,9 +54,11 @@ impl Fixture {
             Arc::clone(&shutdown),
         ));
         Ok(Self {
-            cassie,
-            shutdown,
-            server,
+            embedded: Some(EmbeddedServer {
+                cassie,
+                shutdown,
+                server,
+            }),
             address,
             config,
         })
@@ -55,7 +74,7 @@ impl Fixture {
         tokio_postgres::Error,
     > {
         let (client, connection) = tokio_postgres::Config::new()
-            .host("127.0.0.1")
+            .host(self.address.ip().to_string())
             .port(self.address.port())
             .user("root")
             .password(&self.config.password)
@@ -67,21 +86,27 @@ impl Fixture {
     }
 
     pub async fn close(self) -> Result<(), Box<dyn std::error::Error>> {
-        self.shutdown.request();
-        self.server.await??;
-        self.cassie.shutdown();
+        if let Some(embedded) = self.embedded {
+            embedded.shutdown.request();
+            embedded.server.await??;
+            embedded.cassie.shutdown();
+        }
         Ok(())
     }
 }
 
 pub async fn scalar(client: &Client, sql: &str) -> Result<i64, Box<dyn std::error::Error>> {
     let messages = client.simple_query(sql).await?;
-    let value = messages
-        .iter()
-        .find_map(|message| match message {
-            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
-            _ => None,
-        })
+    let mut rows = messages.iter().filter_map(|message| match message {
+        tokio_postgres::SimpleQueryMessage::Row(row) => Some(row.get(0)),
+        _ => None,
+    });
+    let value = rows
+        .next()
+        .flatten()
         .ok_or_else(|| std::io::Error::other("missing scalar result"))?;
+    if rows.next().is_some() {
+        return Err(std::io::Error::other("expected exactly one scalar row").into());
+    }
     Ok(value.parse()?)
 }

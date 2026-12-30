@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+check_serial_report() {
+  local report=$1 workload=$2 warmups=$3 samples=$4 expected=$5
+  jq -e --arg workload "$workload" --argjson warmups "$warmups" --argjson samples "$samples" --argjson expected "$expected" '
+    ([.raw_samples_ns[] | tonumber] | sort) as $durations |
+    ($samples / 2 | floor) as $middle |
+    (if $samples % 2 == 0 then (($durations[$middle - 1] + $durations[$middle]) / 2 | floor)
+      else $durations[$middle] end) as $median |
+    .status == "valid" and .errors == 0 and .workload == $workload and
+    .warmups == $warmups and .samples == $samples and
+    .verified_row_count == $expected and .verified_checkpoint == $expected and
+    .storage == "local" and .shape == "unindexed" and .seed_rows == 0 and
+    .topology == "external server" and .requested_transaction_mode == "replayable" and
+    .instrumented_exchange_timings == false and .worker_observations_enabled == false and
+    ($durations | length == $samples) and
+    (.p50_ns | tonumber | . == $median)
+  ' "$report" > /dev/null
+}
+
+check_serial_receipt_validator() {
+  local fixture
+  fixture=$(mktemp "${RUNNER_TEMP:?}/serial-proof.XXXXXX")
+  cat > "$fixture" <<'JSON'
+{
+  "status": "valid", "errors": 0, "workload": "transaction", "warmups": 1, "samples": 2,
+  "verified_row_count": 3, "verified_checkpoint": 3, "storage": "local", "shape": "unindexed",
+  "seed_rows": 0, "topology": "external server", "requested_transaction_mode": "replayable",
+  "instrumented_exchange_timings": false, "worker_observations_enabled": false,
+  "p50_ns": "1000000", "raw_samples_ns": ["1000000", "1000000"]
+}
+JSON
+  check_serial_report "$fixture" transaction 1 2 3
+  if check_serial_report "$fixture" transaction 1 2 2 || check_serial_report "$fixture" no_write 1 2 3; then
+    echo 'Serial validator accepted mismatched checkpoint or workload' >&2
+    return 1
+  fi
+}
+
+build_drivers() {
+  local owner
+  rustup toolchain install > "$evidence/rustup.log" 2>&1
+  rustc --version --verbose > "$evidence/rustc.txt"
+  cargo bench --locked -p cassie-e2e --bench tier4_projection_write --bench tier4_projection_sustained \
+    --no-run --message-format=json-render-diagnostics \
+    > "$evidence/build-clients.jsonl" 2> "$evidence/build-clients.log"
+  for owner in tier4_projection_write tier4_projection_sustained; do
+    copy_driver "$owner" "$evidence/build-clients.jsonl" "$work/$owner"
+  done
+  cargo bench --locked -p cassie-e2e --bench tier4_projection_write \
+    --features replay-benchmark-observation --no-run --message-format=json-render-diagnostics \
+    > "$evidence/build-observer.jsonl" 2> "$evidence/build-observer.log"
+  copy_driver tier4_projection_write "$evidence/build-observer.jsonl" "$work/projection-observer"
+  sha256sum "$work"/{tier4_projection_write,tier4_projection_sustained,projection-observer} \
+    > "$evidence/driver-sha256.txt"
+}
+
+copy_driver() {
+  local owner=$1 log=$2 destination=$3 executable
+  executable=$(jq -ser --arg owner "$owner" '
+    [.[] | select(.reason == "compiler-artifact" and .target.name == $owner and
+      (.target.kind | index("bench"))) | .executable | strings] |
+    if length == 1 then .[0] else error("expected one benchmark executable") end
+  ' "$log")
+  install -m 0755 "$executable" "$destination"
+}
+
+driver_source() {
+  local hash
+  read -r hash _ < <(sha256sum "$1")
+  printf '%s tokio-postgres %s benchmark-profile SHA256 %s\n' "$revision" "$client_version" "$hash"
+}
+
+create_volume() {
+  local volume=$1 directory=$2
+  docker volume create "$volume" > "$directory/volume.txt" || return 1
+  active_volume=$volume
+}
+
+start_server() {
+  local name=$1 password=$2 directory=$3 health attempt rest_address
+  docker run --detach --name "$name" --platform linux/arm64 --cpus 4 --memory 2g \
+    --mount "type=volume,source=$active_volume,target=/data" \
+    --publish 127.0.0.1::5432 --publish 127.0.0.1::8080 \
+    --env "CASSIE_ROOT_PASSWORD=$password" --env CASSIE_STORAGE_MODE=local \
+    --env CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN=1 \
+    --env CASSIE_AUTH_USER_ATTEMPTS_PER_MINUTE=1000 \
+    --env CASSIE_AUTH_IP_ATTEMPTS_PER_MINUTE=1000 \
+    "$image" > "$directory/container-id.txt" 2> "$directory/container-start.log" || return 1
+  active_container=$name
+  pg_address=$(docker port "$name" 5432/tcp) || return 1
+  rest_address=$(docker port "$name" 8080/tcp) || return 1
+  [[ $pg_address =~ ^127\.0\.0\.1:[0-9]+$ && $rest_address =~ ^127\.0\.0\.1:[0-9]+$ ]] || return 1
+  printf '%s\n' "$pg_address" > "$directory/pgwire-address.txt" || return 1
+  docker inspect --format '{{json .HostConfig.PortBindings}} {{json .Mounts}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}' \
+    "$name" > "$directory/placement.txt" || return 1
+  health="http://$rest_address/readyz"
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    if curl --noproxy '*' --silent --fail --max-time 1 "$health" > "$directory/ready.json"; then
+      return 0
+    fi
+    [[ $(docker inspect --format '{{.State.Running}}' "$name") == true ]] || return 1
+    sleep 0.2
+  done
+  echo 'Docker Cassie did not become ready' >&2
+  return 1
+}
+
+stop_server() {
+  local directory=$1
+  docker stop --time 60 "$active_container" > "$directory/container-stop.log" 2>&1 || return 1
+  docker logs "$active_container" > "$directory/container.log" 2>&1 || return 1
+  docker inspect --format '{{json .State}}' "$active_container" > "$directory/container-state.json" || return 1
+  jq -e '.ExitCode == 0 and .OOMKilled == false and .Status == "exited"' \
+    "$directory/container-state.json" > /dev/null || return 1
+  docker rm "$active_container" > /dev/null || return 1
+  active_container=''
+}
+
+cleanup() {
+  local directory=$1
+  if [[ -n ${active_container:-} ]]; then
+    docker logs "$active_container" > "$directory/container-failure.log" 2>&1 || true
+    docker rm --force "$active_container" >> "$directory/cleanup.log" 2>&1 || true
+    active_container=''
+  fi
+  if [[ -n ${active_volume:-} ]]; then
+    docker volume rm "$active_volume" >> "$directory/cleanup.log" 2>&1 || true
+    active_volume=''
+  fi
+}
+
+run_driver() {
+  local prefix=$1 status=0
+  shift
+  /usr/bin/time -v -o "$prefix.time.txt" "$@" > "$prefix.jsonl" 2> "$prefix.log" || status=$?
+  printf '%s\n' "$status" > "$prefix.exit-code.txt" || return 1
+  return "$status"
+}
+
+serial_arm() {
+  local block=$1 workload=$2 directory=$3 expected=0
+  local resource="$run_id-$block-$workload"
+  if [[ $workload == transaction ]]; then expected=1200; fi
+  mkdir -p "$directory"/{live,reopened} || return 1
+  create_volume "$resource" "$directory" || return 1
+  start_server "$resource-live" projection-benchmark "$directory/live" || return 1
+  local -a settings=(
+    "CASSIE_PROJECTION_BENCH_SOURCE=$serial_source" "CASSIE_PROJECTION_BENCH_SERVER_SOURCE=$image"
+    CASSIE_PROJECTION_BENCH_STORAGE=local CASSIE_PROJECTION_BENCH_WARMUPS=200 CASSIE_PROJECTION_BENCH_SAMPLES=1000
+    "CASSIE_PROJECTION_BENCH_WORKLOAD=$workload" CASSIE_PROJECTION_BENCH_MODE=replayable
+    CASSIE_PROJECTION_BENCH_SHAPE=unindexed CASSIE_PROJECTION_BENCH_SEED=0
+  )
+  run_driver "$directory/live/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
+    "$work/tier4_projection_write" || return 1
+  local report="$directory/live/serial.jsonl"
+  check_serial_report "$report" "$workload" 200 1000 "$expected" || return 1
+  stop_server "$directory/live" || return 1
+  start_server "$resource-reopened" projection-benchmark "$directory/reopened" || return 1
+  run_driver "$directory/reopened/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
+    CASSIE_PROJECTION_BENCH_VERIFY_REOPEN=yes "$work/tier4_projection_write" || return 1
+  jq -e --argjson expected "$expected" --arg workload "$workload" '
+    .record == "reopened_verification" and .status == "valid" and .run.workload == $workload and
+    .verified_row_count == $expected and .verified_checkpoint == $expected
+  ' "$directory/reopened/serial.jsonl" > /dev/null || return 1
+  stop_server "$directory/reopened" || return 1
+  jq -c --argjson block "$block" '{block: $block, workload, p50_ns, p95_ns, verified_row_count, verified_checkpoint}' \
+    "$report" >> "$evidence/serial-summary.jsonl"
+}
+
+sustained_arm() {
+  local clients=$1 directory=$2 resource="$run_id-sustained-$1"
+  mkdir -p "$directory"/{live,reopened} || return 1
+  create_volume "$resource" "$directory" || return 1
+  start_server "$resource-live" sustained-benchmark "$directory/live" || return 1
+  local -a settings=(
+    "CASSIE_SUSTAINED_SOURCE=$sustained_source" "CASSIE_SUSTAINED_SERVER_SOURCE=$image"
+    "CASSIE_SUSTAINED_CLIENTS=$clients" CASSIE_SUSTAINED_SECONDS=30
+  )
+  run_driver "$directory/live/sustained" env "${settings[@]}" "CASSIE_SUSTAINED_REMOTE=$pg_address" \
+    "$work/tier4_projection_sustained" || return 1
+  jq -ce --argjson clients "$clients" '
+    select(.record == "verification" and .valid and .clients == $clients and
+      (.initial_progress | length == $clients and all(.[]; .matches and .exact_sequences_and_payloads)))
+  ' "$directory/live/sustained.jsonl" > "$directory/live/verified.json" || return 1
+  stop_server "$directory/live" || return 1
+  start_server "$resource-reopened" sustained-benchmark "$directory/reopened" || return 1
+  run_driver "$directory/reopened/sustained" env "${settings[@]}" "CASSIE_SUSTAINED_REMOTE=$pg_address" \
+    "CASSIE_SUSTAINED_VERIFY_FROM=$directory/live/verified.json" "$work/tier4_projection_sustained" || return 1
+  jq -e --argjson clients "$clients" '
+    .record == "reopened_verification" and .valid and .clients == $clients and
+    (.recovered_progress | length == $clients and all(.[]; .matches and .exact_sequences_and_payloads)) and
+    (.replayed_next_event | length == $clients and all(.[]; .matches and .exact_sequences_and_payloads))
+  ' "$directory/reopened/sustained.jsonl" > /dev/null || return 1
+  stop_server "$directory/reopened" || return 1
+  jq -c '{clients, acknowledged, closed_loop_acknowledged_per_second_including_start_barrier_and_drain}' \
+    "$directory/live/verified.json" >> "$evidence/sustained-summary.jsonl"
+}
+
+observe_native_commits() {
+  local directory="$evidence/in-process-observation"
+  mkdir -p "$directory" || return 1
+  run_driver "$directory/serial" env TMPDIR="$work" "CASSIE_PROJECTION_BENCH_SOURCE=$observer_source" \
+    CASSIE_PROJECTION_BENCH_WARMUPS=20 CASSIE_PROJECTION_BENCH_SAMPLES=100 \
+    CASSIE_PROJECTION_BENCH_INSTRUMENT=yes CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS=yes \
+    "$work/projection-observer" || return 1
+  jq -e '
+    def total($snapshot; $key):
+      reduce $snapshot[] as $worker (0; . + ($worker[$key] | numbers // error("missing worker counter: " + $key)));
+    def difference($before; $after; $key):
+      (total($after; $key) - total($before; $key)) |
+      if . < 0 then error("worker counter regressed: " + $key) else . end;
+    def observation:
+      .[0] as $before | .[5] as $after |
+      {primary_attempts: difference($before; $after; "native_primary_attempts"),
+        native_attempts: difference($before; $after; "native_attempts"),
+        native_successes: difference($before; $after; "native_successes"),
+        workers_without_observation: difference($before; $after; "workers_without_observation")};
+    if .status != "valid" or .errors != 0 or .storage != "local" or .workload != "transaction"
+      or (.worker_observations_enabled | not) or .server_source != null
+      or .verified_row_count != 120 or .verified_checkpoint != 120 or .samples != 100
+      or (.worker_observation_samples | length != 100 or any(.[]; length != 6))
+      or (.native_before.wal_append_count | type != "number")
+      or (.native_after.wal_append_count | type != "number") then error("incomplete observation receipt")
+    else . end |
+    (.native_after.wal_append_count - .native_before.wal_append_count) as $wal |
+    [.worker_observation_samples[] | observation] as $commits |
+    if $wal < 0 or any($commits[]; .native_attempts != .native_successes or .workers_without_observation != 0)
+    then error("incomplete native commit or WAL observations") else . end |
+    {samples: .samples, primary_commits: ($commits | map(.primary_attempts) | add),
+      primary_commits_by_transaction: ($commits | map(.primary_attempts)), midge_wal_appends: $wal,
+      native_scope: "completed request workers, primary is outside named maintenance scopes",
+      wal_scope: "whole engine during measured interval, including background work"}
+  ' "$directory/serial.jsonl" > "$directory/primary-commits-and-wal.json"
+}
+
+prepare_evidence() {
+  [[ $(uname -m) == aarch64 ]]
+  [[ $(git rev-parse HEAD) == "$revision" ]]
+  docker pull --platform linux/arm64 "$image" > "$evidence/docker-pull.log" 2>&1
+  docker image inspect "$image" > "$evidence/image.json"
+  jq -e --arg rev "$revision" '
+    .[0] | .Architecture == "arm64" and .Os == "linux" and
+    .Config.Labels["org.opencontainers.image.revision"] == $rev
+  ' "$evidence/image.json" > /dev/null
+  {
+    git show --no-patch --format='commit=%H%ntree=%T' HEAD
+    printf 'image=%s\ntokio_postgres=%s\nrunner_image=%s %s\n' "$image" "$client_version" "${ImageOS:-}" "${ImageVersion:-}"
+    cat rust-toolchain.toml
+    uname -a
+    lscpu
+    free -m
+    docker version
+    docker info --format 'CPUs={{.NCPU}} memory_bytes={{.MemTotal}} storage_driver={{.Driver}}'
+  } > "$evidence/environment.txt"
+}
+
+run_serial_pairs() {
+  local block workload directory status=0
+  local -a forward=(transaction no_write) reverse=(no_write transaction) order
+  : > "$evidence/serial-summary.jsonl"
+  for block in 1 2 3; do
+    if (( block % 2 )); then order=("${forward[@]}"); else order=("${reverse[@]}"); fi
+    for workload in "${order[@]}"; do
+      directory="$evidence/serial-$block-$workload"
+      if serial_arm "$block" "$workload" "$directory"; then
+        printf 'verified\n' > "$directory/status.txt"
+      else
+        printf 'invalid_or_incomplete\n' > "$directory/status.txt"
+        status=1
+      fi
+      cleanup "$directory"
+    done
+  done
+  jq -s '
+    sort_by(.block) | group_by(.block) |
+    map({block: .[0].block, write: map(select(.workload == "transaction")) | first,
+      no_write: map(select(.workload == "no_write")) | first})
+  ' "$evidence/serial-summary.jsonl" > "$evidence/serial-pairs.json" || return 1
+  if (( status != 0 )); then
+    printf 'incomplete_measurements\n' > "$evidence/latency-status.txt"
+    return 1
+  fi
+  if jq -e 'length == 3 and all(.[]; .write != null and .no_write != null and (.write.p50_ns | tonumber < 1000000))' \
+    "$evidence/serial-pairs.json" > /dev/null; then
+    printf 'all_three_write_medians_below_1ms\n' > "$evidence/latency-status.txt"
+  else
+    printf 'write_median_target_missed\n' > "$evidence/latency-status.txt"
+    return 1
+  fi
+}
+
+if [[ ${1:-} == --check-validator ]]; then
+  check_serial_receipt_validator
+  echo 'Serial receipt validator fixtures passed'
+  exit 0
+fi
+
+evidence=${1:?expected workflow artifact directory}
+revision=${PROJECTION_SOURCE_REVISION:?}
+digest=${PROJECTION_IMAGE_DIGEST:?}
+[[ $revision =~ ^[0-9a-f]{40}$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+image="ghcr.io/cntryl/cassie@$digest"
+run_id="cassie-projection-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+work=$(mktemp -d "${RUNNER_TEMP:?}/projection-work.XXXXXX")
+mkdir -p "$evidence"
+trap 'cleanup "$evidence"' EXIT
+client_version=$(awk '/^name = "tokio-postgres"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
+[[ -n $client_version ]]
+prepare_evidence
+build_drivers
+serial_source=$(driver_source "$work/tier4_projection_write")
+sustained_source=$(driver_source "$work/tier4_projection_sustained")
+observer_source=$(driver_source "$work/projection-observer")
+
+outcome=0
+if ! run_serial_pairs; then outcome=1; fi
+: > "$evidence/sustained-summary.jsonl"
+for clients in 1 4 16; do
+  directory="$evidence/sustained-$clients"
+  if sustained_arm "$clients" "$directory"; then
+    printf 'verified\n' > "$directory/status.txt"
+  else
+    printf 'invalid_or_incomplete\n' > "$directory/status.txt"
+    outcome=1
+  fi
+  cleanup "$directory"
+done
+if ! observe_native_commits; then
+  printf 'invalid_or_incomplete\n' > "$evidence/in-process-observation/status.txt"
+  outcome=1
+fi
+exit "$outcome"

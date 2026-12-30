@@ -1,15 +1,16 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Barrier;
 use tokio_postgres::{Client, Statement};
 
 const MAX_RETAINED_SAMPLES_PER_CLIENT: usize = 20_000;
 const TRANSACTION_HANG_GUARD: Duration = Duration::from_secs(60);
 const CONNECTION_HANG_GUARD: Duration = Duration::from_secs(5);
+pub const PAYLOAD: &str = "title";
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub struct ClientReport {
     pub owner: i64,
     pub attempted: u64,
@@ -60,7 +61,7 @@ impl Writer {
             .await?;
         if self
             .client
-            .execute(&self.insert, &[&self.owner, &sequence, &"title"])
+            .execute(&self.insert, &[&self.owner, &sequence, &PAYLOAD])
             .await?
             != 1
         {

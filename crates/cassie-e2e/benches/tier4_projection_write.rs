@@ -12,6 +12,8 @@ use tokio_postgres::{Client, NoTls, Statement};
 
 #[path = "tier4_projection_write/network.rs"]
 mod network;
+#[path = "tier4_projection_write/verification.rs"]
+mod verification;
 
 const DEFAULT_WARMUPS: usize = 200;
 const DEFAULT_SAMPLES: usize = 1_000;
@@ -94,48 +96,6 @@ fn report_failure(
     );
 }
 
-async fn verify(
-    client: &Client,
-    expected_rows: usize,
-    expected_checkpoint: usize,
-) -> Result<(usize, usize), Box<dyn std::error::Error>> {
-    let count_rows = client
-        .simple_query("SELECT COUNT(*) FROM replay_bench")
-        .await?;
-    let actual_rows = count_rows
-        .iter()
-        .find_map(|message| match message {
-            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
-            _ => None,
-        })
-        .ok_or_else(|| std::io::Error::other("missing row count result"))?
-        .parse::<usize>()?;
-    if actual_rows != expected_rows {
-        return Err(std::io::Error::other(format!(
-            "expected {expected_rows} rows, got {actual_rows}"
-        ))
-        .into());
-    }
-    let checkpoint_rows = client
-        .simple_query("SELECT position FROM replay_bench_checkpoint")
-        .await?;
-    let actual_checkpoint = checkpoint_rows
-        .iter()
-        .find_map(|message| match message {
-            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
-            _ => None,
-        })
-        .ok_or_else(|| std::io::Error::other("missing checkpoint result"))?
-        .parse::<usize>()?;
-    if actual_checkpoint != expected_checkpoint {
-        return Err(std::io::Error::other(format!(
-            "expected checkpoint {expected_checkpoint}, got {actual_checkpoint}"
-        ))
-        .into());
-    }
-    Ok((actual_rows, actual_checkpoint))
-}
-
 struct ExchangeTrace<'a> {
     instrument: bool,
     observer: Option<&'a Cassie>,
@@ -186,6 +146,7 @@ async fn transaction(
     insert: &Statement,
     checkpoint: &Statement,
     replayable: bool,
+    no_write: bool,
     sequence: i64,
     trace: &mut ExchangeTrace<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -198,12 +159,26 @@ async fn transaction(
         ))
         .await?;
     trace.finish_exchange(1);
-    require_one(client.execute(insert, &[&"title"]).await?, "insert")?;
+    if no_write {
+        let row = client.query_one(insert, &[&"title"]).await?;
+        if row.try_get::<_, &str>(0)? != "title" {
+            return Err(std::io::Error::other("incorrect prepared payload echo").into());
+        }
+    } else {
+        require_one(client.execute(insert, &[&"title"]).await?, "insert")?;
+    }
     trace.finish_exchange(2);
-    require_one(
-        client.execute(checkpoint, &[&sequence]).await?,
-        "checkpoint update",
-    )?;
+    if no_write {
+        let row = client.query_one(checkpoint, &[&sequence]).await?;
+        if row.try_get::<_, i64>(0)? != sequence {
+            return Err(std::io::Error::other("incorrect prepared checkpoint echo").into());
+        }
+    } else {
+        require_one(
+            client.execute(checkpoint, &[&sequence]).await?,
+            "checkpoint update",
+        )?;
+    }
     trace.finish_exchange(3);
     client.batch_execute("COMMIT").await?;
     trace.finish_exchange(4);
@@ -265,6 +240,7 @@ impl Settings {
             "transaction",
             &[
                 "transaction",
+                "no_write",
                 "insert_transaction",
                 "autocommit",
                 "single_request",
@@ -274,8 +250,8 @@ impl Settings {
         let instrument =
             setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
         assert!(
-            !instrument || workload == "transaction",
-            "exchange timing applies only to transaction workload"
+            !instrument || matches!(workload.as_str(), "transaction" | "no_write"),
+            "exchange timing applies only to five-exchange workloads"
         );
         let observe_workers = worker_observation_enabled(&workload)?;
         let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
@@ -354,6 +330,21 @@ impl Settings {
         }
     }
 
+    fn writes_rows(&self) -> bool {
+        !matches!(self.workload.as_str(), "network" | "no_write")
+    }
+
+    fn expected_counts(&self) -> (usize, usize) {
+        let iterations = self.warmups + self.sample_count;
+        let writes = if self.writes_rows() { iterations } else { 0 };
+        let checkpoint = if matches!(self.workload.as_str(), "transaction" | "single_request") {
+            iterations
+        } else {
+            0
+        };
+        (writes, checkpoint)
+    }
+
     fn make_identity(&self) -> serde_json::Value {
         json!({ "source": self.source, "server_source": self.server_source, "storage": self.storage,
             "storage_evidence": if self.remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
@@ -425,15 +416,7 @@ impl Fixture {
             let (address, handle) = network::start(target, Duration::from_micros(delay_us)).await?;
             (address, Some(handle))
         };
-        let (client, connection) = tokio_postgres::Config::new()
-            .host(addr.ip().to_string())
-            .port(addr.port())
-            .user("root")
-            .password(&config.password)
-            .dbname(&config.database)
-            .connect(NoTls)
-            .await?;
-        let connection = tokio::spawn(connection);
+        let (client, connection) = connect(addr, &config).await?;
         client
             .batch_execute("CREATE TABLE replay_bench (title TEXT)")
             .await?;
@@ -456,12 +439,16 @@ impl Fixture {
                 .batch_execute(&format!("INSERT INTO replay_bench (title) VALUES {values}"))
                 .await?;
         }
-        let insert = client
-            .prepare("INSERT INTO replay_bench (title) VALUES ($1)")
-            .await?;
-        let checkpoint = client
-            .prepare("UPDATE replay_bench_checkpoint SET position = $1")
-            .await?;
+        let (first, second) = if settings.workload == "no_write" {
+            ("SELECT $1::TEXT", "SELECT $1::BIGINT")
+        } else {
+            (
+                "INSERT INTO replay_bench (title) VALUES ($1)",
+                "UPDATE replay_bench_checkpoint SET position = $1",
+            )
+        };
+        let insert = client.prepare(first).await?;
+        let checkpoint = client.prepare(second).await?;
         Ok(Self {
             path,
             cassie,
@@ -497,6 +484,27 @@ impl Fixture {
     }
 }
 
+async fn connect(
+    addr: SocketAddr,
+    config: &CassieRuntimeConfig,
+) -> Result<
+    (
+        Client,
+        tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
+    ),
+    tokio_postgres::Error,
+> {
+    let (client, connection) = tokio_postgres::Config::new()
+        .host(addr.ip().to_string())
+        .port(addr.port())
+        .user("root")
+        .password(&config.password)
+        .dbname(&config.database)
+        .connect(NoTls)
+        .await?;
+    Ok((client, tokio::spawn(connection)))
+}
+
 async fn perform(
     settings: &Settings,
     fixture: &Fixture,
@@ -504,12 +512,13 @@ async fn perform(
     trace: &mut ExchangeTrace<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match settings.workload.as_str() {
-        "transaction" => {
+        "transaction" | "no_write" => {
             transaction(
                 &fixture.client,
                 &fixture.insert,
                 &fixture.checkpoint,
                 settings.mode == "replayable",
+                settings.workload == "no_write",
                 sequence,
                 trace,
             )
@@ -681,13 +690,12 @@ fn segment_summaries(
 ) -> (serde_json::Value, serde_json::Value) {
     let seed = settings.seed;
     let warmups = settings.warmups;
-    let workload = settings.workload.as_str();
     let samples_before_512: Vec<_> = samples
         .iter()
         .enumerate()
         .filter_map(|(i, &sample)| {
             (seed
-                + if workload == "network" {
+                + if !settings.writes_rows() {
                     0
                 } else {
                     warmups + i + 1
@@ -701,7 +709,7 @@ fn segment_summaries(
         .enumerate()
         .filter_map(|(i, &sample)| {
             (seed
-                + if workload == "network" {
+                + if !settings.writes_rows() {
                     0
                 } else {
                     warmups + i + 1
@@ -759,11 +767,7 @@ fn make_report(
         measured_ns,
         elapsed_including_warmup_ns,
     } = measurement;
-    let writes = if workload == "network" {
-        0
-    } else {
-        warmups + sample_count
-    };
+    let (writes, _) = settings.expected_counts();
     let (below_cutoff, above_cutoff) = segment_summaries(settings, &samples);
     let mut report = json!({
         "source": source, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
@@ -797,21 +801,21 @@ fn make_report(
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::load()?;
+    if setting(
+        "CASSIE_PROJECTION_BENCH_VERIFY_REOPEN",
+        "no",
+        &["yes", "no"],
+    ) == "yes"
+    {
+        return verify_reopen(&settings).await;
+    }
     let fixture = Fixture::open(&settings).await?;
     let measurement = measure(&settings, &fixture).await?;
-    let writes = if settings.workload == "network" {
-        0
-    } else {
-        settings.warmups + settings.sample_count
-    };
-    let expected_checkpoint =
-        if settings.workload == "transaction" || settings.workload == "single_request" {
-            settings.warmups + settings.sample_count
-        } else {
-            0
-        };
+    let (writes, expected_checkpoint) = settings.expected_counts();
     let (actual_rows, actual_checkpoint) =
-        match verify(&fixture.client, settings.seed + writes, expected_checkpoint).await {
+        match verification::verify(&fixture.client, settings.seed, writes, expected_checkpoint)
+            .await
+        {
             Ok(values) => values,
             Err(error) => {
                 report_failure(
@@ -851,6 +855,30 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Err(error)
         }
     }
+}
+
+async fn verify_reopen(settings: &Settings) -> Result<(), Box<dyn std::error::Error>> {
+    let address = settings
+        .remote
+        .ok_or_else(|| std::io::Error::other("reopen verification requires a remote address"))?;
+    let config = CassieRuntimeConfig {
+        password: "projection-benchmark".to_owned(),
+        ..CassieRuntimeConfig::default()
+    };
+    let (client, connection) = connect(address, &config).await?;
+    let (writes, checkpoint) = settings.expected_counts();
+    let verified = verification::verify(&client, settings.seed, writes, checkpoint).await;
+    drop(client);
+    connection.await??;
+    let (rows, checkpoint) = verified?;
+    println!(
+        "{}",
+        json!({
+            "record": "reopened_verification", "status": "valid", "target": address.to_string(),
+            "run": settings.identity, "verified_row_count": rows, "verified_checkpoint": checkpoint
+        })
+    );
+    Ok(())
 }
 
 fn main() {

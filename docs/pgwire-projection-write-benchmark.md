@@ -1,5 +1,44 @@
 # Pgwire projection-write diagnostic
 
+## Hosted Linux verification for #1630
+
+Use the **Verify pgwire projection writes** workflow on a standard
+`ubuntu-24.04-arm` runner. Supply the full commit containing the benchmark
+drivers and a `sha256:…` digest published by Containers for that commit. The
+workflow selects `linux/arm64` and checks the image revision label before
+running. The client is the optimized `tokio-postgres` benchmark executable
+built on the runner. Receipts record the driver version and hash, image digest,
+revision, host, and Docker placement. Published pgwire and readiness ports bind
+only to host loopback. [#1630](https://github.com/cntryl/cassie/issues/1630)
+
+The workflow alternates run order across three pairs. Every arm starts a fresh
+Cassie container on a new local Docker volume, with four CPUs and 2 GiB, then
+uses 200 warmups and 1,000 uninstrumented samples. Each write p50 must be below
+1 ms. The matching `no_write` control records all samples without a latency
+threshold. Both arms use one warmed connection and five sequential exchanges.
+The control uses the same `BEGIN`, `SET LOCAL`, and `COMMIT` with prepared
+parameterized payload and sequence reads in place of the two mutations. It
+checks the echoed values and verifies that no measured rows were inserted and
+the checkpoint remains zero.
+
+After timing, each driver verifies every row payload and the exact checkpoint
+result. The workflow stops the server cleanly, opens the same volume in a new
+container, then repeats the checks through the newly published port. The
+sustained driver measures 30 seconds at 1, 4, and 16 clients on separate fresh
+volumes. Its witness checks every acknowledged owner/sequence/payload row and
+one checkpoint per owner, before and after reopen. It then replays one next
+event per owner. These are clean-reopen checks.
+
+A separate feature-enabled in-process diagnostic saves primary commit counts
+from completed request workers and whole-engine WAL appends. It uses 20 warmups
+and 100 observed samples. Its timing is separate from the Docker latency
+result. The workflow uploads raw client samples, readback, observations and
+placement logs when a target or execution step fails. Earlier macOS and stock
+libpq measurements retain their original client and placement as historical
+evidence in the issue.
+
+## Driver options
+
 `tier4_projection_write` starts one fresh Cassie engine and a real TCP pgwire
 listener in the benchmark process. Its default sample contains five sequential
 client exchanges on a warm connection: BEGIN, SET LOCAL replayable, a prepared
@@ -22,12 +61,13 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` for historical remote servers or to verify rejection of the retired policy |
 | `CASSIE_PROJECTION_BENCH_SHAPE` | `unindexed` | `indexed` |
 | `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
-| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `insert_transaction`, `autocommit`, `single_request`, `network` |
+| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `no_write`, `insert_transaction`, `autocommit`, `single_request`, `network` |
 | `CASSIE_PROJECTION_BENCH_INSTRUMENT` | `no` | `yes` for separate exchange-timing runs |
 | `CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS` | `no` | `yes` for in-process feature-enabled attribution runs |
 | `CASSIE_PROJECTION_BENCH_DELAY_US` | `0` | Delay on every forwarded proxy read |
 | `CASSIE_PROJECTION_BENCH_REMOTE` | unset | Address of a fresh external pgwire server |
 | `CASSIE_PROJECTION_BENCH_SERVER_SOURCE` | unset | Required exact server source/build for remote mode |
+| `CASSIE_PROJECTION_BENCH_VERIFY_REOPEN` | `no` | `yes` reads the existing remote tables and checkpoint without setup or timing |
 | `CASSIE_PROJECTION_BENCH_WARMUPS` | `200` | Positive smoke count |
 | `CASSIE_PROJECTION_BENCH_SAMPLES` | `1000` | Positive smoke count |
 | `CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER` | unset | Test failure reporting after this many measured successes; invalidates the run |
@@ -45,6 +85,14 @@ warm connection, with a prepared single-row `INSERT` between them. Use
 use the server's default write policy. Both verify the inserted rows and that
 the checkpoint kept its original value. Set `CASSIE_PROJECTION_BENCH_REMOTE`
 and `CASSIE_PROJECTION_BENCH_SERVER_SOURCE` to measure a separate server process.
+
+The sustained driver starts an embedded server by default. Set
+`CASSIE_SUSTAINED_REMOTE` to a fresh server address and
+`CASSIE_SUSTAINED_SERVER_SOURCE` to its exact server identity to use an external
+server with the benchmark root password `sustained-benchmark`. For the reopen
+check, set `CASSIE_SUSTAINED_VERIFY_FROM` to the successful live `verification`
+JSON record, keep the same source and client count, and point the driver at the
+reopened server.
 
 The single-request lane uses literals in one simple-query message, so it includes a
 different parse and parameter path. The network lane sends `SELECT 1`; its
@@ -71,9 +119,6 @@ metrics report cumulative boundary durations and include background activity;
 they do not resolve all planning, execution, and maintenance work per request. An operation or verification error emits an invalid record with completed samples
 and the failure details, then terminates nonzero; retain that record, stderr, and
 the exit status rather than treating missing results as successful samples.
-
-This serial driver does not by itself establish concurrent-client throughput,
-restart recovery, exact per-request syncs, or Docker host-forwarding overhead.
 
 Worker-observation runs copy and serialize only the process-wide pgwire worker
 totals at the six boundaries around the five exchanges. They require

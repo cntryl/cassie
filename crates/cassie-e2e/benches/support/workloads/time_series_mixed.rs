@@ -1,15 +1,20 @@
 //! Native-disk mixed projector, prepared range reader, and maintenance campaign.
 
+#[path = "time_series_mixed/artifacts.rs"]
+mod artifacts;
 #[path = "time_series_mixed/evidence.rs"]
 mod evidence;
 #[path = "time_series_mixed/fixture.rs"]
 mod fixture;
 #[path = "time_series_mixed/model.rs"]
 mod model;
+#[path = "time_series_mixed/qualification.rs"]
+mod qualification;
 #[path = "time_series_mixed/workers.rs"]
 mod workers;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -64,7 +69,7 @@ fn pinned_mixed_rate() -> Option<u64> {
 
 pub fn run() {
     let host = HostProfile::capture_and_require();
-    let mut runner = stress_runner(&host);
+    let mut runner = stress_runner(&host, None);
     let mut completed_scenarios = 0;
     let mut expected_scenarios = 0;
     let mut failures = Vec::new();
@@ -122,13 +127,14 @@ pub fn run() {
                         kind,
                         sustainable_rate,
                         reader_baseline_p95,
+                        qualification_directory: None,
                     },
                 );
                 expected_scenarios += 1;
                 if let Some(report) = report {
                     completed_scenarios += 1;
                     let label = format!("{}.{scale}.{device_count}devices", kind.slug());
-                    failures.extend(correctness_failures(&label, kind, &report));
+                    failures.extend(correctness_failures(&label, kind, &report, true));
                     open_timing.extend(open_timing_criteria(
                         &label,
                         kind,
@@ -152,6 +158,7 @@ pub fn run() {
         &failures,
         &open_timing,
     );
+    qualification::run_selected(&host);
 }
 
 fn report_verdict(
@@ -204,8 +211,11 @@ fn product_smoke() -> bool {
     std::env::var("CASSIE_BENCH_PRODUCT_PROFILE").is_ok_and(|profile| profile == "smoke")
 }
 
-fn stress_runner(host: &HostProfile) -> StressRunner {
+fn stress_runner(host: &HostProfile, output_directory: Option<&Path>) -> StressRunner {
     let mut config = StressRunnerConfig::from_env();
+    if let Some(directory) = output_directory {
+        config.output_dir = directory.to_path_buf();
+    }
     config.samples = 1;
     config.warmup_samples = 0;
     config.cooldown_samples = 0;
@@ -231,6 +241,7 @@ struct ScenarioInput<'a> {
     kind: RunKind,
     sustainable_rate: Option<u64>,
     reader_baseline_p95: Option<f64>,
+    qualification_directory: Option<&'a Path>,
 }
 
 fn run_scenario_spec(
@@ -276,7 +287,13 @@ fn record_scenario(
     input: ScenarioInput<'_>,
     report: &workers::ScenarioReport,
 ) {
-    let raw_path = evidence::write_report(host, fixture, input.kind, report);
+    let raw_path = evidence::write_report(
+        host,
+        fixture,
+        input.kind,
+        report,
+        input.qualification_directory,
+    );
     context
         .metadata("raw_evidence_path", raw_path.display())
         .metadata("offered_events", report.offered_events)
@@ -333,6 +350,7 @@ fn correctness_failures(
     label: &str,
     kind: RunKind,
     report: &workers::ScenarioReport,
+    require_window_work: bool,
 ) -> Vec<String> {
     let mut failures = Vec::new();
     let mut require = |condition: bool, message: &str| {
@@ -341,7 +359,7 @@ fn correctness_failures(
         }
     };
     require(
-        report.completed_operations > 0,
+        !require_window_work || report.completed_operations > 0,
         "no work completed in the measured window",
     );
     require(

@@ -1,6 +1,10 @@
 use std::env::VarError;
 use std::path::Path;
 
+pub(super) fn dispatch_selects_qualification(event: &serde_json::Value) -> bool {
+    event["inputs"]["metric"] == "non-vector" && event["inputs"]["profile"] == "full"
+}
+
 pub(super) fn write_report_artifacts(
     raw_path: &Path,
     raw_bytes: &[u8],

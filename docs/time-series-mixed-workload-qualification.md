@@ -59,7 +59,25 @@ the loaded machine; that is a latency observation and is open.
 
 ## Run command
 
-Qualification run (the full matrix; requires the Apple M5 host profile):
+Run **Bench Product** from `main` with `metric=non-vector` and `profile=full` for
+the hosted Linux ARM64 qualification. The time-series benchmark saves the
+existing single-cell product results first. It then runs the three measured
+phases at 100k events and 16 devices before proceeding to 100k/1,024,
+250k/16, and 250k/1,024. Each mixed phase uses half of that cell's measured
+sustainable ingest-only rate and the registered ten-minute window. Both
+campaigns use the registered 8 GiB per-query memory budget.
+
+The `qualification-1350` subdirectory of the time-series product artifact
+contains the separate raw phases, stress report and `qualification.json`.
+The receipt lists the phases with raw evidence and records the reason if the
+campaign stops before the next phase or cell. A timing miss stops progression
+through the matrix. A correctness failure also fails the benchmark after its
+available evidence is saved. The `all` and `smoke` choices continue through
+the existing product path.
+
+### Historical workstation commands
+
+The following command selected the full matrix with the Apple M5 host profile:
 
 ```sh
 CASSIE_BENCH_DEPLOYMENT_PROFILE_ID=workstation-apple-m5-arm64-apfs \

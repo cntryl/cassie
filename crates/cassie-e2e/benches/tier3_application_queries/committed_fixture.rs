@@ -1,7 +1,7 @@
 use super::application_fixture::{select, sha256, Workload};
 
 // Seed-42 snapshot shared with the PostgreSQL comparison. See tools/parity/README.md.
-const FIXTURES: &[u8] = include_bytes!("fixtures.json");
+pub(super) const FIXTURES: &[u8] = include_bytes!("fixtures.json");
 pub(super) const FIXTURE_SHA256: &str =
     "449eb8635375e972eb5441dd6a00e48678f58e836d10a1ebb6f63c262b64c228";
 

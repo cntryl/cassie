@@ -43,6 +43,8 @@ mod wire;
 #[path = "tier3_application_queries/work.rs"]
 mod work;
 
+#[cfg(feature = "replay-benchmark-observation")]
+use committed_fixture::FIXTURES;
 use committed_fixture::FIXTURE_SHA256;
 use fixture as application_fixture;
 use fixture::{Database, Query, Workload};

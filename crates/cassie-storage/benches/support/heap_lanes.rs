@@ -83,21 +83,14 @@ pub struct HeapLanes {
 
 impl HeapLanes {
     pub fn generate() -> Self {
-        let midge = Midge::new_in_memory("postgres").expect("open benchmark Midge");
-        midge.ensure_families_ready().expect("benchmark families");
+        let midge = open_fixture();
         let wide32 = (1..=32)
             .map(|column| (format!("c{column:02}"), DataType::BigInt))
             .collect::<Vec<_>>();
-        create(
-            &midge,
-            "wide8",
-            WIDE8.iter().map(|(n, t)| ((*n).to_owned(), t.clone())),
-        );
+        create_wide8(&midge);
         create(&midge, "wide32", wide32.iter().cloned());
         for row in 0..ROWS {
-            midge
-                .put_document("wide8", Some(row_id(row)), wide8_row(row))
-                .expect("wide8 row");
+            insert_wide8(&midge, row);
             let mut document = Map::new();
             for (name, _) in &wide32 {
                 document.insert(name.clone(), Value::from(row_value(row)));
@@ -149,6 +142,36 @@ impl HeapLanes {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn wide8_fixture() -> Midge {
+    let midge = open_fixture();
+    create_wide8(&midge);
+    for row in 0..ROWS {
+        insert_wide8(&midge, row);
+    }
+    midge
+}
+
+fn open_fixture() -> Midge {
+    let midge = Midge::new_in_memory("postgres").expect("open benchmark Midge");
+    midge.ensure_families_ready().expect("benchmark families");
+    midge
+}
+
+fn create_wide8(midge: &Midge) {
+    create(
+        midge,
+        "wide8",
+        WIDE8.iter().map(|(n, t)| ((*n).to_owned(), t.clone())),
+    );
+}
+
+fn insert_wide8(midge: &Midge, row: usize) {
+    midge
+        .put_document("wide8", Some(row_id(row)), wide8_row(row))
+        .expect("wide8 row");
+}
+
 fn create(midge: &Midge, table: &str, fields: impl Iterator<Item = (String, DataType)>) {
     let fields = fields
         .map(|(name, data_type)| FieldSchema {
@@ -162,11 +185,11 @@ fn create(midge: &Midge, table: &str, fields: impl Iterator<Item = (String, Data
         .expect("create benchmark heap");
 }
 
-fn row_id(row: usize) -> String {
+pub(super) fn row_id(row: usize) -> String {
     format!("{row:06}")
 }
 
-fn row_value(row: usize) -> i64 {
+pub(super) fn row_value(row: usize) -> i64 {
     i64::try_from(row).expect("row fits i64") * 7 - 40_000
 }
 

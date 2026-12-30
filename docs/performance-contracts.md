@@ -1172,6 +1172,25 @@ preflight. After each timed batch, record the tracker's peak bytes across
 repetitions of the same workload. This high-water mark is independent of
 the completed operation count. Do not sum it or divide it by the batch size.
 
+The [#1870 storage diagnostic](https://github.com/cntryl/cassie/issues/1870)
+runs under **Bench Tiers 1–3** with `tier2` and `full`. The
+`tier2_subsystem_storage` owner times six alternating pairs of fresh direct
+lane and projected document cursors over one committed 2,048-row Midge
+memory table. Both paths request 256 rows at a time under the same budget,
+with the lane cache disabled. Independent reads before and after the pairs
+check every ordered value, stored NULL, and document row ID. The unique
+integer column checks lane ordering.
+
+The separate `tier2-storage-heap-cursor-pairs.json` artifact retains every
+duration, returned rows and pages, Midge scan counts, and peak request
+accounting. It reports actual projected document entries and lane slots
+from the exact read passes. An untimed pass counts successful Rust
+allocator requests on the synchronous cursor caller thread, including
+requested new sizes for successful reallocations. The benchmark binary
+forwards to the system allocator and leaves counting disarmed during
+timing. The receipt covers cursor work. Engine conversions, typed operator
+batches, and pgwire comparisons require separate evidence.
+
 Keep Cargo target names stable. A material change to the timed operation or
 unit starts a new scenario ID and baseline. Tier 3 stays in `cassie-e2e`,
 where each relevant embedded access path exercises its contributing crates

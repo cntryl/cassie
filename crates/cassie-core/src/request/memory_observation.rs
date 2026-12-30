@@ -57,6 +57,12 @@ impl Observation {
     pub fn total(&self) -> u64 {
         self.root.total() + self.linked.total()
     }
+
+    /// Returns the totals for root trackers and trackers with a shared parent.
+    #[must_use]
+    pub fn split_totals(&self) -> (u64, u64) {
+        (self.root.total(), self.linked.total())
+    }
 }
 
 pub(super) enum Operation {

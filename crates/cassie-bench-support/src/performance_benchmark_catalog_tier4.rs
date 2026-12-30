@@ -104,12 +104,12 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
     PerformanceBenchmarkScenario {
         evidence_role: EvidenceRole::Diagnostic,
         ..scenario!(
-            "perf.pgwire.mixed_admission.10k",
+            "perf.pgwire.mixed_admission.10k-mixed",
             "pgwire",
             "pgwire",
             "tier4_integration_pgwire",
             "mixed_admission",
-            "10k",
+            "10k-mixed",
             10_000,
             Tier4,
             Batch,

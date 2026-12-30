@@ -14,9 +14,10 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use super::workloads::pgwire_listener::{PgwireClientConfig, PgwireListener};
-use super::{performance_benchmarks, stress, workloads, FIXTURE_ROWS, FIXTURE_SCALE};
+use super::{performance_benchmarks, stress, workloads, FIXTURE_ROWS};
 
 const WORKLOAD: &str = "mixed_admission";
+const SCALE: &str = "10k-mixed";
 const RECEIPT_FILE: &str = "tier4-integration-pgwire-mixed-admission.json";
 const WORKERS: usize = 1;
 const MEMORY_BYTES: usize = 256 * 1024 * 1024;
@@ -82,7 +83,7 @@ async fn checked_query(client: &Client, query: Query) -> u128 {
 }
 
 pub(super) fn declared_case() -> stress::StressCase {
-    stress::StressCase::new(WORKLOAD, FIXTURE_SCALE).runtime_contract(
+    stress::StressCase::new(WORKLOAD, SCALE).runtime_contract(
         stress::FixtureDeclaration::new(
             performance_benchmarks::FixtureClass::Integration,
             FIXTURE_ROWS,
@@ -122,7 +123,8 @@ pub(super) fn measure(runner: &mut stress::CassieStressRunner, case: stress::Str
         .get("query_worker_admission")
         .is_some();
     let receipt = json!({
-        "scenario_id": "perf.pgwire.mixed_admission.10k",
+        "scenario_id": "perf.pgwire.mixed_admission.10k-mixed",
+        "scale": SCALE,
         "source_sha": std::env::var("GITHUB_SHA").ok(),
         "run_id": std::env::var("CASSIE_BENCH_RUN_ID").ok(),
         "protocol": "tokio-postgres simple Query over authenticated loopback TCP",

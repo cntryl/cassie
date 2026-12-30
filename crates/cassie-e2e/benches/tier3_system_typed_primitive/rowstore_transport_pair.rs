@@ -1,4 +1,4 @@
-//! Matched sequential RowStore transport through the embedded and simple-wire clients.
+//! Matched sequential `RowStore` transport through the embedded and simple-wire clients.
 
 use std::fs::File;
 use std::io::{BufWriter, Write as _};

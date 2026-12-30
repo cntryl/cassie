@@ -20,7 +20,7 @@ mod tests {
 
     /// Refs #1350
     #[test]
-    fn should_select_full_non_vector_and_time_series_dispatches_for_qualification() {
+    fn should_select_full_dispatches_for_time_series_qualification() {
         // Arrange
         let cases = [
             (

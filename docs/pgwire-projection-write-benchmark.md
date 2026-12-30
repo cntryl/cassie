@@ -3,11 +3,17 @@
 ## Hosted Linux verification for #1630
 
 Use the **Verify pgwire projection writes** workflow on a standard
-`ubuntu-24.04-arm` runner. For full qualification, supply the full commit containing the benchmark
-drivers and a `sha256:…` digest published by Containers for that commit. The
-workflow selects `linux/arm64` and checks the image revision label before
-running. The client is the optimized `tokio-postgres` benchmark executable
-built on the runner. Receipts record the driver version and hash, image digest,
+`ubuntu-24.04-arm` runner. With `image_origin=ghcr`, supply the full commit
+containing the benchmark drivers and a `sha256:…` digest published by Containers
+for that commit. With `image_origin=runner-build`, set `source_revision` to the
+exact dispatch SHA of the trusted workflow checkout and leave `image_digest`
+empty. The runner builds the committed Dockerfile with its locked dependencies
+and uses the resulting local image by immutable ID. The workflow selects
+`linux/arm64` and checks each image's revision label before running.
+
+Set `verification_mode=qualification` for the full gate with either image
+origin. The client is the optimized `tokio-postgres` benchmark executable built
+on the runner. Receipts record the driver version and hash, image identity,
 revision, host, and Docker placement. Published pgwire and readiness ports bind
 only to host loopback. [#1630](https://github.com/cntryl/cassie/issues/1630)
 
@@ -37,16 +43,11 @@ placement logs when a target or execution step fails. Earlier macOS and stock
 libpq measurements retain their original client and placement as historical
 evidence in the issue.
 
-To time the five exchanges on a trusted branch before its image is published,
-dispatch that branch with `verification_mode=exchange-timing` and
-`image_origin=runner-build`. Set `source_revision` to the exact dispatch SHA and
-leave `image_digest` empty. The runner builds the committed Dockerfile and
-locked dependencies from that checkout, then loads the Linux ARM64 image into
-its own Docker daemon. It checks the OCI revision and image ID before timing a
-single instrumented write/no-write pair. The artifact retains the local image
-ID, source tree and build log. Published loopback ports, CPU and memory limits,
-live verification and clean-reopen checks also apply to this diagnostic.
-Full qualification continues through the immutable GHCR image.
+Set `verification_mode=exchange-timing` to time the five exchanges in a single
+instrumented write/no-write pair. Published loopback ports, CPU and memory
+limits, live verification and clean-reopen checks also apply to this diagnostic.
+Runner-built verification saves the local image ID, source tree and build log
+in the artifact.
 
 ## Driver options
 

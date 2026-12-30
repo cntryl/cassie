@@ -14,14 +14,14 @@ check_dispatch_inputs() {
         return 1
       fi
       ;;
-    exchange-timing:runner-build)
+    qualification:runner-build|exchange-timing:runner-build)
       if [[ -n $digest || $revision != "$workflow_revision" ]]; then
-        echo 'Runner-build exchange timing requires the exact dispatch commit and an empty image digest' >&2
+        echo 'Runner-built verification requires the exact dispatch commit and an empty image digest' >&2
         return 1
       fi
       ;;
     *)
-      echo 'Full qualification requires a published GHCR image' >&2
+      echo 'Unsupported projection verification mode or image origin' >&2
       return 1
       ;;
   esac
@@ -114,16 +114,18 @@ should_require_a_matching_dispatch_checkout_for_runner_images() {
   local other=89abcdef0123456789abcdef0123456789abcdef
 
   # Arrange
-  local mode=exchange-timing origin=runner-build
+  local mode origin=runner-build
 
-  # Act
-  check_dispatch_inputs "$checkout" "" "$mode" "$origin" "$checkout"
+  for mode in exchange-timing qualification; do
+    # Act
+    check_dispatch_inputs "$checkout" "" "$mode" "$origin" "$checkout"
 
-  # Assert
-  if check_dispatch_inputs "$other" "" "$mode" "$origin" "$checkout" 2>/dev/null; then
-    echo 'Runner image selection accepted a different source revision' >&2
-    return 1
-  fi
+    # Assert
+    if check_dispatch_inputs "$other" "" "$mode" "$origin" "$checkout" 2>/dev/null; then
+      echo 'Runner image selection accepted a different source revision' >&2
+      return 1
+    fi
+  done
 }
 
 should_reject_mixed_image_origins() {
@@ -131,18 +133,19 @@ should_reject_mixed_image_origins() {
   local digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
   # Arrange
-  local mode=exchange-timing
+  local mode
 
-  # Act
-  check_dispatch_inputs "$checkout" "$digest" "$mode" ghcr "$checkout"
+  for mode in exchange-timing qualification; do
+    # Act
+    check_dispatch_inputs "$checkout" "$digest" "$mode" ghcr "$checkout"
 
-  # Assert
-  if check_dispatch_inputs "$checkout" "$digest" "$mode" runner-build "$checkout" 2>/dev/null ||
-     check_dispatch_inputs "$checkout" "" "$mode" ghcr "$checkout" 2>/dev/null ||
-     check_dispatch_inputs "$checkout" "" qualification runner-build "$checkout" 2>/dev/null; then
-    echo 'Image selection accepted mixed origins or unapproved local qualification' >&2
-    return 1
-  fi
+    # Assert
+    if check_dispatch_inputs "$checkout" "$digest" "$mode" runner-build "$checkout" 2>/dev/null ||
+       check_dispatch_inputs "$checkout" "" "$mode" ghcr "$checkout" 2>/dev/null; then
+      echo 'Image selection accepted mixed origins' >&2
+      return 1
+    fi
+  done
 }
 
 should_validate_the_runner_image_identity() {

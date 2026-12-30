@@ -21,7 +21,7 @@ on:
         type: string
         required: false
       image_origin:
-        description: Published GHCR image or unpublished build for exchange timing
+        description: Published GHCR image or unpublished build of the workflow checkout
         type: choice
         options:
           - ghcr

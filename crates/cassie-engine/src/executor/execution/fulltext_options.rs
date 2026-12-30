@@ -70,7 +70,7 @@ pub(crate) fn load_fulltext_index_options(
             0.0,
             Some(1.0),
         )?;
-        let analyzer = AnalyzerConfig::from_index_options(&index.options)
+        let analyzer = AnalyzerConfig::from_persisted_index_options(&index.options)
             .map_err(|error| QueryError::General(error.clone()))?;
 
         field_boost.insert(field.clone(), boost);

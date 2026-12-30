@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+#[path = "analyzer/synonym_migration_tests.rs"]
+mod synonym_migration_tests;
+mod synonyms;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AnalyzerConfig {
     pub name: String,
@@ -54,6 +59,19 @@ impl AnalyzerConfig {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn from_index_options(options: &BTreeMap<String, String>) -> Result<Self, String> {
+        Self::read_options(options, false)
+    }
+
+    /// Reanalyzes stored options after an English stemming upgrade.
+    /// # Errors
+    /// Returns an error when a persisted option is malformed.
+    pub fn from_persisted_index_options(
+        options: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        Self::read_options(options, true)
+    }
+
+    fn read_options(options: &BTreeMap<String, String>, persisted: bool) -> Result<Self, String> {
         let mut config = Self::default();
         if let Some(name) = options.get("analyzer") {
             config.name = normalize_option(name);
@@ -92,7 +110,8 @@ impl AnalyzerConfig {
             config.accent_folding = parse_bool_option("accent_folding", value)?;
         }
         if let Some(value) = options.get("synonyms") {
-            config.synonyms = config.parse_synonyms(value)?;
+            let merge_stems = persisted && config.stemming == "english";
+            config.synonyms = config.parse_synonyms(value, merge_stems)?;
         }
 
         Ok(config)
@@ -160,70 +179,6 @@ impl AnalyzerConfig {
 
     fn canonical_term(&self, token: String) -> String {
         self.synonyms.get(&token).cloned().unwrap_or(token)
-    }
-
-    /// Parses `a,b;c,d` symmetric equivalence groups. Members are analyzed through
-    /// the pipeline up to stemming; the smallest analyzed member is canonical.
-    fn parse_synonyms(&self, raw: &str) -> Result<BTreeMap<String, String>, String> {
-        let raw = raw.trim().trim_matches('\'').trim_matches('"');
-        if raw.len() > MAX_SYNONYM_OPTION_BYTES {
-            return Err(format!(
-                "synonyms option exceeds {MAX_SYNONYM_OPTION_BYTES} bytes"
-            ));
-        }
-        if raw.contains("=>") {
-            return Err(
-                "unsupported synonym syntax '=>'; use symmetric 'a,b;c,d' groups".to_string(),
-            );
-        }
-        let base = Self {
-            synonyms: BTreeMap::new(),
-            ..self.clone()
-        };
-        let mut map = BTreeMap::new();
-        let mut group_count = 0usize;
-        for group in raw.split(';').filter(|group| !group.trim().is_empty()) {
-            group_count += 1;
-            if group_count > MAX_SYNONYM_GROUPS {
-                return Err(format!("synonyms exceed {MAX_SYNONYM_GROUPS} groups"));
-            }
-            let members = group.split(',').map(str::trim).collect::<Vec<_>>();
-            if members.len() > MAX_SYNONYM_GROUP_MEMBERS {
-                return Err(format!(
-                    "synonym group exceeds {MAX_SYNONYM_GROUP_MEMBERS} members"
-                ));
-            }
-            let mut analyzed = std::collections::BTreeSet::new();
-            for member in members {
-                if member.len() > MAX_SYNONYM_MEMBER_BYTES {
-                    return Err(format!(
-                        "synonym member exceeds {MAX_SYNONYM_MEMBER_BYTES} bytes"
-                    ));
-                }
-                let mut tokens = base.analyze(member);
-                if tokens.len() != 1 {
-                    return Err(format!(
-                        "synonym member '{member}' must analyze to exactly one term"
-                    ));
-                }
-                analyzed.insert(tokens.remove(0));
-            }
-            if analyzed.len() < 2 {
-                return Err(format!(
-                    "synonym group '{}' needs at least two distinct members",
-                    group.trim()
-                ));
-            }
-            let canonical = analyzed.iter().next().cloned().unwrap_or_default();
-            for term in analyzed {
-                if map.insert(term.clone(), canonical.clone()).is_some() {
-                    return Err(format!(
-                        "synonym term '{term}' appears in more than one group"
-                    ));
-                }
-            }
-        }
-        Ok(map)
     }
 
     fn stemmer(&self) -> Option<rust_stemmers::Stemmer> {

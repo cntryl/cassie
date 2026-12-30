@@ -18,7 +18,7 @@ use super::metrics::FulltextWriteTally;
 use super::{
     analyze_document_statistics, codec, collect_scan, decode_row_with_hooks, key_encoding,
     CassieError, FulltextIndexMetadata, FulltextTermRecord, IndexMeta, Midge,
-    PersistedFulltextDocumentStats, PersistedFulltextPosting, Query, STATE_VERSION,
+    PersistedFulltextDocumentStats, PersistedFulltextPosting, Query,
 };
 use cassie_search::analyzer::AnalyzerConfig;
 
@@ -309,14 +309,14 @@ impl Midge {
         changes: &FulltextCommitChanges<'_>,
     ) -> Result<Option<StagedIndexWrites>, CassieError> {
         let (relation_id, index_id) = Self::fulltext_storage_ids(index)?;
-        let analyzer =
-            AnalyzerConfig::from_index_options(&index.options).map_err(CassieError::Unsupported)?;
+        let analyzer = AnalyzerConfig::from_persisted_index_options(&index.options)
+            .map_err(CassieError::Unsupported)?;
         let metadata_key = Self::fulltext_index_key(relation_id, index_id);
         let Some(raw) = tx.get(&metadata_key).map_err(CassieError::from)? else {
             return Ok(None);
         };
         let mut metadata = codec::decode_metadata(&raw)?;
-        if metadata.version != STATE_VERSION
+        if !metadata.has_current_version()
             || metadata.built_generation != generation.wrapping_sub(1)
             || metadata.analyzer != analyzer
         {

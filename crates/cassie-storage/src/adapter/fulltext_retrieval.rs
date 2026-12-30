@@ -24,6 +24,9 @@ mod layout;
 mod metrics;
 #[path = "fulltext_retrieval/staged_rebuild.rs"]
 mod staged_rebuild;
+#[cfg(test)]
+#[path = "fulltext_retrieval/stemming_migration_tests.rs"]
+mod stemming_migration_tests;
 #[path = "fulltext_retrieval/vocabulary.rs"]
 mod vocabulary;
 
@@ -34,6 +37,7 @@ pub(crate) use incremental::FulltextCommitChanges;
 pub(crate) use metrics::{FulltextMaintenanceMetrics, FulltextWriteTally};
 
 const STATE_VERSION: u32 = 5;
+const ENGLISH_STEMMING_STATE_VERSION: u32 = 6;
 const FULLTEXT_INDEX_BUILD_WRITE_BATCH_SIZE: usize = 5_000;
 /// Key plus value bytes one index-build transaction may carry. Posting blocks
 /// reach 64 KiB each, so a batch bounded only by record count can exceed the
@@ -181,6 +185,20 @@ struct FulltextIndexMetadata {
     total_document_length: usize,
     posting_terms: usize,
     analyzer: AnalyzerConfig,
+}
+
+impl FulltextIndexMetadata {
+    fn version_for_analyzer(analyzer: &AnalyzerConfig) -> u32 {
+        if analyzer.stemming == "english" {
+            ENGLISH_STEMMING_STATE_VERSION
+        } else {
+            STATE_VERSION
+        }
+    }
+
+    fn has_current_version(&self) -> bool {
+        self.version == Self::version_for_analyzer(&self.analyzer)
+    }
 }
 
 /// Integrity counts of one term's posting blocks.
@@ -426,7 +444,7 @@ impl Midge {
             return Ok(None);
         };
         let metadata = codec::decode_metadata(&raw)?;
-        if metadata.version != STATE_VERSION {
+        if !metadata.has_current_version() {
             return Err(CassieError::Parse(format!(
                 "unsupported fulltext metadata version {}",
                 metadata.version
@@ -482,7 +500,7 @@ impl Midge {
             return Ok(None);
         };
         let mut metadata = codec::decode_metadata(&raw)?;
-        if metadata.version != STATE_VERSION || metadata.built_generation != previous {
+        if !metadata.has_current_version() || metadata.built_generation != previous {
             return Ok(None);
         }
         metadata.built_generation = next;
@@ -553,7 +571,7 @@ impl Midge {
             .map_err(CassieError::from)?
             .ok_or_else(|| CassieError::Execution("fulltext fallback:missing-index".to_string()))?;
         let metadata = codec::decode_metadata(&metadata_raw)?;
-        if metadata.version != STATE_VERSION
+        if !metadata.has_current_version()
             || metadata.built_generation != self.collection_generation(&collection)?
         {
             return Err(CassieError::Execution(
@@ -738,8 +756,8 @@ fn build_state(
     generation: u64,
     documents: Vec<(String, serde_json::Value)>,
 ) -> Result<PersistedFulltextIndexState, CassieError> {
-    let analyzer =
-        AnalyzerConfig::from_index_options(&index.options).map_err(CassieError::Unsupported)?;
+    let analyzer = AnalyzerConfig::from_persisted_index_options(&index.options)
+        .map_err(CassieError::Unsupported)?;
     let mut document_stats = BTreeMap::new();
     let mut postings = BTreeMap::<String, Vec<PersistedFulltextPosting>>::new();
     let mut total_length = 0usize;

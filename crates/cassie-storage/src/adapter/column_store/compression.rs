@@ -129,6 +129,24 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Refs #2703.
+    #[test]
+    fn should_expand_a_column_field_written_by_lz4_flex_014() {
+        // Arrange
+        // The stock lz4_flex 0.14.2 encoder produced this block for the compact text.
+        let stored = [
+            128, 0, 0, 2, 89, 79, 5, 97, 98, 99, 3, 0, 255, 255, 62, 96, 97, 98, 99, 97, 98, 99,
+        ];
+        let compact =
+            encode_compact_value(&DataType::Text, &json!("abc".repeat(200))).expect("compact text");
+
+        // Act
+        let expanded = expand_column_field(&stored).expect("read original LZ4 block");
+
+        // Assert
+        assert_eq!(expanded.as_ref(), compact.as_slice());
+    }
+
     #[test]
     fn should_round_trip_a_compressible_text_value_smaller_than_its_compact_form() {
         // Arrange

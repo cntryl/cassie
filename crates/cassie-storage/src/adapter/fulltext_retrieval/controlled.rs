@@ -6,7 +6,7 @@ use super::layout::{self, TermBlockValidator};
 use super::vocabulary::TermDirectory;
 use super::{
     codec, FulltextIndexMetadata, LoadedCandidatePostings, PersistedFulltextCandidateSet,
-    PersistedFulltextDocumentStats, STATE_VERSION,
+    PersistedFulltextDocumentStats,
 };
 use crate::adapter::column_store::validation as column_validation;
 use crate::adapter::CassieError;
@@ -518,7 +518,7 @@ impl Midge {
         grow_memory(memory, key.len().saturating_add(raw.len()))?;
         grow_memory(memory, raw.len().saturating_mul(2))?;
         let metadata = codec::decode_metadata(&raw)?;
-        if metadata.version != STATE_VERSION
+        if !metadata.has_current_version()
             || metadata.built_generation != self.collection_generation(collection)?
         {
             return Err(CassieError::Execution(

@@ -53,7 +53,21 @@ impl Midge {
         }
         let mut options = metadata.options.clone();
         update(&mut options)?;
-        AnalyzerConfig::from_index_options(&options).map_err(CassieError::Unsupported)?;
+        let analyzer_keys = [
+            "analyzer",
+            "tokenizer",
+            "case_folding",
+            "stop_words",
+            "stemming",
+            "accent_folding",
+            "synonyms",
+        ];
+        if analyzer_keys
+            .iter()
+            .any(|key| metadata.options.get(*key) != options.get(*key))
+        {
+            AnalyzerConfig::from_index_options(&options).map_err(CassieError::Unsupported)?;
+        }
         let version = options
             .get(ANALYZER_VERSION_OPTION)
             .and_then(|value| value.parse::<u64>().ok())

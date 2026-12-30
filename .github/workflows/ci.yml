@@ -186,7 +186,7 @@ jobs:
         run: npm ci
 
       - name: Askr analyzer
-        run: npx --no-install askr analyze
+        run: vp lint --deny-warnings
 
       - name: Check generated adapters
         run: npm run gen:adapters:check

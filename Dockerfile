@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	&& cargo build --release --locked --bin cassie \
 	&& strip target/release/cassie || true
 
-FROM node:24-bookworm-slim AS ui-builder
+FROM node:26-bookworm-slim AS ui-builder
 
 RUN npm install --global npm@12.2.1
 

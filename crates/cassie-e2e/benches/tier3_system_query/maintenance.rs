@@ -93,6 +93,7 @@ impl Workload {
                 .metadata("rows_deleted_per_statement", "0")
                 .preflight_evidence("retention_complete_source_scan", "none"),
             Self::Rollup => case
+                .parameter("source_amount_sql_type", "INTEGER")
                 .metadata("source_rows_updated_per_statement", "1")
                 .metadata("rollup_groups_recomputed_per_statement", "1")
                 .metadata("preflight_rows_in_affected_group", "3")
@@ -255,7 +256,9 @@ impl Fixture {
         let schema = match workload {
             Workload::Retention => "id BIGINT NOT NULL, event_at TEXT",
             Workload::Rollup => {
-                "id BIGINT NOT NULL, device TEXT NOT NULL, event_at TIMESTAMP NOT NULL, amount BIGINT NOT NULL"
+                // SUM(INTEGER) is BIGINT and fits the incremental accumulator.
+                // SUM(BIGINT) is NUMERIC and uses a full refresh.
+                "id BIGINT NOT NULL, device TEXT NOT NULL, event_at TIMESTAMP NOT NULL, amount INTEGER NOT NULL"
             }
         };
         self.query(&format!("CREATE TABLE {} ({schema})", self.table));

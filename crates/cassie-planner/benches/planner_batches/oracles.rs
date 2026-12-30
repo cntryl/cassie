@@ -88,7 +88,6 @@ pub(super) fn join_fixture(scale: &str, count: usize) -> JoinFixture {
     }
     let deferred = scale == "6-deferred-on";
     let mut original = format!("SELECT j01.id FROM j{count:02}");
-    let mut expected = "SELECT j01.id FROM j01".to_owned();
     for lower in (1..count).rev() {
         let upper = lower + 1;
         let extra = if deferred && lower == 1 {
@@ -102,23 +101,21 @@ pub(super) fn join_fixture(scale: &str, count: usize) -> JoinFixture {
         )
         .expect("write original join chain");
     }
-    // Without NDVs, every order pays the full running product. Sorting
-    // distinct positive counts ascending minimizes every prefix product.
-    // The same ascending choice minimizes each greedy extension after 8.
-    for upper in 2..=count {
+    // Without measured NDVs, connected equalities reduce the running product
+    // by the smaller table's row count. The deferred ON has an unknown owner,
+    // so its whole expression stays intact and cannot reduce the cost of an early join.
+    let first = if deferred { 2 } else { 1 };
+    let mut expected = format!("SELECT j01.id FROM j{first:02}");
+    for upper in (first + 1)..=count {
         let lower = upper - 1;
-        if deferred && upper == 2 {
-            expected.push_str(" JOIN j02 ON TRUE");
-        } else if deferred && upper == count {
-            write!(expected, " JOIN j{upper:02} ON (j02.id=j01.id AND flag=TRUE) AND j{upper:02}.id=j{lower:02}.id")
-                .expect("write joined and deferred predicate");
-        } else {
-            write!(
-                expected,
-                " JOIN j{upper:02} ON j{upper:02}.id=j{lower:02}.id"
-            )
-            .expect("write selected join chain");
-        }
+        write!(
+            expected,
+            " JOIN j{upper:02} ON j{upper:02}.id=j{lower:02}.id"
+        )
+        .expect("write selected join chain");
+    }
+    if deferred {
+        expected.push_str(" JOIN j01 ON j02.id=j01.id AND flag=TRUE");
     }
     let stats = (1..=count)
         .map(|position| {

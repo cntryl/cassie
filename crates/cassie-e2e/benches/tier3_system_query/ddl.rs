@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use cassie::app::{Cassie, CassieSession};
-use cassie::catalog::IndexMeta;
+use cassie::catalog::{FieldConstraint, IndexMeta, NotNullOwnership};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::types::Value;
 use cassie_bench_support::performance_benchmarks::FixtureClass;
@@ -253,6 +253,13 @@ fn should_keep_wide_constraints_and_round_trip_generated_primary_key() {
     let dropped = cassie
         .execute_sql(&session, DROP_PRIMARY_KEY, vec![])
         .expect("drop generated composite primary key");
+    let null_error = cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO ddl_wide (item_id, tenant_id) VALUES (NULL, 1)",
+            vec![],
+        )
+        .expect_err("NOT NULL remains after dropping the primary key");
 
     // Assert
     for result in [missing, missing_same_suffix, added, dropped] {
@@ -275,7 +282,27 @@ fn should_keep_wide_constraints_and_round_trip_generated_primary_key() {
     assert_eq!(index.name, "ddl_wide_pkey");
     assert_eq!(index.normalized_fields(), ["item_id", "tenant_id"]);
     assert_eq!(cassie.catalog.list_indexes(TABLE), NO_INDEXES);
-    assert_eq!(cassie.catalog.get_constraints(TABLE), constraints);
+    let remaining = cassie.catalog.get_constraints(TABLE);
+    let (item_not_null, unchanged): (Vec<_>, Vec<_>) = remaining
+        .into_iter()
+        .partition(|constraint| constraint.field == "item_id");
+    let [item_not_null] = item_not_null.as_slice() else {
+        panic!("one remaining NOT NULL constraint on item_id expected");
+    };
+    let oid = key_members
+        .iter()
+        .find(|member| member.field == "item_id")
+        .and_then(|member| member.not_null_oid)
+        .expect("NOT NULL OID assigned with the primary key");
+    assert!(oid > 0);
+    let mut expected = FieldConstraint::new("item_id");
+    expected.not_null = true;
+    expected.not_null_ownership = NotNullOwnership::Explicit;
+    expected.not_null_name = Some("ddl_wide_item_id_not_null".into());
+    expected.not_null_oid = Some(oid);
+    assert_eq!(*item_not_null, expected);
+    assert_eq!(unchanged, constraints);
+    assert_eq!(null_error.sql_state(), "23502");
     assert_row_count(&cassie, &session, 2);
     assert_boundary_rows(&cassie, 2);
     assert_eq!(session.transaction_status(), "idle");

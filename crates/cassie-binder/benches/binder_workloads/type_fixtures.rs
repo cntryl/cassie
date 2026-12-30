@@ -17,7 +17,7 @@ pub fn common_cases(characters_and_arrays: bool) -> [CommonCase; 4] {
             (
                 DataType::Char { length: Some(12) },
                 DataType::Varchar { length: Some(40) },
-                Some(DataType::Text),
+                Some(DataType::Char { length: None }),
             ),
             (
                 nested_array.clone(),
@@ -27,7 +27,7 @@ pub fn common_cases(characters_and_arrays: bool) -> [CommonCase; 4] {
             (
                 DataType::Array(Box::new(DataType::Int)),
                 DataType::Array(Box::new(DataType::BigInt)),
-                None,
+                Some(DataType::Array(Box::new(DataType::BigInt))),
             ),
             (DataType::Text, DataType::Boolean, None),
         ]
@@ -64,7 +64,7 @@ pub fn conditional_cases(errors: bool) -> [ConditionalCase; 4] {
             ),
             (
                 "least",
-                vec![DataType::Uuid, DataType::Uuid],
+                vec![DataType::Vector(Some(3)), DataType::Vector(Some(3))],
                 Err(ConditionalTypeError::UnsupportedArgumentType {
                     function: "least".to_owned(),
                 }),

@@ -167,24 +167,18 @@ impl DropInput {
         let if_exists = !matches!(case, DropCase::RequiredMissing);
         let (name, expected) = match case {
             DropCase::GeneratedHit => {
-                let index = format!("{local_table}_{}_unique", constraints[position].field);
-                (
-                    index.to_ascii_uppercase(),
-                    ExpectedDrop::Found { position, index },
-                )
+                let index = format!("{local_table}_{}_key", constraints[position].field);
+                (index.clone(), ExpectedDrop::Found { position, index })
             }
             DropCase::SuffixMiss => (format!("absent_{variant}_other"), ExpectedDrop::Missing),
             DropCase::SameSuffixMiss => (
-                format!("{local_table}_absent_{variant}_unique"),
+                format!("{local_table}_absent_{variant}_key"),
                 ExpectedDrop::Missing,
             ),
             DropCase::ExplicitHit => {
                 let index = format!("custom_{variant}");
                 constraints[position].unique_name = Some(index.clone());
-                (
-                    index.to_ascii_uppercase(),
-                    ExpectedDrop::Found { position, index },
-                )
+                (index.clone(), ExpectedDrop::Found { position, index })
             }
             DropCase::RequiredMissing => {
                 let name = format!("absent_{variant}_other");

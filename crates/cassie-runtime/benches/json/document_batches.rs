@@ -37,7 +37,8 @@ struct Document {
     value: Json,
     compact: String,
     canonical: String,
-    decode_bytes: usize,
+    owned_decode_bytes: usize,
+    serialized_decode_bytes: usize,
 }
 
 fn documents(count: usize) -> Vec<Document> {
@@ -56,13 +57,17 @@ fn documents(count: usize) -> Vec<Document> {
             let value = serde_json::from_str(&raw).expect("independent JSON oracle");
             let compact = serde_json::to_string(&value).expect("compact oracle");
             let canonical = jsonb_format::format(&value).expect("core JSONB oracle");
-            let decode_bytes = json::serialized_decode_bytes(raw.len()).expect("decode bound");
+            let owned_decode_bytes =
+                json::decoded_text_bytes(raw.as_bytes()).expect("text decode bound");
+            let serialized_decode_bytes =
+                json::serialized_decode_bytes(raw.len()).expect("serialized decode bound");
             Document {
                 raw,
                 value,
                 compact,
                 canonical,
-                decode_bytes,
+                owned_decode_bytes,
+                serialized_decode_bytes,
             }
         })
         .collect()
@@ -74,11 +79,15 @@ fn parse_then_write(documents: &[Document], controls: &QueryExecutionControls, c
         let text = compact_json::serialize(black_box(parsed.get()), controls).expect("text");
         if check {
             assert_eq!(parsed.get(), &document.value);
-            assert_eq!(parsed.accounted_bytes(), document.decode_bytes);
+            assert_eq!(parsed.accounted_bytes(), document.owned_decode_bytes);
+            if document.value.is_null() {
+                let null_decode_bytes = size_of::<Json>() + 3 * "null".len();
+                assert_eq!(parsed.accounted_bytes(), null_decode_bytes);
+            }
             assert_eq!(text.as_str(), document.compact);
             assert!(
                 controls.current_query_memory_bytes()
-                    >= document.decode_bytes + text.as_str().len()
+                    >= document.owned_decode_bytes + text.as_str().len()
             );
         }
         black_box(&text);
@@ -88,7 +97,7 @@ fn parse_then_write(documents: &[Document], controls: &QueryExecutionControls, c
 fn reserve_then_build(documents: &[Document], controls: &QueryExecutionControls, check: bool) {
     let bytes = documents
         .iter()
-        .map(|document| document.decode_bytes + size_of::<Json>())
+        .map(|document| document.serialized_decode_bytes + size_of::<Json>())
         .sum();
     let memory = controls
         .reserve_query_memory(bytes)

@@ -148,7 +148,7 @@ pub(super) fn admission_cases() -> [(Expr<()>, bool); 8] {
         (nested(128), true),
         (nested(129), false),
         (Expr::Column("n".into()), false),
-        (Expr::StringLiteral("5".into()), false),
+        (Expr::StringLiteral("5".into()), true),
     ]
 }
 

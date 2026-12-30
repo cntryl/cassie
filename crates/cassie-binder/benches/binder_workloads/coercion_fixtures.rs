@@ -114,7 +114,7 @@ pub fn coercion_cases() -> [Coercion; 8] {
             "coalesce",
             exact.clone(),
             vec![cast_to(exact[0].clone(), NUMERIC), exact[1].clone()],
-            4,
+            2,
         ),
         Coercion::new(
             Rebind::Coalesce {

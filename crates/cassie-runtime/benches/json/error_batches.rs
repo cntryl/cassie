@@ -29,11 +29,37 @@ fn refuse(input: &&str, controls: &QueryExecutionControls, check: bool) {
         if check {
             assert_eq!(
                 controls.peak_query_memory_bytes(),
-                json::serialized_decode_bytes(input.len()).expect("initial decoded-value lease")
+                json::decoded_text_bytes(input.as_bytes()).expect("initial decoded-value lease")
             );
             assert_eq!(controls.current_query_memory_bytes(), 0);
         }
     }
+}
+
+/// Refs #2008
+fn should_distinguish_initial_admission_from_parse_workspace(initial_lease: usize) {
+    // Arrange
+    let input = REFUSED_DOCUMENT.as_bytes();
+    let below_lease = common::controls(Some(initial_lease - 1));
+    let enough_memory = common::controls(None);
+    let expected = serde_json::json!({"name": "small", "values": [1, 2, 3]});
+
+    // Act
+    let refused = parse_value(input, &below_lease);
+    let parsed = parse_value(input, &enough_memory).expect("valid JSON with parse workspace");
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(ValueParseError::Controlled(CassieError::ResourceLimit(_)))
+    ));
+    assert_eq!(below_lease.peak_query_memory_bytes(), 0);
+    assert_eq!(below_lease.current_query_memory_bytes(), 0);
+    assert_eq!(parsed.get(), &expected);
+    assert_eq!(enough_memory.current_query_memory_bytes(), initial_lease);
+    assert!(enough_memory.peak_query_memory_bytes() > initial_lease);
+    drop(parsed);
+    assert_eq!(enough_memory.current_query_memory_bytes(), 0);
 }
 
 fn request_cancel(value: &Value, controls: &QueryExecutionControls, check: bool) {
@@ -135,12 +161,17 @@ fn reject(inputs: &[Invalid; CELLS], controls: &QueryExecutionControls, check: b
 }
 
 pub(super) fn run(runner: &mut CassieStressRunner) {
+    let initial_lease =
+        json::decoded_text_bytes(REFUSED_DOCUMENT.as_bytes()).expect("initial decoded-value lease");
     batch(
         runner,
         "runtime_json_refuse",
         CELLS,
-        Some(json::serialized_decode_bytes(REFUSED_DOCUMENT.len()).expect("fixture decode size")),
-        || REFUSED_DOCUMENT,
+        Some(initial_lease),
+        || {
+            should_distinguish_initial_admission_from_parse_workspace(initial_lease);
+            REFUSED_DOCUMENT
+        },
         refuse,
     );
     batch(

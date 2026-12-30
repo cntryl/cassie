@@ -24,6 +24,9 @@ const MODEL: &str = "cassie-benchmark-local-v1";
 const DIMENSIONS: usize = 768;
 const TABLE: &str = "embedding_source_documents";
 const LOOKUP_ID: &str = "source-0";
+// Each update selects the row to collect the source text, then selects it again
+// when the statement reruns with the embedding obtained outside the write gates.
+const KEYED_SELECTIONS_PER_UPDATE: u64 = 2;
 const UPDATE: &str =
     "UPDATE embedding_source_documents SET body = $1 WHERE _id = 'source-0' RETURNING embedding";
 const CHECK_UPDATE: &str =
@@ -214,7 +217,13 @@ fn measure(
     );
     execute(cassie, session, "ROLLBACK");
     let paths_after = read_paths(cassie);
-    assert_eq!(paths_after, (paths_before.0 + count.get(), paths_before.1));
+    assert_eq!(
+        paths_after,
+        (
+            paths_before.0 + count.get() * KEYED_SELECTIONS_PER_UPDATE,
+            paths_before.1,
+        )
+    );
     assert_unmodified_row(cassie, LOOKUP_ID, 0);
 }
 
@@ -280,7 +289,10 @@ fn should_return_the_reference_document_embedding(
     // Assert
     assert_eq!(returned_components(&result), expected.as_slice());
     let paths_after = read_paths(cassie);
-    assert_eq!(paths_after, (paths_before.0 + 1, paths_before.1));
+    assert_eq!(
+        paths_after,
+        (paths_before.0 + KEYED_SELECTIONS_PER_UPDATE, paths_before.1)
+    );
     assert_unmodified_row(cassie, LOOKUP_ID, 0);
     assert_eq!(session.transaction_status(), "idle");
 }

@@ -386,10 +386,10 @@ fn estimates(runner: &mut CassieStressRunner) {
                 serde_json::json!({}),
                 serde_json::from_str(number).expect("number"),
             ];
-            let bytes = (1 + children.capacity()) * size_of::<Json>()
-                + json::JSON_MAP_ENTRY_BYTES
-                + 64
-                + 2 * number.len();
+            // An empty owned map may retain a leaf: eleven slots and a two-word header.
+            let leaf = 11 * (size_of::<String>() + size_of::<Json>()) + 2 * size_of::<usize>();
+            let bytes =
+                (1 + children.capacity()) * size_of::<Json>() + leaf + 64 + 2 * number.len();
             (Json::Array(children), bytes)
         },
         json::retained_bytes,

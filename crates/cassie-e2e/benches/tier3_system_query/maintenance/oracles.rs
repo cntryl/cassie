@@ -1,4 +1,4 @@
-use cassie::types::Value;
+use cassie::types::{DataType, Value};
 use cassie_engine::runtime::RuntimeMetricsSnapshot;
 
 use super::{
@@ -139,6 +139,11 @@ pub(super) fn assert_retention_rows(fixture: &Fixture) {
 
 pub(super) fn should_publish_only_the_updated_daily_rollup_group(fixture: &Fixture) {
     // Arrange
+    let source = fixture.cassie.midge.canonical_collection_name(ROLLUP_TABLE);
+    assert_eq!(
+        fixture.cassie.catalog.field_type(&source, "amount"),
+        Some(DataType::Int)
+    );
     assert_rollup_rows(fixture, RollupAmount::Low);
 
     for amount in [RollupAmount::High, RollupAmount::Low] {
@@ -231,6 +236,7 @@ pub(super) fn assert_rollup_rows(fixture: &Fixture, amount: RollupAmount) {
 
     let before = fixture.snapshot();
     let result = fixture.query(QUERY);
+    assert_eq!(result.columns()[3].type_oid, DataType::BigInt.type_oid());
     let (sum, min, max) = match amount {
         RollupAmount::Low => (16, 2, 9),
         RollupAmount::High => (27, 5, 13),

@@ -116,7 +116,7 @@ impl OutputFixture {
             .map(|index| format!("Output{index}"))
             .collect::<Vec<_>>();
         let mut duplicates = names.clone();
-        "output0".clone_into(&mut duplicates[fields - 1]);
+        names[0].clone_into(&mut duplicates[fields - 1]);
         Self {
             source,
             names,
@@ -135,12 +135,17 @@ impl OutputFixture {
         Ok(schema)
     }
 
+    /// Refs #2008
     pub fn should_preserve_output_names_and_refuse_duplicate_or_ineligible_keys(&self) {
         // Arrange
         let mut schema = self.source.clone();
+        let mut case_distinct = self.source.clone();
+        let mut case_distinct_names = self.names.clone();
+        "output0".clone_into(case_distinct_names.last_mut().expect("output column"));
         // Act
         let renamed = self.rename(false).expect("valid output names");
         let duplicate = self.rename(true);
+        let distinct = apply_column_names(&mut case_distinct, &case_distinct_names);
         let short = apply_column_names(&mut schema, &self.names[..1]);
         // Assert
         assert_eq!(
@@ -155,9 +160,15 @@ impl OutputFixture {
             .fields
             .iter()
             .all(|field| field.nullable && field.data_type == DataType::Int));
+        distinct.expect("case-distinct resolved output names");
+        assert!(case_distinct
+            .fields
+            .iter()
+            .map(|field| &field.name)
+            .eq(&case_distinct_names));
         assert_eq!(
             duplicate.unwrap_err(),
-            "materialized-view column 'output0' specified more than once"
+            "materialized-view column 'Output0' specified more than once"
         );
         assert_eq!(
             short.unwrap_err(),

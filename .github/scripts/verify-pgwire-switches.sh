@@ -37,7 +37,27 @@ check_observation_validators() {
   validate_metrics candidate named 2 "$fixtures/named-metrics"
   jq '.messages.parse = 2' "$fixtures/named-metrics" > "$fixtures/unexpected-parse"
   if validate_metrics candidate named 2 "$fixtures/unexpected-parse"; then return 1; fi
+  check_simple_copy_counter "$fixtures"
   check_warmup_stability
+}
+
+check_simple_copy_counter() {
+  local fixtures=$1
+  printf '%s\n' '{"messages":{"query":2},"workers":{"pgwire_simple_query":2},"admission":{"immediate_grants":2}}' > "$fixtures/simple-metrics"
+  jq '.workers.pgwire_copy_parse = 1' "$fixtures/simple-metrics" > "$fixtures/simple-copy-once"
+  jq '.workers.pgwire_copy_parse = 2' "$fixtures/simple-metrics" > "$fixtures/simple-copy-every-request"
+  jq '.workers.pgwire_copy_parse = 3' "$fixtures/simple-metrics" > "$fixtures/simple-copy-excess"
+  jq '.workers.pgwire_copy_parse = 1 | .workers.pgwire_describe = 1' \
+    "$fixtures/simple-metrics" > "$fixtures/simple-unknown-worker"
+  validate_metrics candidate simple 2 "$fixtures/simple-metrics"
+  validate_metrics candidate simple 2 "$fixtures/simple-copy-once"
+  validate_metrics candidate simple 2 "$fixtures/simple-copy-every-request"
+  validate_metrics control simple 2 "$fixtures/simple-copy-every-request"
+  if validate_metrics candidate simple 2 "$fixtures/simple-copy-excess" ||
+     validate_metrics candidate simple 2 "$fixtures/simple-unknown-worker" ||
+     validate_metrics control simple 2 "$fixtures/simple-copy-once"; then
+    return 1
+  fi
 }
 
 check_warmup_stability() (
@@ -385,6 +405,7 @@ delta_metrics() {
 
 validate_metrics() {
   local role=$1 protocol=$2 count=$3 source=$4
+  # Candidate simple reads can still dispatch one COPY probe per request for deferred cleanup.
   jq -e --arg role "$role" --arg protocol "$protocol" --argjson n "$count" '
     (if $protocol == "simple" then {query: $n}
     elif $protocol == "unnamed" then {parse: $n, bind: $n, describe: $n, execute: $n, sync: $n}
@@ -396,7 +417,12 @@ validate_metrics() {
       (if $role == "control" or $protocol == "unnamed" then {pgwire_describe: (2 * $n)} else {} end) +
       (if $role == "control" then {pgwire_implicit_begin: $n, pgwire_implicit_commit: $n} else {} end)
     end) as $workers |
-    . == {messages: $messages, workers: $workers, admission: {immediate_grants: $n}}
+    {messages: $messages, workers: $workers, admission: {immediate_grants: $n}} as $expected |
+    if $role == "candidate" and $protocol == "simple" and (.workers | has("pgwire_copy_parse")) then
+      .workers.pgwire_copy_parse as $copy |
+      ($copy | type == "number" and . == floor and . >= 0 and . <= $n) and
+      (del(.workers.pgwire_copy_parse) == $expected)
+    else . == $expected end
   ' "$source" > /dev/null
 }
 

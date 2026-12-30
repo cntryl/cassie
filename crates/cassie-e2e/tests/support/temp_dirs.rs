@@ -239,8 +239,7 @@ fn lock_stale_owner(path: &Path, id: &str, now: SystemTime) -> Result<File, Swee
 #[cfg(test)]
 mod tests {
     use super::{
-        sweep_stale, sweep_stale_with, FixtureRun, IsolatedDataDir, OWNER_MARKER, RUN_PREFIX,
-        STALE_AFTER,
+        sweep_stale_with, FixtureRun, IsolatedDataDir, OWNER_MARKER, RUN_PREFIX, STALE_AFTER,
     };
     use std::fs::{self, FileTimes};
     use std::path::Path;
@@ -301,10 +300,10 @@ mod tests {
 
         // Act
         let live_lock = contender.try_lock();
-        sweep_stale(namespace.path(), now);
+        super::sweep_stale(namespace.path(), now);
         let kept_while_owned = path.is_dir();
         drop(run);
-        sweep_stale(namespace.path(), now);
+        super::sweep_stale(namespace.path(), now);
 
         // Assert
         assert!(matches!(live_lock, Err(fs::TryLockError::WouldBlock)));

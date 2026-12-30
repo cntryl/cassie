@@ -12,8 +12,15 @@ use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 #[cfg(test)]
+#[path = "portal_state/materialized_frames_tests.rs"]
+mod materialized_frames_tests;
+#[path = "portal_state/materialized_rows.rs"]
+mod materialized_rows;
+#[cfg(test)]
 #[path = "portal_state/ownership_tests.rs"]
 mod ownership_tests;
+
+use materialized_rows::MaterializedRows;
 
 #[derive(Debug, Clone)]
 pub(super) struct PortalExecution {
@@ -192,9 +199,13 @@ pub(super) async fn write_materialized_result(
     } else {
         result
     };
-    let frames =
-        preflight_materialized_frames(&result, &portal.result_formats, cancellation.as_ref())
-            .inspect_err(|_| clear_cancellation(state, cancellation.as_ref()))?;
+    let (frames, cached_rows) = preflight_materialized_frames(
+        &result,
+        &portal.result_formats,
+        cancellation.as_ref(),
+        !suspend_frame,
+    )
+    .inspect_err(|_| clear_cancellation(state, cancellation.as_ref()))?;
     let storage = frames.into_storage();
     let (storage, mut frame_owner) = if remains_suspended {
         let mut owner = state
@@ -218,6 +229,7 @@ pub(super) async fn write_materialized_result(
             remains_suspended: suspend_frame,
         },
         &mut frames,
+        cached_rows.as_ref(),
         cancellation.as_ref(),
     )
     .await
@@ -225,6 +237,7 @@ pub(super) async fn write_materialized_result(
         clear_cancellation(state, cancellation.as_ref());
         state.portal_frames.release_empty();
     })?;
+    drop(cached_rows);
     let storage = frames.into_storage();
     if let Some(owner) = &mut frame_owner {
         owner.restore_frames(storage);
@@ -310,10 +323,11 @@ pub(super) async fn write_suspended_result(
         let mut frames = if let Some(owner) = &mut frame_owner {
             QueryResultFrames::from_storage(&suspended.result, page_len, owner.take_frames())
         } else {
-            let frames = preflight_materialized_frames(
+            let (frames, _) = preflight_materialized_frames(
                 &suspended.result,
                 &portal.result_formats,
                 cancellation.as_ref(),
+                false,
             )?;
             let mut owner = state
                 .portal_frames
@@ -338,6 +352,7 @@ pub(super) async fn write_suspended_result(
                 remains_suspended: suspend_frame,
             },
             &mut frames,
+            None,
             cancellation.as_ref(),
         )
         .await?;
@@ -523,7 +538,8 @@ fn preflight_materialized_frames<'a>(
     result: &'a QueryResult,
     formats: &[i16],
     cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
-) -> Result<QueryResultFrames<'a>, ExtendedQueryError> {
+    reuse_rows: bool,
+) -> Result<(QueryResultFrames<'a>, Option<MaterializedRows>), ExtendedQueryError> {
     ensure_row_widths(result.rows(), result.columns())
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
     let mut frames = QueryResultFrames::try_new(result, result.rows(), formats)
@@ -531,14 +547,23 @@ fn preflight_materialized_frames<'a>(
     frames
         .description(result.columns(), formats)
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
+    let mut cached_rows = if reuse_rows {
+        MaterializedRows::try_new(result)
+    } else {
+        None
+    };
     for (index, row) in result.rows().iter().enumerate() {
-        if cancellation.is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled)
-        {
-            return Err(ExtendedQueryError::cassie(&CassieError::QueryCanceled));
-        }
+        check_cancellation(cancellation)?;
         frames
             .row(index, row, result.columns(), formats)
             .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
+        if cached_rows
+            .as_mut()
+            .is_some_and(|cache| !cache.try_push(frames.bytes()))
+        {
+            // Keep checking the complete result before using the uncached path.
+            cached_rows = None;
+        }
     }
     frames
         .completion(true)
@@ -546,7 +571,7 @@ fn preflight_materialized_frames<'a>(
     frames
         .completion(false)
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-    Ok(frames)
+    Ok((frames, cached_rows))
 }
 
 struct PortalPageFrames<'a> {
@@ -588,6 +613,7 @@ async fn write_portal_page_frames(
             remains_suspended,
         },
         &mut frames,
+        None,
         cancellation,
     )
     .await
@@ -597,6 +623,7 @@ async fn write_prepared_portal_page_frames(
     write_half: &mut (impl AsyncWrite + Unpin),
     page: PortalPageFrames<'_>,
     frames: &mut QueryResultFrames<'_>,
+    cached_rows: Option<&MaterializedRows>,
     cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<bool, ExtendedQueryError> {
     let PortalPageFrames {
@@ -611,12 +638,19 @@ async fn write_prepared_portal_page_frames(
     // `Execute` never sends `RowDescription`; only Describe (or a simple
     // query) does, matching PostgreSQL.
     let row_description_sent = row_description_already_sent;
-    for (index, row) in rows.iter().enumerate() {
-        check_cancellation(cancellation)?;
-        frames
-            .row(row_offset + index, row, columns, result_formats)
-            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-        write_frame(write_half, frames.bytes()).await?;
+    if let Some(cached_rows) = cached_rows {
+        for frame in cached_rows.frames() {
+            check_cancellation(cancellation)?;
+            write_frame(write_half, frame).await?;
+        }
+    } else {
+        for (index, row) in rows.iter().enumerate() {
+            check_cancellation(cancellation)?;
+            frames
+                .row(row_offset + index, row, columns, result_formats)
+                .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
+            write_frame(write_half, frames.bytes()).await?;
+        }
     }
     check_cancellation(cancellation)?;
     frames

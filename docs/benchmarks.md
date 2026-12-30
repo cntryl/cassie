@@ -96,6 +96,13 @@ once at the smoke profile.
 The workflows use the registered Cargo target names. The internal registry
 tiers 4, 5, and 6 map to Integration, Endurance, and Soak, respectively.
 
+Set `owner` in a manual **Bench Tiers 1–3** or **Bench Integration** dispatch
+to run just one registered timed Cargo target in the selected tiers. For
+example, select `tier3` with `tier3_system_typed_primitive`, or use
+`tier4_integration_pgwire` in Bench Integration. Leave `owner` blank to run
+every timed target in the selected tiers. An unknown target or a target
+outside the selected timed tiers fails the registry job.
+
 The registry classifies `relevance_cranfield`, `tier3_application_queries`,
 `tier3_replay_durability` and `tier4_pgwire_fixture_profile` as diagnostics.
 The smoke workflow compiles those targets and the measurement workflows

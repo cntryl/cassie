@@ -9,6 +9,10 @@ on:
         type: choice
         options: [smoke, standard, full]
         default: standard
+      owner:
+        description: Registered timed Tier 4 Cargo target (blank runs all Integration owners)
+        type: string
+        required: false
   schedule:
     - cron: "43 15 * * 6"
 
@@ -26,5 +30,6 @@ jobs:
     with:
       tiers: "4"
       profile: ${{ inputs.profile || 'standard' }}
+      owner: ${{ inputs.owner || '' }}
       max-parallel: 4
       timeout-minutes: 120

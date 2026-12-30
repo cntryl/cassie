@@ -17,8 +17,11 @@ The verifier requires the ordinary AWS identity subject, its exact IAM role ARN,
 the matching AWS account and requesting principal, and one matching audience.
 The selected issuer format covers commercial AWS account endpoints under
 `tokens.sts.global.api.aws`. The server requires a pgwire TLS certificate and
-key plus the existing root password before enabling IAM. Live AWS
-qualification is tracked in [#1567](https://github.com/cntryl/cassie/issues/1567).
+key plus the existing root password before enabling IAM.
+
+The customer ECS deployment remains unqualified for AWS-issued token login and
+live ACM rotation. The maintainer withdrew the ECS verification and closed
+the issue as **Not planned**. [#1567](https://github.com/cntryl/cassie/issues/1567) · [Production Readiness](production-readiness.md#remaining-deployment-evidence)
 
 The pgwire selector is the nonsecret startup username
 `cassie_aws_iam`. The token goes in the driver's password field over a

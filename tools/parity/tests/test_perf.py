@@ -391,7 +391,12 @@ class RbacPhaseTests(unittest.TestCase):
         cursors = {engine: FakeCursor([], engine, "simple") for engine in order}
         metrics = Mock(return_value=self.counters({}))
         connection_text = "postgresql://root:test-secret@localhost/postgres"
-        image = {"id": "fixture", "os": "linux", "architecture": "arm64"}
+        image = {
+            "id": "fixture",
+            "os": "linux",
+            "architecture": "arm64",
+            "worker_observations": True,
+        }
         fail_start = Mock(side_effect=RuntimeError(connection_text))
 
         # Act

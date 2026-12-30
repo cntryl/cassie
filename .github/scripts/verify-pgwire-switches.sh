@@ -4,6 +4,7 @@ export LC_ALL=C
 
 check_observation_validators() {
   local fixtures="$work/checks"
+  local fixture rc
   mkdir -p "$fixtures"
   printf '1\n1\n%s\n' "$fence" > "$fixtures/valid-rows"
   printf '1\n2\n%s\n' "$fence" > "$fixtures/wrong-row"
@@ -21,16 +22,65 @@ check_observation_validators() {
   sed 's/101/103/' "$fixtures/after" > "$fixtures/reused-tid"
   sed 's/worker\t10/worker\t7/' "$fixtures/after" > "$fixtures/rolled-back"
   head -n 1 "$fixtures/after" > "$fixtures/missing-tid"
-  if thread_delta "$fixtures/before" "$fixtures/reused-tid" > /dev/null 2>&1 ||
-     thread_delta "$fixtures/before" "$fixtures/rolled-back" > /dev/null 2>&1 ||
-     thread_delta "$fixtures/before" "$fixtures/missing-tid" > /dev/null 2>&1; then
-    return 1
-  fi
+  sed 's/worker/renamed/' "$fixtures/after" > "$fixtures/renamed-tid"
+  cp "$fixtures/after" "$fixtures/new-tid"
+  printf '12\t102\tworker\t7\t2\n' >> "$fixtures/new-tid"
+  for fixture in reused-tid missing-tid renamed-tid new-tid; do
+    rc=0
+    thread_delta "$fixtures/before" "$fixtures/$fixture" > /dev/null 2>&1 || rc=$?
+    [[ $rc == 21 ]]
+  done
+  rc=0
+  thread_delta "$fixtures/before" "$fixtures/rolled-back" > /dev/null 2>&1 || rc=$?
+  [[ $rc == 22 ]]
   printf '%s\n' '{"messages":{"bind":2,"describe":2,"execute":2,"sync":2},"workers":{"pgwire_bind_plan":2,"pgwire_extended_query":2},"admission":{"immediate_grants":2}}' > "$fixtures/named-metrics"
   validate_metrics candidate named 2 "$fixtures/named-metrics"
   jq '.messages.parse = 2' "$fixtures/named-metrics" > "$fixtures/unexpected-parse"
   if validate_metrics candidate named 2 "$fixtures/unexpected-parse"; then return 1; fi
+  check_simple_copy_counter "$fixtures"
+  check_warmup_stability
 }
+
+check_simple_copy_counter() {
+  local fixtures=$1
+  printf '%s\n' '{"messages":{"query":2},"workers":{"pgwire_simple_query":2},"admission":{"immediate_grants":2}}' > "$fixtures/simple-metrics"
+  jq '.workers.pgwire_copy_parse = 1' "$fixtures/simple-metrics" > "$fixtures/simple-copy-once"
+  jq '.workers.pgwire_copy_parse = 2' "$fixtures/simple-metrics" > "$fixtures/simple-copy-every-request"
+  jq '.workers.pgwire_copy_parse = 3' "$fixtures/simple-metrics" > "$fixtures/simple-copy-excess"
+  jq '.workers.pgwire_copy_parse = 1 | .workers.pgwire_describe = 1' \
+    "$fixtures/simple-metrics" > "$fixtures/simple-unknown-worker"
+  validate_metrics candidate simple 2 "$fixtures/simple-metrics"
+  validate_metrics candidate simple 2 "$fixtures/simple-copy-once"
+  validate_metrics candidate simple 2 "$fixtures/simple-copy-every-request"
+  validate_metrics control simple 2 "$fixtures/simple-copy-every-request"
+  if validate_metrics candidate simple 2 "$fixtures/simple-copy-excess" ||
+     validate_metrics candidate simple 2 "$fixtures/simple-unknown-worker" ||
+     validate_metrics control simple 2 "$fixtures/simple-copy-once"; then
+    return 1
+  fi
+}
+
+check_warmup_stability() (
+  local directory="$work/check-warmup" snapshots=0
+  mkdir -p "$directory"
+  start_client() { printf 'opened\n' >> "$directory/client-starts.txt"; }
+  run_batch() {
+    [[ $1 == "$work/unnamed-measured.psql" ]] || return 1
+    awk -v count="$measured_requests" -v fence="$fence" 'BEGIN {
+      for (row = 0; row < count; row++) print "1"
+      print fence
+    }'
+  }
+  snapshot_threads() {
+    ((snapshots += 1))
+    printf '10\t100\tworker\t%s\t0\n' "$snapshots"
+    if (( snapshots >= 2 )); then printf '11\t101\tworker\t%s\t0\n' "$snapshots"; fi
+  }
+  warm_client unnamed "$directory"
+  [[ $(< "$directory/client-starts.txt") == opened ]]
+  [[ $(< "$directory/warmup-batches.txt") == 3 ]]
+  [[ -s $directory/warmup-2-thread-deltas.log ]]
+)
 
 readonly candidate=a89f05e5f194b54b7536436ea8775b74ba953637
 readonly simple_change=285bc1c03d4fd9dc8b2d7ff80ce37b9de30f0253
@@ -42,7 +92,12 @@ readonly database=cassie
 readonly pg_port=15432
 readonly rest_url=http://127.0.0.1:18080
 readonly fence=cassie_end_of_window
-readonly warmup_requests=150 measured_requests=1800 trace_requests=200
+readonly measured_requests=1800 trace_requests=200 warmup_batch_limit=4
+readonly arm64_user_regs=x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,x16,x17,x18,x19,x20,x21,x22,x23,x24,x25,x26,x27,x28,x29,lr,sp,pc
+# Perf's dynamic DWARF mask can include SVE VG on ARM64, which the tracepoint PMU cannot sample.
+readonly -a scheduler_event_args=(
+  --call-graph dwarf "--user-regs=$arm64_user_regs" -e sched:sched_switch -e sched:sched_wakeup
+)
 
 prepare_sources() {
   local engine=crates/cassie-engine/src/app wire=crates/cassie-server/src/pgwire
@@ -123,8 +178,8 @@ capture_environment() {
       "$server_cpus" "$client_cpu" "${GITHUB_SHA:-}" "${GITHUB_RUN_ID:-}" \
       "${GITHUB_RUN_ATTEMPT:-}" "${ImageOS:-}" "${ImageVersion:-}"
     printf 'candidate_commit=%s\nstorage=memory\nquery_workers=1\ntokio_workers=2\nquery_memory_bytes=67108864\nshared_query_memory_bytes=268435456\nresult_cache=false\n' "$candidate"
-    printf 'warmup_requests=%s\nmeasured_requests=%s\ntrace_requests=%s\n' \
-      "$warmup_requests" "$measured_requests" "$trace_requests"
+    printf 'warmup_requests_per_batch=%s\nwarmup_batch_limit=%s\nmeasured_requests=%s\ntrace_requests=%s\n' \
+      "$measured_requests" "$warmup_batch_limit" "$measured_requests" "$trace_requests"
     printf 'lifecycle_tests=https://github.com/cntryl/cassie/actions/runs/52616492639/job/162819758050\n'
     printf 'deadline_cancellation_admission=https://github.com/cntryl/cassie/actions/runs/52616492639/job/162819757894\n'
   } > "$evidence/environment.txt"
@@ -235,13 +290,42 @@ checked_rows() {
 }
 
 warm_client() {
-  local protocol=$1 directory=$2
-  start_client "$directory" || return 1
+  local protocol=$1 directory=$2 batch prefix previous='' rc
+  start_client "$directory" || { reject_window "$directory" client_start_failed; return 1; }
   if [[ $protocol == named ]]; then
-    printf '%s\n' 'SELECT 1 \parse cassie2096' >&"$client_input" || return 1
+    printf '%s\n' 'SELECT 1 \parse cassie2096' >&"$client_input" || {
+      reject_window "$directory" client_prepare_failed; return 1;
+    }
   fi
-  run_batch "$work/$protocol-warmup.psql" > "$directory/warmup-rows.txt" || return 1
-  checked_rows "$directory/warmup-rows.txt" "$warmup_requests"
+
+  # A short warmup can leave Tokio's blocking pool growing during the measurement.
+  # Reuse this connection and verify the same full batch until consecutive snapshots agree.
+  for ((batch = 1; batch <= warmup_batch_limit; batch++)); do
+    prefix="$directory/warmup-$batch"
+    run_batch "$work/$protocol-measured.psql" > "$prefix-rows.txt" || {
+      reject_window "$directory" warmup_execution_failed; return 1;
+    }
+    checked_rows "$prefix-rows.txt" "$measured_requests" || {
+      reject_window "$directory" warmup_row_oracle_failed; return 1;
+    }
+    snapshot_threads > "$prefix-threads.tsv" 2> "$prefix-snapshot.log" || {
+      reject_window "$directory" warmup_thread_snapshot_failed; return 1;
+    }
+    if [[ -n $previous ]]; then
+      if thread_delta "$previous" "$prefix-threads.tsv" > "$prefix-thread-deltas.tsv" 2> "$prefix-thread-deltas.log"; then
+        printf '%s\n' "$batch" > "$directory/warmup-batches.txt"
+        return
+      else
+        rc=$?
+        if [[ $rc != 21 ]]; then
+          reject_window "$directory" invalid_warmup_thread_counters
+          return 1
+        fi
+      fi
+    fi
+    previous="$prefix-threads.tsv"
+  done
+  reject_window "$directory" warmup_thread_identity_unstable
 }
 
 snapshot_threads() {
@@ -321,6 +405,7 @@ delta_metrics() {
 
 validate_metrics() {
   local role=$1 protocol=$2 count=$3 source=$4
+  # Candidate simple reads can still dispatch one COPY probe per request for deferred cleanup.
   jq -e --arg role "$role" --arg protocol "$protocol" --argjson n "$count" '
     (if $protocol == "simple" then {query: $n}
     elif $protocol == "unnamed" then {parse: $n, bind: $n, describe: $n, execute: $n, sync: $n}
@@ -332,7 +417,12 @@ validate_metrics() {
       (if $role == "control" or $protocol == "unnamed" then {pgwire_describe: (2 * $n)} else {} end) +
       (if $role == "control" then {pgwire_implicit_begin: $n, pgwire_implicit_commit: $n} else {} end)
     end) as $workers |
-    . == {messages: $messages, workers: $workers, admission: {immediate_grants: $n}}
+    {messages: $messages, workers: $workers, admission: {immediate_grants: $n}} as $expected |
+    if $role == "candidate" and $protocol == "simple" and (.workers | has("pgwire_copy_parse")) then
+      .workers.pgwire_copy_parse as $copy |
+      ($copy | type == "number" and . == floor and . >= 0 and . <= $n) and
+      (del(.workers.pgwire_copy_parse) == $expected)
+    else . == $expected end
   ' "$source" > /dev/null
 }
 
@@ -352,7 +442,7 @@ measure_window() {
     '{block: $block, ordinal: $ordinal, role: $role, protocol: $protocol, tree: $tree, binary_sha256: $binary, server_pid: $pid}' \
     > "$directory/identity.json" || return 1
 
-  warm_client "$protocol" "$directory" || { reject_window "$directory" warmup_failed; return 1; }
+  warm_client "$protocol" "$directory" || return 1
   snapshot_metrics > "$directory/metrics-before.json" || { reject_window "$directory" metrics_before_failed; return 1; }
   snapshot_threads > "$directory/threads-before.tsv" 2> "$directory/threads-before.log" || {
     reject_window "$directory" thread_snapshot_before_failed; return 1;
@@ -426,7 +516,7 @@ measure_arm() {
       return
     fi
     case "$reason" in
-      thread_identity_changed|thread_snapshot_before_failed|thread_snapshot_after_failed) ;;
+      thread_identity_changed|thread_snapshot_before_failed|thread_snapshot_after_failed|warmup_thread_identity_unstable|warmup_thread_snapshot_failed) ;;
       *) return 1 ;;
     esac
   done
@@ -484,6 +574,43 @@ find_perf() {
   return 1
 }
 
+prepare_trace_recorder() {
+  local perf
+  local directory="$evidence/scheduler" trace_data="$work/perf-capability.data"
+  mkdir -p "$directory" || return 1
+  if ! perf=$(find_perf); then
+    reject_window "$directory" attribution_unavailable_perf_tool
+    return 1
+  fi
+  if ! sudo -n test -e /sys/kernel/tracing/events/sched/sched_switch/id; then
+    sudo -n mount -t tracefs nodev /sys/kernel/tracing >> "$evidence/perf-prepare.log" 2>&1 || true
+  fi
+  if ! sudo -n test -e /sys/kernel/tracing/events/sched/sched_switch/id ||
+     ! sudo -n test -e /sys/kernel/tracing/events/sched/sched_wakeup/id; then
+    reject_window "$directory" attribution_unavailable_tracepoints
+    return 1
+  fi
+  # Keep the register help as a diagnostic alongside the actual recording probe.
+  "$perf" record '--user-regs=?' > "$directory/perf-registers.txt" 2>&1 || true
+  printf '%s\n' "${scheduler_event_args[@]}" > "$directory/perf-event-options.txt" || return 1
+  # Open both events on a harmless owned child before starting the Rust builds.
+  # Keep the raw stack bytes outside the uploaded directory.
+  if ! sudo -n timeout --signal=INT --kill-after=2s 10s "$perf" record -vv --no-inherit \
+      "${scheduler_event_args[@]}" -o "$trace_data" -- /usr/bin/sleep 0.1 \
+      > "$directory/perf-capability.log" 2>&1; then
+    reject_window "$directory" attribution_unavailable_capability_recording_failed
+    return 1
+  fi
+  if ! sudo -n timeout 5s "$perf" evlist -v -i "$trace_data" > "$directory/perf-capability-events.txt" 2>&1 ||
+     ! grep -Fq 'sched:sched_switch' "$directory/perf-capability-events.txt" ||
+     ! grep -Fq 'sched:sched_wakeup' "$directory/perf-capability-events.txt"; then
+    reject_window "$directory" attribution_unavailable_capability_events_missing
+    return 1
+  fi
+  printf '%s\n' "$perf" > "$directory/perf-path.txt" || return 1
+  printf 'recorder_preflight_passed\n' > "$directory/status.txt"
+}
+
 trace_window() (
   local perf=$1 role=$2 protocol=$3 directory=$4 tids ack rc
   local controls="$work/perf-control-$role-$protocol" perf_pid=''
@@ -491,7 +618,7 @@ trace_window() (
   local trace_limit=$((192 * 1024 * 1024))
   trap 'stop_client; if [[ -n $perf_pid ]]; then wait "$perf_pid" 2>/dev/null || true; fi' EXIT
   mkdir -p "$directory" "$controls" || exit 1
-  warm_client "$protocol" "$directory" || { reject_window "$directory" warmup_failed; exit 1; }
+  warm_client "$protocol" "$directory" || exit 1
   snapshot_metrics > "$directory/metrics-before.json" || { reject_window "$directory" metrics_before_failed; exit 1; }
   snapshot_threads > "$directory/threads-before.tsv" || { reject_window "$directory" thread_snapshot_before_failed; exit 1; }
   tids=$(cut -f1 "$directory/threads-before.tsv" | paste -sd, -) || exit 1
@@ -502,8 +629,8 @@ trace_window() (
 
   # Each stack is sampled in the Cassie thread emitting the tracepoint.
   sudo -n timeout --signal=INT --kill-after=5s 45s "$perf" record -t "$tids" --delay=-1 \
-    --control="fifo:$controls/command,$controls/ack" --call-graph dwarf --max-size=192M \
-    -e sched:sched_switch -e sched:sched_wakeup \
+    --control="fifo:$controls/command,$controls/ack" --max-size=192M \
+    "${scheduler_event_args[@]}" \
     -o "$trace_data" > "$directory/perf-record.log" 2>&1 &
   perf_pid=$!
   rc=0
@@ -548,8 +675,8 @@ trace_window() (
   if grep -Eiq 'perf size limit reached|truncat' "$directory/perf-record.log" "$directory/perf-script.log" ||
      grep -Eiq 'lost [1-9][0-9]* (events|chunks)|PERF_RECORD_LOST' \
        "$directory/perf-record.log" "$directory/perf-script.log" "$directory/scheduler.txt" ||
-     ! grep -Fq 'sched:sched_switch:' "$directory/scheduler.txt" ||
-     ! grep -Fq 'sched:sched_wakeup:' "$directory/scheduler.txt" ||
+     ! grep -Eq 'sched:sched_switchH?:' "$directory/scheduler.txt" ||
+     ! grep -Eq 'sched:sched_wakeupH?:' "$directory/scheduler.txt" ||
      ! grep -Eq 'cassie::|cassie_engine::|tokio::runtime::|midge::' "$directory/scheduler.txt"; then
     reject_window "$directory" attribution_unavailable_incomplete_events_or_symbols
     exit 1
@@ -558,20 +685,7 @@ trace_window() (
 )
 
 attribute_switches() {
-  local perf role protocol missing=0 directory
-  mkdir -p "$evidence/scheduler"
-  if ! perf=$(find_perf); then
-    reject_window "$evidence/scheduler" attribution_unavailable_perf_tool
-    return 1
-  fi
-  if ! sudo -n test -e /sys/kernel/tracing/events/sched/sched_switch/id; then
-    sudo -n mount -t tracefs nodev /sys/kernel/tracing >> "$evidence/perf-prepare.log" 2>&1 || true
-  fi
-  if ! sudo -n test -e /sys/kernel/tracing/events/sched/sched_switch/id ||
-     ! sudo -n test -e /sys/kernel/tracing/events/sched/sched_wakeup/id; then
-    reject_window "$evidence/scheduler" attribution_unavailable_tracepoints
-    return 1
-  fi
+  local perf=$1 role protocol missing=0 directory
   for role in control candidate; do
     for protocol in simple unnamed named; do
       directory="$evidence/scheduler/$role-$protocol"
@@ -595,7 +709,7 @@ attribute_switches() {
 work=$(mktemp -d "${RUNNER_TEMP:?}/pgwire-work.XXXXXX")
 if [[ ${1:-} == --check-validators ]]; then
   check_observation_validators
-  printf 'row, task, and frontend validator fixtures passed\n'
+  printf 'row, task, warmup, and frontend validator fixtures passed\n'
   exit 0
 fi
 evidence=${1:?expected the workflow artifact directory}
@@ -604,14 +718,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$evidence"
 check_observation_validators > "$evidence/validator-checks.log" 2>&1
-printf 'row, task, and frontend validator fixtures passed\n' >> "$evidence/validator-checks.log"
+printf 'row, task, warmup, and frontend validator fixtures passed\n' >> "$evidence/validator-checks.log"
 capture_environment
+trace_perf=''
+if prepare_trace_recorder; then
+  trace_perf=$(< "$evidence/scheduler/perf-path.txt")
+fi
 prepare_sources > "$evidence/source-preparation.log" 2>&1
 build_sources
 taskset -pc "$client_cpu" "$$" > "$evidence/controller-affinity.txt"
 
 for protocol in simple unnamed named; do
-  write_batch "$protocol" "$warmup_requests" "$work/$protocol-warmup.psql"
   write_batch "$protocol" "$measured_requests" "$work/$protocol-measured.psql"
   write_batch "$protocol" "$trace_requests" "$work/$protocol-trace.psql"
 done
@@ -623,5 +740,9 @@ else
   reject_window "$evidence" incomplete_pair_measurements || true
   outcome=1
 fi
-attribute_switches || outcome=1
+if [[ -n $trace_perf ]]; then
+  attribute_switches "$trace_perf" || outcome=1
+else
+  outcome=1
+fi
 exit "$outcome"

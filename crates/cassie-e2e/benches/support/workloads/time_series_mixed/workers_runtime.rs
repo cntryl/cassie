@@ -1,3 +1,4 @@
+use super::window::PacedWindowStep;
 use super::{
     enforce_retention, model, mpsc, probe_devices, range_page_sql, read_checkpoint,
     read_relation_pages, result_event_rows, retention_accounting, thread, verify_snapshot, Arc,
@@ -341,21 +342,24 @@ pub(super) fn run_paced_window(
     let interval = batch_interval(target_rate);
     let end = started + duration;
     let mut next_batch = started;
-    while next_batch < end {
-        if Instant::now() >= next_batch {
-            if Instant::now() < end {
-                writer.offer(cursor.steady_batch(), true);
+    loop {
+        let now = Instant::now();
+        match PacedWindowStep::at(now, next_batch, end) {
+            PacedWindowStep::Complete => return now.duration_since(started),
+            PacedWindowStep::Wait(wait) => thread::sleep(wait.min(Duration::from_millis(5))),
+            PacedWindowStep::Offer => {
+                let mut next_cursor = cursor.clone();
+                let batch = next_cursor.steady_batch();
+                let ready = Instant::now();
+                if ready >= end {
+                    return ready.duration_since(started);
+                }
+                writer.offer(batch, true);
+                *cursor = next_cursor;
+                next_batch += interval;
             }
-            next_batch += interval;
-        } else {
-            thread::sleep(
-                next_batch
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(5)),
-            );
         }
     }
-    started.elapsed()
 }
 
 pub(super) fn wait_for_writer_drain(shared: &SharedMetrics, timeout: Duration) -> bool {

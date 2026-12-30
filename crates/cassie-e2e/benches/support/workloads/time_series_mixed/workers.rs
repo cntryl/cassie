@@ -349,6 +349,7 @@ impl WriterQueue {
     }
 }
 
+#[derive(Clone)]
 struct EventCursor {
     next_position: u64,
     next_row_id: u64,

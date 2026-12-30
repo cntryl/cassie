@@ -1,4 +1,25 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PacedWindowStep {
+    Offer,
+    Wait(Duration),
+    Complete,
+}
+
+impl PacedWindowStep {
+    pub(super) fn at(now: Instant, next_batch: Instant, end: Instant) -> Self {
+        if now >= end {
+            Self::Complete
+        } else if now >= next_batch {
+            Self::Offer
+        } else {
+            // Exhausting scheduled offers does not close the measurement window.
+            Self::Wait(next_batch.min(end).duration_since(now))
+        }
+    }
+}
 
 /// A sampler can run between the total and correction updates. Publish the
 /// steady delta once so a partially observed correction cannot create backlog.

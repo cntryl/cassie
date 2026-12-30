@@ -128,7 +128,38 @@ mod tests {
 mod window;
 
 mod measured_window {
-    use super::window::WindowBacklog;
+    use super::window::{PacedWindowStep, WindowBacklog};
+    use std::time::{Duration, Instant};
+
+    /// Refs #1350
+    #[test]
+    fn should_keep_the_paced_window_open_until_its_deadline() {
+        // Arrange
+        let started = Instant::now();
+        let last_offer = started + Duration::from_secs(7);
+        let end = started + Duration::from_secs(8);
+        let later = started + Duration::from_secs(9);
+        let cases = [
+            (last_offer, last_offer),
+            (last_offer, end),
+            (end, last_offer),
+            (later, last_offer),
+        ];
+
+        // Act
+        let steps = cases.map(|(now, next_batch)| PacedWindowStep::at(now, next_batch, end));
+
+        // Assert
+        assert_eq!(
+            steps,
+            [
+                PacedWindowStep::Offer,
+                PacedWindowStep::Wait(Duration::from_secs(1)),
+                PacedWindowStep::Complete,
+                PacedWindowStep::Complete
+            ]
+        );
+    }
 
     /// Refs #1350
     #[test]

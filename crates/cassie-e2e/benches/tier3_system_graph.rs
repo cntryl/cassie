@@ -354,6 +354,7 @@ fn main() {
         weighted_graph_disk::run();
     } else {
         run_memory();
+        weighted_graph_disk::run_hosted_if_selected();
     }
 }
 

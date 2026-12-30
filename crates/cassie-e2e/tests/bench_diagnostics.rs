@@ -32,3 +32,5 @@ use scaling_fixtures::workloads;
 mod semantics;
 #[path = "bench_diagnostics/time_series_mixed_artifacts.rs"]
 mod time_series_mixed_artifacts;
+#[path = "../benches/support/weighted_graph_disk_dispatch.rs"]
+mod weighted_graph_disk_dispatch;

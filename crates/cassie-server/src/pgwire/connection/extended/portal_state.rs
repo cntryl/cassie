@@ -263,15 +263,8 @@ pub(super) async fn write_materialized_result(
         suspended,
         suspend_frame,
     );
-    if let Some(owner) = frame_owner {
-        if state
-            .portals
-            .get(portal_name)
-            .is_some_and(|portal| portal.suspended.is_some())
-        {
-            state.portal_frames.publish(owner);
-        }
-    }
+    publish_retained_portal_frames(state, portal_name, remains_suspended, &mut frame_owner);
+    drop(frame_owner);
     state.portal_frames.release_empty();
     Ok(())
 }

@@ -192,7 +192,7 @@ fn should_preflight_a_late_materialized_encoding_error_before_writing_any_row() 
 
     // Assert
     assert_eq!(error.pg_error.message, "int2 out of range");
-    assert!(output.is_empty());
+    assert_eq!(output.as_slice(), &[] as &[u8]);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
@@ -244,7 +244,7 @@ fn should_honor_cancellation_before_writing_materialized_rows() {
 
     // Assert
     assert_eq!(error.pg_error.code, "57014");
-    assert!(output.is_empty());
+    assert_eq!(output.as_slice(), &[] as &[u8]);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 

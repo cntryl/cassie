@@ -154,8 +154,18 @@ def validate_counters(pgwire: dict, protocol: str, pairs: int) -> None:
 
 def measure_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, str],
                   metrics: Callable[[], dict], pairs: int) -> dict:
-    result = {"query": query.name, "protocol": protocol, "pairs": [], "cassie_pgwire": {}}
-    pgwire = result["cassie_pgwire"]
+    result = measure_paired_batch(cursors, query, protocol, order, {"cassie": metrics}, pairs)
+    result["cassie_pgwire"] = result.pop("pgwire")["cassie"]
+    if result.get("stage") in ("metrics_before", "metrics_after", "counter_validation"):
+        result["engine"] = None  # Keep the single-Cassie receipt shape.
+    return result
+
+
+def measure_paired_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, str],
+                         metrics: dict[str, Callable[[], dict]], pairs: int) -> dict:
+    """Alternate checked requests; acquire each available counter map outside timing."""
+    pgwire = {side: {} for side in order if side in metrics}
+    result = {"query": query.name, "protocol": protocol, "pairs": [], "pgwire": pgwire}
     stage, engine, position = "warmup", None, None
     try:
         for position in range(1, perf.WARMUPS + 1):
@@ -163,7 +173,8 @@ def measure_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, 
                 perf.timed(cursors[engine], query, protocol)
 
         stage, engine, position = "metrics_before", None, None
-        pgwire["before"] = snapshot(metrics)
+        for engine, counters in pgwire.items():
+            counters["before"] = snapshot(metrics[engine])
         stage = "measurement"
         for position in range(1, pairs + 1):
             request_order = order if position % 2 else order[::-1]
@@ -173,10 +184,13 @@ def measure_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, 
                 pair["ms"][engine] = perf.timed(cursors[engine], query, protocol)
 
         stage, engine, position = "metrics_after", None, None
-        pgwire["after"] = snapshot(metrics)
+        for engine, counters in pgwire.items():
+            counters["after"] = snapshot(metrics[engine])
         stage = "counter_validation"
-        pgwire["delta"] = counter_delta(pgwire["before"], pgwire["after"])
-        validate_counters(pgwire, protocol, pairs)
+        for engine, counters in pgwire.items():
+            counters["delta"] = counter_delta(counters["before"], counters["after"])
+        for engine, counters in pgwire.items():
+            validate_counters(counters, protocol, pairs)
     except perf.WorkloadAnswerMismatch as error:
         result.update(status="answer_mismatch", stage=stage, engine=engine, position=position,
                       error=error_identity(error))
@@ -206,6 +220,12 @@ def image_identity(reference: str) -> dict:
             "worker_observations": labels.get(WORKER_OBSERVATION_LABEL) == "true"}
 
 
+def selected_queries(workload: Workload) -> tuple[Query, Query]:
+    permission = next(query for query in workload.queries if query.name == "users_with_permission")
+    lookup, _ = queries(workload)
+    return permission, lookup
+
+
 def run_trial(image: str, profile: Limits, servers: Callable, workload: Workload, selected: tuple[Query, ...],
               trial: dict) -> None:
     order = trial["engine_order"]
@@ -233,9 +253,7 @@ def run_trial(image: str, profile: Limits, servers: Callable, workload: Workload
 
 def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> int:
     workload = rbac.build(1, 42)
-    permission = next(query for query in workload.queries if query.name == "users_with_permission")
-    lookup, _ = queries(workload)
-    selected = (permission, lookup)
+    selected = selected_queries(workload)
     report = {
         "mode": "rbac_phases", "status": "incomplete", "profile": asdict(profile),
         "fixture": {"workload": workload.name, "seed": 42, "scale": 1},

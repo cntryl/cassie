@@ -56,7 +56,7 @@ impl DropFixture {
         constraints[0].primary_key_name = Some("existing_pk".into());
         constraints[0].unique = false;
         let target = match kind {
-            DropKind::Generated => format!("ORDER ITEMS_FIELD_{:03}_UNIQUE", width / 2),
+            DropKind::Generated => format!("Order Items_field_{:03}_key", width / 2),
             DropKind::Composite => {
                 for (position, field) in constraints[..2].iter_mut().enumerate() {
                     field.primary_key = true;
@@ -66,10 +66,10 @@ impl DropFixture {
                 constraints[0].not_null_ownership = NotNullOwnership::ExplicitAndPrimaryKey;
                 constraints[1].not_null_ownership = NotNullOwnership::PrimaryKey;
                 constraints[1].default_value = Some(serde_json::json!(7));
-                "EXISTING_PK".into()
+                "existing_pk".into()
             }
             DropKind::WrongSuffix => "missing_unrelated_suffix".into(),
-            DropKind::SameSuffix => "Order Items_nonexistent_unique".into(),
+            DropKind::SameSuffix => "Order Items_nonexistent_key".into(),
         };
         Self {
             constraints,
@@ -103,6 +103,33 @@ impl DropFixture {
         }))
     }
 
+    /// Refs #2008
+    fn should_distinguish_generated_and_explicit_names_by_case(&self) {
+        // Arrange
+        let mut constraints = self.constraints.clone();
+        let mut sibling = Constraint::new("quoted_sibling");
+        sibling.unique = true;
+        sibling.unique_name = Some(self.target.to_ascii_lowercase());
+        constraints.push(sibling.clone());
+
+        // Act
+        let ambiguous = plan_constraint_drop(
+            TABLE,
+            constraints.clone(),
+            &self.target.to_ascii_uppercase(),
+            true,
+        );
+        let exact = plan_constraint_drop(TABLE, constraints, &self.target, false);
+
+        // Assert
+        assert!(ambiguous.expect("ambiguous names are missing").is_none());
+        let exact = exact
+            .expect("exact name succeeds")
+            .expect("matching constraint");
+        assert_eq!(exact.constrained_unique_fields, ["field_008"]);
+        assert_eq!(exact.remaining_constraints.last(), Some(&sibling));
+    }
+
     fn should_preserve_other_declarations_and_exact_index_names(&self) -> usize {
         // Arrange
         let mut remaining = self.constraints.clone();
@@ -112,7 +139,7 @@ impl DropFixture {
                 field.unique = false;
                 Ok(Some(DropOutcome {
                     released: vec![field.field.clone()],
-                    indexes: vec![format!("Order Items_{}_unique", field.field)],
+                    indexes: vec![format!(r#""Order Items_{}_key""#, field.field)],
                     remaining,
                 }))
             }
@@ -121,13 +148,11 @@ impl DropFixture {
                     field.primary_key = false;
                     field.primary_key_name = None;
                     field.primary_key_ordinal = None;
+                    field.not_null_ownership = NotNullOwnership::Explicit;
                 }
-                remaining[0].not_null_ownership = NotNullOwnership::Explicit;
-                remaining[1].not_null_ownership = NotNullOwnership::None;
-                remaining[1].not_null = false;
                 Ok(Some(DropOutcome {
                     released: vec!["field_000".into(), "field_001".into()],
-                    indexes: vec!["existing_pk".into(), "Order Items_pkey".into()],
+                    indexes: vec!["existing_pk".into(), r#""Order Items_pkey""#.into()],
                     remaining,
                 }))
             }
@@ -179,6 +204,9 @@ fn drops(runner: &mut CassieStressRunner) {
         }
         let started = Instant::now();
         let fixture = DropFixture::new(width, kind);
+        if width == 16 && matches!(kind, DropKind::Generated) {
+            fixture.should_distinguish_generated_and_explicit_names_by_case();
+        }
         let cardinality = fixture.should_preserve_other_declarations_and_exact_index_names();
         measure_observed(runner, case, started, 32, cardinality, || {
             drop_cardinality(black_box(&fixture.run()))

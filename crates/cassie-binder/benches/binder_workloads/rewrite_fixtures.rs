@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use cassie_binder::aliases::{rewrite_expression, AliasResolutionError, Namespace};
-use cassie_binder::ast::{BinaryOp, Expr, FunctionCall, RowComparison, RowComparisonOp};
+use cassie_binder::ast::{
+    BinaryOp, Expr, FunctionCall, RowComparison, RowComparisonOp, NAMED_ROW_FUNCTION,
+};
 use cassie_binder::parser::parse_statement;
 
 use super::namespace_fixtures::{namespace, wide_namespace};
@@ -62,9 +64,10 @@ impl RewriteFixture {
                 ),
                 success(
                     pair("l", BinaryOp::IsNotDistinctFrom, "r"),
-                    row_comparison(
-                        ["left_row.left_key", "left_row.caption"],
-                        ["right_row.right_key", "right_row.score"],
+                    binary(
+                        named_row([("key", "left_row.left_key"), ("label", "left_row.caption")]),
+                        BinaryOp::IsNotDistinctFrom,
+                        named_row([("key", "right_row.right_key"), ("rank", "right_row.score")]),
                     ),
                 ),
                 success(
@@ -72,10 +75,10 @@ impl RewriteFixture {
                     call(
                         "row",
                         [
-                            call(
-                                "row",
-                                [column("left_row.left_key"), column("left_row.caption")],
-                            ),
+                            named_row([
+                                ("key", "left_row.left_key"),
+                                ("label", "left_row.caption"),
+                            ]),
                             column("right_row.score"),
                         ],
                     ),
@@ -107,7 +110,20 @@ impl RewriteFixture {
             cases: [
                 success(
                     pair("l", BinaryOp::IsNotDistinctFrom, "r"),
-                    expected.clone(),
+                    binary(
+                        named_row(
+                            left.iter()
+                                .enumerate()
+                                .map(|(i, value)| (format!("x_{i}"), value)),
+                        ),
+                        BinaryOp::IsNotDistinctFrom,
+                        named_row(
+                            right
+                                .iter()
+                                .enumerate()
+                                .map(|(i, value)| (format!("y_{i}"), value)),
+                        ),
+                    ),
                 ),
                 success(row_comparison(["l.*"], ["r.*"]), expected),
                 success(
@@ -281,11 +297,28 @@ fn column(name: &str) -> Expr {
 }
 
 fn pair(left: &str, op: BinaryOp, right: &str) -> Expr {
+    binary(column(left), op, column(right))
+}
+
+fn binary(left: Expr, op: BinaryOp, right: Expr) -> Expr {
     Expr::Binary {
-        left: Box::new(column(left)),
+        left: Box::new(left),
         op,
-        right: Box::new(column(right)),
+        right: Box::new(right),
     }
+}
+
+fn named_row<N, C>(fields: impl IntoIterator<Item = (N, C)>) -> Expr
+where
+    N: Into<String>,
+    C: AsRef<str>,
+{
+    call(
+        NAMED_ROW_FUNCTION,
+        fields
+            .into_iter()
+            .flat_map(|(name, value)| [Expr::StringLiteral(name.into()), column(value.as_ref())]),
+    )
 }
 
 fn call(name: &str, args: impl IntoIterator<Item = Expr>) -> Expr {

@@ -191,7 +191,7 @@ fn should_preserve_attribute_identities_and_dropped_slots(catalog: &Catalog, inp
         } else {
             25
         };
-        assert_eq!(row.len(), 14);
+        assert_eq!(row.len(), 16);
         assert_eq!(
             row[0],
             ("attrelid".into(), Value::Int64(expected.relation_oid))
@@ -209,6 +209,11 @@ fn should_preserve_attribute_identities_and_dropped_slots(catalog: &Catalog, inp
         assert_eq!(
             row[8],
             ("attisdropped".into(), Value::Bool(expected.dropped))
+        );
+        assert_eq!(row[9], ("attidentity".into(), Value::String(String::new())));
+        assert_eq!(
+            row[10],
+            ("attgenerated".into(), Value::String(String::new()))
         );
     }
 }

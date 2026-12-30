@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 
+use super::dispatch::pair_order;
 use super::{graph_evidence, graph_social, open, Fixture, StoreDir, SOCIAL_EDGES, SOCIAL_PEOPLE};
 
 #[path = "weighted_graph_disconnected_control.rs"]
@@ -20,6 +21,33 @@ use disconnected_control::{Edge, WEIGHT_INDEX};
 const INVALID_WEIGHT_SQLSTATE: &str = "22023";
 const WARMUPS: usize = 5;
 const PAIRS: usize = 100;
+
+#[derive(Clone, Copy)]
+struct Arm {
+    label: &'static str,
+    indexed: bool,
+}
+
+const VALIDATION_ARMS: [Arm; 2] = [
+    Arm {
+        label: "control",
+        indexed: false,
+    },
+    Arm {
+        label: "indexed",
+        indexed: true,
+    },
+];
+const NOISE_ARMS: [Arm; 2] = [
+    Arm {
+        label: "control_a",
+        indexed: false,
+    },
+    Arm {
+        label: "control_b",
+        indexed: false,
+    },
+];
 
 #[derive(Clone, Copy, Serialize)]
 struct ValidationPhases {
@@ -215,7 +243,7 @@ fn ranked_path_identity(fixture: &Fixture, route: &graph_social::Route) -> Json 
     json!(ranked.into_iter().map(|(_, path)| path).collect::<Vec<_>>())
 }
 
-fn assert_same_expansion(control: &Observation, indexed: &Observation) {
+fn assert_same_expansion(first: &Observation, second: &Observation) {
     for key in [
         "expanded_vertices",
         "expanded_edges",
@@ -228,7 +256,7 @@ fn assert_same_expansion(control: &Observation, indexed: &Observation) {
         "result_cache_hits",
     ] {
         assert_eq!(
-            control.counters[key], indexed.counters[key],
+            first.counters[key], second.counters[key],
             "graph traversal {key}"
         );
     }
@@ -267,23 +295,26 @@ fn interleaved_samples(
     sql: &str,
     expected: &[Vec<String>],
     raw_path: &Path,
+    arms: [Arm; 2],
 ) -> [Vec<Sample>; 2] {
     let file = std::fs::File::create(raw_path).expect("create graph pair raw journal");
     let mut raw = BufWriter::new(file);
     let mut samples = std::array::from_fn(|_| Vec::with_capacity(PAIRS));
     for pair in 0..PAIRS {
-        let order = if pair % 2 == 0 { [0, 1] } else { [1, 0] };
-        for (placement, index) in order.into_iter().enumerate() {
+        for (placement, index) in pair_order(pair).into_iter().enumerate() {
             samples[index].push(Sample {
                 pair,
                 placement,
-                observation: observe(&fixtures[index], sql, expected, index == 1),
+                observation: observe(&fixtures[index], sql, expected, arms[index].indexed),
             });
         }
         assert_same_expansion(&samples[0][pair].observation, &samples[1][pair].observation);
-        for (arm, history) in ["control", "indexed"].into_iter().zip(&samples) {
-            serde_json::to_writer(&mut raw, &json!({ "arm": arm, "sample": history[pair] }))
-                .expect("serialize graph pair sample");
+        for (arm, history) in arms.into_iter().zip(&samples) {
+            serde_json::to_writer(
+                &mut raw,
+                &json!({ "arm": arm.label, "sample": history[pair] }),
+            )
+            .expect("serialize graph pair sample");
             writeln!(raw).expect("separate graph pair samples");
         }
         raw.flush().expect("preserve completed graph pair");
@@ -307,19 +338,36 @@ fn record_disconnected_control(
         "control_sqlstate": control,
         "indexed_sqlstate": indexed,
     });
-    let path = output_dir.join("weighted_validation_disconnected_control.json");
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(
-        &temporary,
-        serde_json::to_vec_pretty(&receipt).expect("serialize disconnected weight control"),
-    )
-    .expect("write disconnected weight control receipt");
-    std::fs::rename(&temporary, &path).expect("publish disconnected weight control receipt");
+    write_receipt(
+        &output_dir.join("weighted_validation_disconnected_control.json"),
+        &receipt,
+    );
     [control, indexed]
 }
 
 pub(super) fn run(output_dir: &Path) {
     assert_eq!(std::env::var("CASSIE_STORAGE_MODE").as_deref(), Ok("local"));
+    measure_validation_pair(output_dir);
+}
+
+fn route_answers(route: &graph_social::Route) -> Vec<Vec<String>> {
+    let expected = (1_i64..)
+        .zip(&route.costs)
+        .map(|(rank, cost)| vec![rank.to_string(), cost.to_string()])
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), route.k);
+    expected
+}
+
+fn warm_up(fixtures: &[Fixture; 2], sql: &str, expected: &[Vec<String>], arms: [Arm; 2]) {
+    for (fixture, arm) in fixtures.iter().zip(arms) {
+        for _ in 0..WARMUPS {
+            observe(fixture, sql, expected, arm.indexed);
+        }
+    }
+}
+
+fn measure_validation_pair(output_dir: &Path) -> [f64; 2] {
     let stores = [StoreDir::create(), StoreDir::create()];
     let social = graph_social::Social::new(SOCIAL_PEOPLE, SOCIAL_EDGES);
     let setup = [
@@ -331,11 +379,7 @@ pub(super) fn run(output_dir: &Path) {
     assert_eq!(configs[0], configs[1]);
     let route = social.route(1, super::super::ROUTE_HOPS, super::super::ROUTE_PATHS);
     let sql = route.sql();
-    let expected = (1_i64..)
-        .zip(&route.costs)
-        .map(|(rank, cost)| vec![rank.to_string(), cost.to_string()])
-        .collect::<Vec<_>>();
-    assert_eq!(expected.len(), route.k);
+    let expected = route_answers(&route);
 
     let preflight = std::array::from_fn::<_, 2, _>(|index| {
         let fixture = &fixtures[index];
@@ -359,11 +403,7 @@ pub(super) fn run(output_dir: &Path) {
                 write!(out, "{byte:02x}").expect("encode route digest");
                 out
             });
-    for (index, fixture) in fixtures.iter().enumerate() {
-        for _ in 0..WARMUPS {
-            observe(fixture, &sql, &expected, index == 1);
-        }
-    }
+    warm_up(&fixtures, &sql, &expected, VALIDATION_ARMS);
 
     std::fs::create_dir_all(output_dir).expect("create graph pair output directory");
     let [control_samples, index_samples] = interleaved_samples(
@@ -371,10 +411,12 @@ pub(super) fn run(output_dir: &Path) {
         &sql,
         &expected,
         &output_dir.join("weighted_validation_samples.jsonl"),
+        VALIDATION_ARMS,
     );
     let control_summary = summarize(&control_samples);
     let index_summary = summarize(&index_samples);
-    let indexed_p95 = index_summary["p95_ms"].as_f64().expect("indexed p95");
+    let control_p95 = p95(&control_summary);
+    let indexed_p95 = p95(&index_summary);
     let receipt = json!({
         "metric": "weighted_validation_pair",
         "measurement_valid": true,
@@ -402,13 +444,7 @@ pub(super) fn run(output_dir: &Path) {
         },
     });
     let path = output_dir.join("weighted_validation_pair.json");
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(
-        &temporary,
-        serde_json::to_vec_pretty(&receipt).expect("serialize graph pair"),
-    )
-    .expect("write graph pair receipt");
-    std::fs::rename(&temporary, &path).expect("publish graph pair receipt");
+    write_receipt(&path, &receipt);
 
     let sqlstates = record_disconnected_control(&fixtures, &sql, output_dir);
     for fixture in &fixtures {
@@ -420,4 +456,93 @@ pub(super) fn run(output_dir: &Path) {
         "disconnected invalid weight must be rejected by both the full-scan and indexed arms"
     );
     println!("product_graph_report={}", path.display());
+    [control_p95, indexed_p95]
+}
+
+fn p95(summary: &Json) -> f64 {
+    summary["p95_ms"]
+        .as_f64()
+        .expect("sample p95 in milliseconds")
+}
+
+fn write_receipt(path: &Path, receipt: &Json) {
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(
+        &temporary,
+        serde_json::to_vec_pretty(receipt).expect("serialize graph pair receipt"),
+    )
+    .expect("write graph pair receipt");
+    std::fs::rename(&temporary, path).expect("publish graph pair receipt");
+}
+
+pub(super) fn run_hosted(output_dir: &Path) {
+    let [control_p95, indexed_p95] = measure_validation_pair(output_dir);
+    let [first_p95, second_p95] = measure_noise(output_dir);
+    write_receipt(
+        &output_dir.join("weighted_validation_hosted.json"),
+        &json!({
+            "issue": 1355,
+            "source": std::env::var("GITHUB_SHA").expect("benchmark source identity"),
+            "run_id": std::env::var("CASSIE_BENCH_RUN_ID").expect("benchmark run identity"),
+            "runner_os": std::env::consts::OS,
+            "runner_arch": std::env::consts::ARCH,
+            "validation_pair_p95_improvement_ms": control_p95 - indexed_p95,
+            "full_scan_control_p95_spread_ms": (first_p95 - second_p95).abs(),
+            "indexed_p95_at_most_100_ms": indexed_p95 <= 100.0,
+            "first_degree_depth_or_work_limit": "not measured by the fixed-size disk comparison",
+        }),
+    );
+}
+
+fn measure_noise(output_dir: &Path) -> [f64; 2] {
+    let stores = [StoreDir::create(), StoreDir::create()];
+    let social = graph_social::Social::new(SOCIAL_PEOPLE, SOCIAL_EDGES);
+    let setup = stores
+        .each_ref()
+        .map(|store| build_fixture(store, &social, false));
+    let fixtures = stores.each_ref().map(|store| open(&store.0));
+    let configs = fixtures.each_ref().map(reopened_configuration);
+    assert_eq!(configs[0], configs[1]);
+    let route = social.route(1, super::super::ROUTE_HOPS, super::super::ROUTE_PATHS);
+    let sql = route.sql();
+    let expected = route_answers(&route);
+    let [(first_cold, first_warm, first_paths), (second_cold, second_warm, second_paths)] =
+        fixtures.each_ref().map(|fixture| {
+            let cold = observe(fixture, &sql, &expected, false);
+            let warm = observe(fixture, &sql, &expected, false);
+            (cold, warm, ranked_path_identity(fixture, &route))
+        });
+    assert_same_expansion(&first_cold, &second_cold);
+    assert_same_expansion(&first_warm, &second_warm);
+    assert_eq!(
+        first_paths, second_paths,
+        "full-scan control paths and edge costs"
+    );
+    warm_up(&fixtures, &sql, &expected, NOISE_ARMS);
+    let [first, second] = interleaved_samples(
+        &fixtures,
+        &sql,
+        &expected,
+        &output_dir.join("weighted_validation_noise_samples.jsonl"),
+        NOISE_ARMS,
+    );
+    let first_summary = summarize(&first);
+    let second_summary = summarize(&second);
+    let p95s = [p95(&first_summary), p95(&second_summary)];
+    write_receipt(
+        &output_dir.join("weighted_validation_noise.json"),
+        &json!({
+            "fixture_configuration": configs[0],
+            "snapshot": "two independently loaded, closed and reopened full-scan stores",
+            "route": { "sql": sql, "oracle_costs": route.costs, "ranked_paths": first_paths },
+            "warmups_per_arm": WARMUPS,
+            "samples_per_arm": PAIRS,
+            "control_a": { "setup": setup[0], "cold": first_cold, "warm": first_warm, "summary": first_summary },
+            "control_b": { "setup": setup[1], "cold": second_cold, "warm": second_warm, "summary": second_summary },
+        }),
+    );
+    for fixture in &fixtures {
+        fixture.cassie.shutdown();
+    }
+    p95s
 }

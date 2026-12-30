@@ -223,36 +223,56 @@ impl AsyncWrite for CancelAfterRow {
 
 /// Refs #1864.
 #[test]
-fn should_honor_cancellation_before_output_and_between_cached_rows() {
+fn should_honor_cancellation_before_writing_materialized_rows() {
     // Arrange
     let limits = CassieRuntimeLimits::default();
-    let runtime = runtime();
-    for cancel_before in [true, false] {
-        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
-        let result = output_rows(&controls, ("second", Value::Null));
-        let cancellation = QueryCancellationHandle::new();
-        let mut writer = CancelAfterRow {
-            cancellation: cancellation.clone(),
-            tags: Vec::new(),
-        };
-        if cancel_before {
-            cancellation.cancel();
-        }
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let result = output_rows(&controls, ("second", Value::Null));
+    let cancellation = QueryCancellationHandle::new();
+    cancellation.cancel();
+    let mut output = Vec::new();
 
-        // Act
-        let error = runtime
-            .block_on(execute_materialized(
-                &mut writer,
-                &limits,
-                result,
-                Some(cancellation),
-            ))
-            .expect_err("canceling a materialized page must interrupt output");
+    // Act
+    let error = runtime()
+        .block_on(execute_materialized(
+            &mut output,
+            &limits,
+            result,
+            Some(cancellation),
+        ))
+        .expect_err("a canceled materialized page must emit no rows");
 
-        // Assert
-        assert_eq!(error.pg_error.code, "57014");
-        let expected: &[u8] = if cancel_before { b"" } else { b"D" };
-        assert_eq!(writer.tags, expected);
-        assert_eq!(controls.current_query_memory_bytes(), 0);
-    }
+    // Assert
+    assert_eq!(error.pg_error.code, "57014");
+    assert!(output.is_empty());
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1864.
+#[test]
+fn should_honor_cancellation_between_cached_rows() {
+    // Arrange
+    let limits = CassieRuntimeLimits::default();
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let result = output_rows(&controls, ("second", Value::Null));
+    let cancellation = QueryCancellationHandle::new();
+    let mut writer = CancelAfterRow {
+        cancellation: cancellation.clone(),
+        tags: Vec::new(),
+    };
+
+    // Act
+    let error = runtime()
+        .block_on(execute_materialized(
+            &mut writer,
+            &limits,
+            result,
+            Some(cancellation),
+        ))
+        .expect_err("canceling after the first DataRow must interrupt output");
+
+    // Assert
+    assert_eq!(error.pg_error.code, "57014");
+    assert_eq!(writer.tags, b"D");
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

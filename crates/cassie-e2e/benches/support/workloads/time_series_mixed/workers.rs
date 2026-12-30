@@ -29,16 +29,16 @@ mod runtime;
 use retention::{enforce_retention, retention_accounting, retention_pending};
 use runtime::{
     bracket_ingest_rate, current_fallback_scans, infer_limiting_resource, percentile_us,
-    producer_loop, run_paced_window, start_maintenance, start_readers, start_sampler, value_text,
-    verify_final_mixed_state, wait_for_duration, wait_for_writer_drain, writer_loop,
-    FinalStateEvidence, MixedWindow,
+    producer_loop, reconcile_paced_window, run_paced_window, start_maintenance, start_readers,
+    start_sampler, value_text, verify_final_mixed_state, wait_for_duration, wait_for_writer_drain,
+    writer_loop, FinalStateEvidence, MixedWindow, PacedWindow,
 };
 #[path = "workers_mixed.rs"]
 mod mixed;
 use mixed::run_mixed_window;
 #[path = "window.rs"]
 mod window;
-use window::{SteadyAcknowledgements, WindowBacklog};
+use window::{PacedAcknowledgements, SteadyAcknowledgements, WindowBacklog};
 
 const READER_COUNT: usize = 4;
 const PAGE_ROWS: usize = 128;
@@ -120,6 +120,7 @@ pub struct RateAttempt {
     pub backlog_events_at_window_end: u64,
     pub peak_backlog_events: u64,
     pub drained_within_timeout: bool,
+    pub offer_boundary_overrun: bool,
     pub sustainable: bool,
 }
 
@@ -148,6 +149,7 @@ pub struct MaintenanceAction {
 
 #[derive(Default)]
 struct SharedMetrics {
+    paced_acknowledgements: Option<Mutex<PacedAcknowledgements>>,
     scheduled_events: AtomicU64,
     offered_events: AtomicU64,
     acknowledged_events: AtomicU64,
@@ -181,11 +183,11 @@ struct SharedMetrics {
 }
 
 impl SharedMetrics {
-    fn with_initial_position(position: u64, readers_active: bool) -> Self {
+    fn with_initial_position(position: u64, kind: RunKind) -> Self {
         Self {
+            paced_acknowledgements: matches!(kind, RunKind::IngestOnly).then(Mutex::default),
             committed_position: AtomicU64::new(position),
             running: AtomicBool::new(true),
-            readers_active: AtomicBool::new(readers_active),
             ..Self::default()
         }
     }
@@ -317,10 +319,6 @@ impl WriterService {
         }
     }
 
-    fn offer(&self, mutations: Vec<Mutation>, scheduled: bool) {
-        self.queue.offer(mutations, scheduled);
-    }
-
     fn close(mut self) {
         drop(self.queue);
         self.join
@@ -349,6 +347,7 @@ impl WriterQueue {
     }
 }
 
+#[derive(Clone)]
 struct EventCursor {
     next_position: u64,
     next_row_id: u64,
@@ -521,9 +520,10 @@ pub fn run_scenario(
         );
     }
     let mut run = ScenarioRun::start(&fixture, kind);
-    let outcome = run.execute(&fixture, kind, duration, sustainable_rate);
+    let mut outcome = run.execute(&fixture, kind, duration, sustainable_rate);
     let elapsed = outcome.measured_elapsed;
     run.stop();
+    reconcile_paced_window(&mut outcome, &run.shared);
     let fallback_scans =
         current_fallback_scans(&fixture.cassie).saturating_sub(run.fallback_scans_before);
     let reopened = fixture.reopen();
@@ -620,6 +620,7 @@ impl MeasuredWindow {
 
 #[derive(Default)]
 struct ScenarioOutcome {
+    paced_window: Option<PacedWindow>,
     measured_elapsed: Duration,
     sustainable_rate: u64,
     target_writer_rate: u64,
@@ -649,7 +650,7 @@ impl ScenarioRun {
         let fallback_scans_before = current_fallback_scans(&fixture.cassie);
         let shared = Arc::new(SharedMetrics::with_initial_position(
             u64::try_from(fixture.event_count).expect("seed position fits u64"),
-            false,
+            kind,
         ));
         let writer = matches!(kind, RunKind::IngestOnly | RunKind::Mixed).then(|| {
             WriterService::start(
@@ -718,11 +719,12 @@ impl ScenarioRun {
             "ingest bracket must drain before opening the measurement window"
         );
         let before = WindowCounters::capture(&self.shared);
-        let measured_elapsed = run_paced_window(writer, cursor, sustainable_rate.max(1), duration);
+        let paced_window = run_paced_window(writer, cursor, sustainable_rate.max(1), duration);
         let after = WindowCounters::capture(&self.shared);
         ScenarioOutcome {
             window: MeasuredWindow { before, after },
-            measured_elapsed,
+            measured_elapsed: paced_window.elapsed,
+            paced_window: Some(paced_window),
             sustainable_rate,
             target_writer_rate: sustainable_rate,
             rate_attempts,

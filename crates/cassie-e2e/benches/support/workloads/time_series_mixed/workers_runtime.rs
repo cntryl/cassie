@@ -1,12 +1,15 @@
+use std::ops::Range;
+
+use super::window::{try_paced_send, PacedAcknowledgementCounts, PacedOffer, PacedWindowStep};
 use super::{
     enforce_retention, model, mpsc, probe_devices, range_page_sql, read_checkpoint,
     read_relation_pages, result_event_rows, retention_accounting, thread, verify_snapshot, Arc,
     BTreeMap, Cassie, CassieSession, Duration, EventCursor, EventRow, Fixture, Instant, JoinHandle,
     MaintenanceAction, MaintenanceCommand, MaintenanceResult, MaintenanceWorker, MeasuredWindow,
     Mutation, Ordering, PreparedReaderProbe, ProducerCommand, RateAttempt, ReaderCommand,
-    ReaderPool, Receiver, RunKind, SecondSample, SharedMetrics, TryRecvError, Value, WriterQueue,
-    WriterService, BRACKET_FIRST_RATE, BRACKET_MAX_RATE, BRACKET_REFINEMENTS, BRACKET_WINDOW,
-    DAILY_ROLLUP, PAGE_ROWS, READER_COUNT, TABLE, WRITER_DRAIN_TIMEOUT,
+    ReaderPool, Receiver, RunKind, ScenarioOutcome, SecondSample, SharedMetrics, TryRecvError,
+    Value, WriterQueue, WriterService, BRACKET_FIRST_RATE, BRACKET_MAX_RATE, BRACKET_REFINEMENTS,
+    BRACKET_WINDOW, DAILY_ROLLUP, PAGE_ROWS, READER_COUNT, TABLE, WRITER_DRAIN_TIMEOUT,
 };
 
 pub(super) fn writer_loop(
@@ -32,7 +35,18 @@ pub(super) fn writer_loop(
             .replay_projection_batch(batch)
             .unwrap_or_else(|error| panic!("projection writer failed: {error}"));
         drop(commit_gate);
-        shared.record_commit(&mutations, started.elapsed());
+        let acknowledged_at = Instant::now();
+        if let Some(journal) = &shared.paced_acknowledgements {
+            journal
+                .lock()
+                .expect("paced acknowledgement journal")
+                .record(
+                    acknowledged_at,
+                    last_position,
+                    u64::try_from(mutations.len()).expect("acknowledged events fit u64"),
+                );
+        }
+        shared.record_commit(&mutations, acknowledged_at.duration_since(started));
     }
 }
 
@@ -277,33 +291,23 @@ fn bracket_attempt(
     target_rate: u64,
 ) -> RateAttempt {
     let offered_before = writer.queue.shared.offered_events.load(Ordering::Acquire);
-    let acknowledged_before = writer
-        .queue
-        .shared
-        .acknowledged_events
-        .load(Ordering::Acquire);
     writer
         .queue
         .shared
         .window_peak_backlog_events
         .store(0, Ordering::Release);
-    let window_elapsed = run_paced_window(writer, cursor, target_rate, BRACKET_WINDOW);
+    let window = run_paced_window(writer, cursor, target_rate, BRACKET_WINDOW);
     let offered_at_end = writer.queue.shared.offered_events.load(Ordering::Acquire);
-    let acknowledged_at_end = writer
-        .queue
-        .shared
-        .acknowledged_events
-        .load(Ordering::Acquire);
-    let backlog_at_end = offered_at_end.saturating_sub(acknowledged_at_end);
     let peak_backlog = writer
         .queue
         .shared
         .window_peak_backlog_events
         .load(Ordering::Acquire);
     let drained = wait_for_writer_drain(&writer.queue.shared, WRITER_DRAIN_TIMEOUT);
+    let counts = window.acknowledgements(&writer.queue.shared);
+    let backlog_at_end = offered_at_end.saturating_sub(counts.total_before_end);
     let offered = offered_at_end.saturating_sub(offered_before);
-    let acknowledged = acknowledged_at_end.saturating_sub(acknowledged_before);
-    let elapsed_nanos = window_elapsed.as_nanos().max(1);
+    let elapsed_nanos = window.elapsed.as_nanos().max(1);
     let offered_events_per_second =
         u64::try_from(u128::from(offered).saturating_mul(1_000_000_000) / elapsed_nanos)
             .unwrap_or(u64::MAX);
@@ -314,19 +318,21 @@ fn bracket_attempt(
             .saturating_mul(elapsed_nanos)
             .saturating_mul(95);
     let sustainable_attempt = drained
+        && !window.offer_boundary_overrun
         && offered_rate_sustainable
         && backlog_at_end
             <= u64::try_from(model::WRITER_BATCH_EVENTS * 2).expect("backlog threshold fits u64")
-        && acknowledged.saturating_mul(100) >= offered.saturating_mul(98);
+        && counts.events.saturating_mul(100) >= offered.saturating_mul(98);
     RateAttempt {
         target_events_per_second: target_rate,
         offered_events_per_second,
-        window_elapsed_millis: window_elapsed.as_millis(),
+        window_elapsed_millis: window.elapsed.as_millis(),
         offered_events: offered,
-        acknowledged_events_at_window_end: acknowledged,
+        acknowledged_events_at_window_end: counts.events,
         backlog_events_at_window_end: backlog_at_end,
         peak_backlog_events: peak_backlog,
         drained_within_timeout: drained,
+        offer_boundary_overrun: window.offer_boundary_overrun,
         sustainable: sustainable_attempt,
     }
 }
@@ -336,26 +342,99 @@ pub(super) fn run_paced_window(
     cursor: &mut EventCursor,
     target_rate: u64,
     duration: Duration,
-) -> Duration {
+) -> PacedWindow {
     let started = Instant::now();
     let interval = batch_interval(target_rate);
     let end = started + duration;
+    let first_position = cursor.next_position;
     let mut next_batch = started;
-    while next_batch < end {
-        if Instant::now() >= next_batch {
-            if Instant::now() < end {
-                writer.offer(cursor.steady_batch(), true);
+    let mut pending = None;
+    let mut offer_boundary_overrun = false;
+    let finished = loop {
+        let now = Instant::now();
+        match PacedWindowStep::at(now, next_batch, end) {
+            PacedWindowStep::Complete => break now,
+            PacedWindowStep::Wait(wait) => thread::sleep(wait.min(Duration::from_millis(5))),
+            PacedWindowStep::Offer => {
+                let (batch, next_cursor) = pending.take().unwrap_or_else(|| {
+                    let mut next_cursor = cursor.clone();
+                    let batch = next_cursor.steady_batch();
+                    (batch, next_cursor)
+                });
+                let events = u64::try_from(batch.len()).expect("offered events fit u64");
+                let offer = try_paced_send(&writer.queue.sender, batch, Instant::now(), end)
+                    .expect("send offered projection batch to the writer");
+                let resolved_at = Instant::now();
+                match offer {
+                    PacedOffer::Accepted => {
+                        writer
+                            .queue
+                            .shared
+                            .scheduled_events
+                            .fetch_add(events, Ordering::Release);
+                        writer.queue.shared.record_offer(events, 0);
+                        *cursor = next_cursor;
+                        next_batch += interval;
+                        if resolved_at >= end {
+                            offer_boundary_overrun = true;
+                            break resolved_at;
+                        }
+                    }
+                    PacedOffer::Full(batch) => {
+                        pending = Some((batch, next_cursor));
+                        thread::sleep(
+                            end.saturating_duration_since(Instant::now())
+                                .min(Duration::from_millis(5)),
+                        );
+                    }
+                    PacedOffer::Expired => break resolved_at,
+                }
             }
-            next_batch += interval;
-        } else {
-            thread::sleep(
-                next_batch
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(5)),
-            );
         }
+    };
+    PacedWindow {
+        times: started..end,
+        positions: first_position..cursor.next_position,
+        elapsed: finished.duration_since(started),
+        offer_boundary_overrun,
     }
-    started.elapsed()
+}
+
+pub(super) struct PacedWindow {
+    times: Range<Instant>,
+    positions: Range<u64>,
+    pub(super) elapsed: Duration,
+    offer_boundary_overrun: bool,
+}
+
+impl PacedWindow {
+    fn acknowledgements(&self, shared: &SharedMetrics) -> PacedAcknowledgementCounts {
+        shared
+            .paced_acknowledgements
+            .as_ref()
+            .expect("paced writer")
+            .lock()
+            .expect("paced acknowledgement journal")
+            .counts(self.times.clone(), self.positions.clone())
+    }
+}
+
+pub(super) fn reconcile_paced_window(outcome: &mut ScenarioOutcome, shared: &SharedMetrics) {
+    let Some(paced) = outcome.paced_window.take() else {
+        return;
+    };
+    let counts = paced.acknowledgements(shared);
+    let window = &mut outcome.window;
+    window.after.acknowledged = window.before.acknowledged + counts.events;
+    window.after.writer_samples = window.before.writer_samples + counts.batches;
+    window.after.backlog = window
+        .after
+        .scheduled
+        .saturating_sub(counts.total_before_end);
+    if paced.offer_boundary_overrun {
+        eprintln!("ingest-only offer crossed the measurement deadline");
+        outcome.sustainable_rate = 0;
+    }
 }
 
 pub(super) fn wait_for_writer_drain(shared: &SharedMetrics, timeout: Duration) -> bool {

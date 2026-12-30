@@ -695,10 +695,10 @@ fn segment_summaries(
         .enumerate()
         .filter_map(|(i, &sample)| {
             (seed
-                + if !settings.writes_rows() {
-                    0
-                } else {
+                + if settings.writes_rows() {
                     warmups + i + 1
+                } else {
+                    0
                 }
                 <= 512)
                 .then_some(sample)
@@ -709,10 +709,10 @@ fn segment_summaries(
         .enumerate()
         .filter_map(|(i, &sample)| {
             (seed
-                + if !settings.writes_rows() {
-                    0
-                } else {
+                + if settings.writes_rows() {
                     warmups + i + 1
+                } else {
+                    0
                 }
                 > 512)
                 .then_some(sample)

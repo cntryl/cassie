@@ -1,12 +1,13 @@
 //! Allocates data paths inside a process-owned test fixture directory.
 
-use std::fs::{self, File, OpenOptions};
+use std::fmt;
+use std::fs::{self, DirEntry, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, SystemTimeError};
 use uuid::Uuid;
 
 const FIXTURE_NAMESPACE: &str = "cassie-e2e-fixtures-v1";
@@ -120,62 +121,145 @@ impl Drop for FixtureRun {
 }
 
 fn sweep_stale(namespace: &Path, now: SystemTime) {
-    let Ok(entries) = fs::read_dir(namespace) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(id) = name.to_str().and_then(|name| name.strip_prefix(RUN_PREFIX)) else {
-            continue;
-        };
-        if Uuid::parse_str(id).is_err() || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let path = entry.path();
-        if let Some(_owner) = lock_stale_owner(&path, id, now) {
-            // Hold the sweep lock until after the filesystem operation, including
-            // when another test process is sweeping the same namespace.
-            let _ = fs::remove_dir_all(path);
+    sweep_stale_with(namespace, now, |_, _| {});
+}
+
+enum SweepSkip {
+    Io(&'static str, io::Error),
+    NotDirectory,
+    MarkerNotFile,
+    MarkerFromFuture(SystemTimeError),
+    MarkerTooRecent(Duration),
+    MarkerLock(TryLockError),
+    MarkerContentsMismatch,
+}
+
+impl fmt::Debug for SweepSkip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(step, error) => f.debug_tuple(step).field(error).finish(),
+            Self::NotDirectory => f.write_str("NotDirectory"),
+            Self::MarkerNotFile => f.write_str("MarkerNotFile"),
+            Self::MarkerFromFuture(error) => {
+                f.debug_tuple("MarkerFromFuture").field(error).finish()
+            }
+            Self::MarkerTooRecent(age) => f.debug_tuple("MarkerTooRecent").field(age).finish(),
+            Self::MarkerLock(error) => f.debug_tuple("MarkerLock").field(error).finish(),
+            Self::MarkerContentsMismatch => f.write_str("MarkerContentsMismatch"),
         }
     }
 }
 
-fn lock_stale_owner(path: &Path, id: &str, now: SystemTime) -> Option<File> {
+fn sweep_stale_with(
+    namespace: &Path,
+    now: SystemTime,
+    mut observe: impl FnMut(Option<&Path>, Result<(), SweepSkip>),
+) {
+    let entries = match fs::read_dir(namespace) {
+        Ok(entries) => entries,
+        Err(error) => {
+            observe(None, Err(SweepSkip::Io("OpenNamespace", error)));
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                observe(None, Err(SweepSkip::Io("ReadEntry", error)));
+                continue;
+            }
+        };
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_prefix(RUN_PREFIX)) else {
+            continue;
+        };
+        if Uuid::parse_str(id).is_err() {
+            continue;
+        }
+        let path = entry.path();
+        observe(Some(&path), sweep_stale_run(&entry, &path, id, now));
+    }
+}
+
+fn sweep_stale_run(
+    entry: &DirEntry,
+    path: &Path,
+    id: &str,
+    now: SystemTime,
+) -> Result<(), SweepSkip> {
+    let kind = entry
+        .file_type()
+        .map_err(|error| SweepSkip::Io("EntryFileType", error))?;
+    if !kind.is_dir() {
+        return Err(SweepSkip::NotDirectory);
+    }
+    // Hold the sweep lock until after the filesystem operation, including
+    // when another test process is sweeping the same namespace.
+    let _owner = lock_stale_owner(path, id, now)?;
+    fs::remove_dir_all(path).map_err(|error| SweepSkip::Io("RemoveDirectory", error))
+}
+
+fn lock_stale_owner(path: &Path, id: &str, now: SystemTime) -> Result<File, SweepSkip> {
     let marker = path.join(OWNER_MARKER);
-    let metadata = fs::symlink_metadata(&marker).ok()?;
-    if !metadata.is_file()
-        || !now
-            .duration_since(metadata.modified().ok()?)
-            .is_ok_and(|age| age >= STALE_AFTER)
-    {
-        return None;
+    let metadata =
+        fs::symlink_metadata(&marker).map_err(|error| SweepSkip::Io("MarkerMetadata", error))?;
+    if !metadata.is_file() {
+        return Err(SweepSkip::MarkerNotFile);
+    }
+    let modified = metadata
+        .modified()
+        .map_err(|error| SweepSkip::Io("MarkerModifiedTime", error))?;
+    let age = now
+        .duration_since(modified)
+        .map_err(SweepSkip::MarkerFromFuture)?;
+    if age < STALE_AFTER {
+        return Err(SweepSkip::MarkerTooRecent(age));
     }
     let mut owner = OpenOptions::new()
         .read(true)
         .write(true)
         .open(marker)
-        .ok()?;
-    owner.try_lock().ok()?;
+        .map_err(|error| SweepSkip::Io("OpenMarker", error))?;
+    owner.try_lock().map_err(SweepSkip::MarkerLock)?;
     let mut recorded = String::new();
     // Canonical UUID strings occupy 36 bytes. Read one extra byte to reject
     // markers with trailing content.
     Read::by_ref(&mut owner)
         .take(37)
         .read_to_string(&mut recorded)
-        .ok()?;
-    (recorded == id).then_some(owner)
+        .map_err(|error| SweepSkip::Io("ReadMarker", error))?;
+    if recorded == id {
+        Ok(owner)
+    } else {
+        Err(SweepSkip::MarkerContentsMismatch)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{sweep_stale, FixtureRun, IsolatedDataDir, OWNER_MARKER, RUN_PREFIX, STALE_AFTER};
+    use super::{
+        sweep_stale, sweep_stale_with, FixtureRun, IsolatedDataDir, OWNER_MARKER, RUN_PREFIX,
+        STALE_AFTER,
+    };
     use std::fs::{self, FileTimes};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
-    fn observe_sweep(namespace: &Path, now: SystemTime, _watched: &Path) -> impl std::fmt::Debug {
-        sweep_stale(namespace, now);
-        "watched run not observed"
+    #[derive(Debug, Default)]
+    struct SweepObservation {
+        watched_run: Vec<Result<(), super::SweepSkip>>,
+        enumeration_errors: Vec<Result<(), super::SweepSkip>>,
+    }
+
+    fn observe_sweep(namespace: &Path, now: SystemTime, watched: &Path) -> SweepObservation {
+        let mut observation = SweepObservation::default();
+        sweep_stale_with(namespace, now, |path, outcome| match path {
+            Some(path) if path == watched => observation.watched_run.push(outcome),
+            None => observation.enumeration_errors.push(outcome),
+            Some(_) => {}
+        });
+        observation
     }
 
     #[cfg(unix)]
@@ -241,8 +325,7 @@ mod tests {
         fs::create_dir(namespace.path()).expect("create sweep namespace");
         let run = FixtureRun::create(namespace.path()).expect("owned run");
         let path = run.path.clone();
-        let marker = path.join(OWNER_MARKER);
-        fs::write(&marker, b"invalid owner").expect("replace marker contents");
+        run.owner.set_len(0).expect("truncate owner marker");
         let now = SystemTime::now();
         run.owner
             .set_times(FileTimes::new().set_modified(now - STALE_AFTER - Duration::from_mins(1)))
@@ -297,10 +380,16 @@ mod tests {
         drop(fresh);
 
         // Act
-        sweep_stale(namespace.path(), now);
+        let observation = observe_sweep(namespace.path(), now, &stale_path);
 
         // Assert
-        assert!(!stale_path.exists(), "collect the old abandoned run");
+        let stale_exists = stale_path.try_exists().unwrap_or_else(|error| {
+            panic!("inspect old abandoned run {stale_path:?}: {error}; sweep: {observation:?}");
+        });
+        assert!(
+            !stale_exists,
+            "collect the old abandoned run {stale_path:?}; sweep: {observation:?}"
+        );
         assert!(fresh_path.is_dir(), "keep the recent abandoned run");
         assert!(
             active.path.is_dir(),

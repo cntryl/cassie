@@ -317,7 +317,16 @@ The prefix only rules out streaming commands. Normal SQL parsing and
 admission still determine statement semantics. A pending cleanup, an
 unverified generation or an armed retryable refusal keeps the original
 worker. A commit after the observation invalidates the clean generation for
-the next sweep. The projector commands above still use the original path.
+the next sweep.
+
+[#1630](https://github.com/cntryl/cassie/issues/1630) extends the clean-check
+shortcut to a single `BEGIN` or `START TRANSACTION` from idle and to `SET LOCAL`,
+`COMMIT` and `END` in an active explicit transaction. The shortcut observes
+session state without waiting for the lock. Contention, failed or implicit
+transactions, and a transaction sealed for commit retain the original worker.
+The normal handler still parses and executes each command. Pending cleanup
+keeps the original COPY worker. The existing storage-recovery admission rules
+still apply.
 
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records

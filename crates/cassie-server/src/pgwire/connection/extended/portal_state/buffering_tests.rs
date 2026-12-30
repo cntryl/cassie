@@ -5,7 +5,11 @@ use std::task::{Context, Poll};
 
 use tokio::io::AsyncWrite;
 
-use super::super::super::{readers, response_buffer::buffered, transactions, writers};
+use super::super::super::{
+    readers,
+    response_buffer::{buffered, RESPONSE_BUFFER_BYTES},
+    transactions, writers,
+};
 use super::super::{dispatch_message, ExtendedQueryError, FrontendMessage, SessionState};
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
@@ -23,15 +27,17 @@ const COMPLETE_THREE: &[u8] = b"C\0\0\0\x0dSELECT 3\0";
 const COMPLETE_ONE: &[u8] = b"C\0\0\0\x0dSELECT 1\0";
 const SUSPENDED: &[u8] = b"s\0\0\0\x04";
 const READY: &[u8] = b"Z\0\0\0\x05I";
+const ORDERED_READ: &str = "SELECT id FROM buffer_rows ORDER BY id";
 
 /// Refs #1864
 #[test]
-fn should_buffer_consecutive_fresh_execute_responses_until_a_frontend_flush() {
+fn should_flush_the_rows_of_each_fresh_execute_once() {
     test_runtime().block_on(async {
         // Arrange
-        let mut fixture = Fixture::prepare(&["a", "b", "c"]).await;
+        let mut fixture = Fixture::prepare(ORDERED_READ, &["a", "b", "c"]).await;
         let mut writer = buffered(Transport::default());
-        let expected = [ROW_ONE, ROW_TWO, ROW_THREE, COMPLETE_THREE].concat();
+        let rows = [ROW_ONE, ROW_TWO, ROW_THREE].concat();
+        let expected = [rows.as_slice(), COMPLETE_THREE].concat();
 
         // Act
         fixture
@@ -43,6 +49,7 @@ fn should_buffer_consecutive_fresh_execute_responses_until_a_frontend_flush() {
             .await
             .expect("second Execute");
         let before_flush = (writer.get_ref().writes, writer.get_ref().flushes);
+        let execute_bytes = writer.get_ref().bytes.clone();
         fixture.send(&mut writer, FLUSH).await.expect("Flush");
         let flushed = writer.get_ref().bytes.clone();
         let at_flush = (writer.get_ref().writes, writer.get_ref().flushes);
@@ -54,9 +61,13 @@ fn should_buffer_consecutive_fresh_execute_responses_until_a_frontend_flush() {
         fixture.send(&mut writer, SYNC).await.expect("Sync");
 
         // Assert
-        assert_eq!(before_flush, (0, 0));
-        assert_eq!(before_sync, at_flush);
-        assert_eq!(at_flush, (1, 1));
+        assert_eq!(before_flush, (2, 2));
+        assert_eq!(
+            execute_bytes,
+            [expected.as_slice(), rows.as_slice()].concat()
+        );
+        assert_eq!(at_flush, (3, 3));
+        assert_eq!(before_sync, (4, 4));
         assert_eq!(flushed, [expected.as_slice(), expected.as_slice()].concat());
         assert_eq!(
             writer.get_ref().bytes,
@@ -70,7 +81,7 @@ fn should_buffer_consecutive_fresh_execute_responses_until_a_frontend_flush() {
 fn should_flush_each_row_on_a_positive_page_resume() {
     test_runtime().block_on(async {
         // Arrange
-        let mut fixture = Fixture::prepare(&["a"]).await;
+        let mut fixture = Fixture::prepare(ORDERED_READ, &["a"]).await;
         let mut writer = buffered(Transport::default());
 
         // Act
@@ -98,39 +109,115 @@ fn should_flush_each_row_on_a_positive_page_resume() {
 
 /// Refs #1864
 #[test]
-fn should_map_a_fresh_row_write_failure_to_a_protocol_error() {
+fn should_propagate_a_buffered_row_write_failure_from_execute() {
     test_runtime().block_on(async {
         // Arrange
-        let mut fixture = Fixture::prepare(&["a"]).await;
-        let mut writer = Transport {
-            refuse_write: true,
-            ..Transport::default()
-        };
+        let rows = [ROW_ONE, ROW_TWO, ROW_THREE].concat();
+        for bytes_before_error in [0, 7] {
+            let mut fixture = Fixture::prepare(ORDERED_READ, &["a"]).await;
+            let mut writer = buffered(Transport {
+                bytes_before_error: Some(bytes_before_error),
+                ..Transport::default()
+            });
 
-        // Act
-        let error = fixture
-            .send(&mut writer, EXECUTE_FIRST)
-            .await
-            .expect_err("broken transport");
+            // Act
+            let error = fixture
+                .send(&mut writer, EXECUTE_FIRST)
+                .await
+                .expect_err("broken transport during Execute");
 
-        // Assert
-        assert_eq!(writer.writes, 1);
-        assert_eq!(writer.flushes, 0);
-        assert!(writer.bytes.is_empty());
-        assert!(error.record_protocol_error);
-        assert!(error
-            .pg_error
-            .message
-            .starts_with("failed to write pgwire response:"));
+            // Assert
+            let transport = writer.get_ref();
+            assert_eq!(transport.writes, 1 + usize::from(bytes_before_error > 0));
+            assert_eq!(transport.flushes, 0);
+            assert_eq!(transport.bytes.as_slice(), &rows[..bytes_before_error]);
+            assert!(error.record_protocol_error);
+            assert!(error
+                .pg_error
+                .message
+                .starts_with("failed to write pgwire response:"));
+        }
     });
 }
 
 /// Refs #1864
 #[test]
-fn should_cancel_a_fresh_execute_at_a_row_boundary() {
+fn should_flush_once_when_fresh_rows_cross_the_response_buffer_capacity() {
     test_runtime().block_on(async {
         // Arrange
-        let mut fixture = Fixture::prepare(&["a"]).await;
+        let sql = "SELECT repeat('x', 2800) FROM buffer_rows";
+        let mut fixture = Fixture::prepare(sql, &["a"]).await;
+        let mut writer = buffered(Transport::default());
+        let payload = vec![b'x'; 2800];
+        let row = [
+            b"D\0\0\x0a\xfa\0\x01\0\0\x0a\xf0".as_slice(),
+            payload.as_slice(),
+        ]
+        .concat();
+        assert!(row.len() * 2 <= RESPONSE_BUFFER_BYTES);
+        assert!(row.len() * 3 > RESPONSE_BUFFER_BYTES);
+
+        // Act
+        fixture
+            .send(&mut writer, EXECUTE_FIRST)
+            .await
+            .expect("rollover Execute");
+
+        // Assert
+        assert_eq!(writer.get_ref().writes, 2, "rollover and checked drain");
+        assert_eq!(writer.get_ref().flushes, 1);
+        assert_eq!(writer.get_ref().bytes, [row.as_slice(); 3].concat());
+        assert_eq!(writer.buffer(), COMPLETE_THREE);
+    });
+}
+
+/// Refs #1864
+#[test]
+fn should_keep_row_flushes_on_a_retained_streaming_cursor() {
+    test_runtime().block_on(async {
+        // Arrange
+        let mut fixture = Fixture::prepare("SELECT id FROM buffer_rows", &["a"]).await;
+        let mut writer = buffered(Transport::default());
+
+        // Act
+        fixture
+            .send(&mut writer, EXECUTE_PAGE)
+            .await
+            .expect("cursor page");
+        let streaming = fixture.state.portals["a"]
+            .suspended
+            .as_ref()
+            .expect("retained page")
+            .streaming;
+        let after_page = writer.get_ref().flushes;
+        fixture
+            .send(&mut writer, EXECUTE_FIRST)
+            .await
+            .expect("unlimited cursor resume");
+        let after_resume = writer.get_ref().flushes;
+        fixture.send(&mut writer, SYNC).await.expect("Sync");
+
+        // Assert
+        assert!(streaming);
+        assert_eq!(after_page, 2);
+        assert_eq!(after_resume, 3);
+        let (first, remaining) = writer.get_ref().bytes.split_at(ROW_ONE.len());
+        let (second, remaining) = remaining.split_at(ROW_TWO.len());
+        let remaining = remaining.strip_prefix(SUSPENDED).expect("page suspension");
+        let (third, terminal) = remaining.split_at(ROW_THREE.len());
+        let mut rows = [first, second, third];
+        rows.sort_unstable();
+        assert_eq!(rows, [ROW_ONE, ROW_TWO, ROW_THREE]);
+        assert_eq!(terminal, [COMPLETE_ONE, READY].concat().as_slice());
+    });
+}
+
+/// Refs #1864
+#[test]
+fn should_cancel_a_fresh_execute_before_its_completion() {
+    test_runtime().block_on(async {
+        // Arrange
+        let mut fixture = Fixture::prepare(ORDERED_READ, &["a"]).await;
         let backend = fixture
             .state
             .backend_registration
@@ -138,10 +225,10 @@ fn should_cancel_a_fresh_execute_at_a_row_boundary() {
             .expect("backend");
         let (pid, key) = (backend.process_id(), backend.secret_key().clone());
         let runtime = Arc::clone(fixture.cassie.runtime());
-        let mut writer = Transport {
+        let mut writer = buffered(Transport {
             cancel_after_write: Some(Box::new(move || runtime.cancel_pgwire_backend(pid, &key))),
             ..Transport::default()
-        };
+        });
 
         // Act
         let error = fixture
@@ -150,9 +237,13 @@ fn should_cancel_a_fresh_execute_at_a_row_boundary() {
             .expect_err("canceled row delivery");
 
         // Assert
-        assert!(writer.canceled);
-        assert_eq!(writer.bytes, ROW_ONE);
-        assert_eq!(writer.flushes, 0);
+        assert!(writer.get_ref().canceled);
+        assert_eq!(
+            writer.get_ref().bytes,
+            [ROW_ONE, ROW_TWO, ROW_THREE].concat()
+        );
+        assert_eq!(writer.get_ref().flushes, 1);
+        assert!(writer.buffer().is_empty());
         assert_eq!(error.pg_error.code, "57014");
     });
 }
@@ -171,7 +262,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn prepare(portals: &[&str]) -> Self {
+    async fn prepare(sql: &str, portals: &[&str]) -> Self {
         let config = CassieRuntimeConfig::default();
         let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("memory fixture"));
         cassie.startup().expect("start fixture");
@@ -202,7 +293,7 @@ impl Fixture {
                 &mut sink,
                 FrontendMessage::Parse {
                     name: "buffer_rows".to_owned(),
-                    query: "SELECT id FROM buffer_rows ORDER BY id".to_owned(),
+                    query: sql.to_owned(),
                     parameter_type_oids: Vec::new(),
                 },
             )
@@ -266,7 +357,7 @@ struct Transport {
     bytes: Vec<u8>,
     writes: usize,
     flushes: usize,
-    refuse_write: bool,
+    bytes_before_error: Option<usize>,
     cancel_after_write: Option<Box<dyn FnOnce() -> bool>>,
     canceled: bool,
 }
@@ -278,14 +369,21 @@ impl AsyncWrite for Transport {
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
         self.writes += 1;
-        if self.refuse_write {
-            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
-        }
-        self.bytes.extend_from_slice(bytes);
+        let len = if let Some(remaining) = &mut self.bytes_before_error {
+            if *remaining == 0 {
+                return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+            }
+            let len = bytes.len().min(*remaining);
+            *remaining -= len;
+            len
+        } else {
+            bytes.len()
+        };
+        self.bytes.extend_from_slice(&bytes[..len]);
         if let Some(cancel) = self.cancel_after_write.take() {
             self.canceled = cancel();
         }
-        Poll::Ready(Ok(bytes.len()))
+        Poll::Ready(Ok(len))
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {

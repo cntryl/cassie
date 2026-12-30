@@ -607,13 +607,20 @@ async fn write_prepared_portal_page_frames(
         if flush_rows {
             write_frame(write_half, frames.bytes()).await?;
         } else {
-            // Fresh, unlimited materialized results share the connection's
-            // existing response buffer with their terminal frame.
+            // Fresh, unlimited materialized results coalesce DataRows in
+            // the existing connection write buffer.
             write_half
                 .write_all(frames.bytes())
                 .await
                 .map_err(|error| ExtendedQueryError::write_failed(&error))?;
         }
+    }
+    if !flush_rows && !rows.is_empty() {
+        // Keep DataRow transport errors in Execute before acknowledging it.
+        write_half
+            .flush()
+            .await
+            .map_err(|error| ExtendedQueryError::write_failed(&error))?;
     }
     check_cancellation(cancellation)?;
     frames

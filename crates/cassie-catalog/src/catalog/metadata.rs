@@ -320,11 +320,37 @@ impl Catalog {
     /// The name of the table that has the storage identity `id`.
     #[must_use]
     pub fn collection_name_by_storage_id(&self, id: u64) -> Option<String> {
+        self.resolve_collection_storage_id(id, |_| true)
+    }
+
+    /// Resolves a table ID within its database family. Legacy bare relation
+    /// names belong to the default database.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn collection_name_by_storage_id_in_database(
+        &self,
+        id: u64,
+        database: &str,
+        default_database: &str,
+    ) -> Option<String> {
+        self.resolve_collection_storage_id(id, |name| {
+            cassie_core::catalog::scope::relation_database_name(name)
+                .as_deref()
+                .unwrap_or(default_database)
+                .eq_ignore_ascii_case(database)
+        })
+    }
+
+    fn resolve_collection_storage_id(
+        &self,
+        id: u64,
+        in_scope: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         let collections = self.state.collections().read();
         // Like the stable listing sort, keep the first map entry when keys tie.
         collections
             .values()
-            .filter(|collection| collection.storage_id == id)
+            .filter(|collection| collection.storage_id == id && in_scope(&collection.name))
             .min_by(|left, right| {
                 left.name
                     .bytes()

@@ -612,6 +612,26 @@ fn should_cleanup_projection_checkpoint_metadata_on_rename_drop() {
     });
 }
 
+fn wait_for_cardinality_refusal(cassie: &Cassie, previous_unavailable: u64) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while cassie.metrics()["cardinality"]["unavailable"]
+                    .as_u64()
+                    .unwrap()
+                    <= previous_unavailable
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_ok()
+        })
+}
+
 #[test]
 fn should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_or_restart() {
     use cassie::config::CassieRuntimeConfig;
@@ -674,9 +694,7 @@ fn should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_o
         )
         .expect("a statistics refusal cannot undo committed COPY");
     let missing_after_copy = restarted.midge.get_cardinality_stats(collection).unwrap();
-    let unavailable_after_copy = restarted.metrics()["cardinality"]["unavailable"]
-        .as_u64()
-        .unwrap();
+    let refusal_recorded = wait_for_cardinality_refusal(&restarted, unavailable_before_copy);
     drop(restarted);
     let repaired = Cassie::new_with_data_dir_and_config(&path, config).unwrap();
     repaired.startup().unwrap();
@@ -686,7 +704,10 @@ fn should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_o
     assert!(unavailable_before_copy > 0);
     assert_eq!(affected, 1);
     assert!(missing_after_copy.is_none());
-    assert!(unavailable_after_copy > unavailable_before_copy);
+    assert!(
+        refusal_recorded,
+        "background statistics refusal was recorded"
+    );
     let stats = repaired
         .midge
         .get_cardinality_stats(collection)

@@ -1,9 +1,18 @@
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use super::{RuntimeMetricsSnapshot, RuntimeState};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
+
+#[derive(Debug, Default)]
+pub(crate) struct CopyRefreshCounters {
+    pub(crate) submitted: AtomicU64,
+    pub(crate) coalesced: AtomicU64,
+    pub(crate) retried: AtomicU64,
+    pub(crate) refused: AtomicU64,
+    pub(crate) published: AtomicU64,
+}
 
 impl RuntimeState {
     pub fn query_controls(&self, started_at: Instant) -> QueryExecutionControls {
@@ -57,6 +66,16 @@ impl RuntimeState {
             read_paths: metrics.read_paths.clone(),
             vector_filtered: metrics.vector_filtered.clone(),
         };
+        snapshot.cardinality.copy_refresh_submitted =
+            self.copy_refresh.submitted.load(Ordering::Relaxed);
+        snapshot.cardinality.copy_refresh_coalesced =
+            self.copy_refresh.coalesced.load(Ordering::Relaxed);
+        snapshot.cardinality.copy_refresh_retried =
+            self.copy_refresh.retried.load(Ordering::Relaxed);
+        snapshot.cardinality.copy_refresh_refused =
+            self.copy_refresh.refused.load(Ordering::Relaxed);
+        snapshot.cardinality.copy_refresh_published =
+            self.copy_refresh.published.load(Ordering::Relaxed);
         snapshot.query.current_accounted_memory_bytes = current_query_bytes as u64;
         if let Some(shared) = self.shared_query_memory.as_ref() {
             let current = shared.current_bytes();

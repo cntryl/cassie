@@ -140,6 +140,7 @@ same object for embedded operators. The top-level fields include:
 | `runtime` and `query` | Admission, cancellation, latency, and query outcome counters. |
 | `plan_cache`, `query_cache`, `execution_result_cache`, `feedback` | Cache occupancy, limits, and hit/miss or invalidation counters where applicable. |
 | `storage` and `capacity` | Storage-family operations and advisory local logical byte usage. |
+| `cardinality` | Planner statistics reads, writes, rebuilds and unavailable hints, along with submitted, coalesced, retried, refused and published COPY refreshes. |
 | `column_batches`, `projections`, `rollups`, `retention`, `read_paths` | Derived-state maintenance, rebuild, refresh, fallback, and selected read-path counters. |
 | `rest` and `pgwire` | Local transport request/session and blocking-boundary counters. |
 

@@ -322,6 +322,12 @@ impl NativeStatementSnapshot {
         self.data_epoch
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn matches_family_id(&self, family_id: u32) -> bool {
+        self.family_id == family_id
+    }
+
     #[must_use]
     pub fn matches(&self, midge: &Arc<Midge>, database: &str) -> bool {
         Arc::ptr_eq(&self.midge, midge) && self.database.eq_ignore_ascii_case(database)

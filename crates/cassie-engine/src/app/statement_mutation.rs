@@ -37,6 +37,7 @@ struct CommittedCollection {
     collection: String,
     relation_id: u64,
     generation: Option<u64>,
+    copy_source_family: Option<u32>,
     row_delta: i64,
     changed_ids: Vec<String>,
     rollup_changes: RollupSourceChangeReport,
@@ -414,7 +415,7 @@ impl Cassie {
             BTreeMap::from([(collection.to_owned(), report)]),
             HashRetirement::Inline,
         );
-        self.count_acknowledged_copy_rows(&committed);
+        self.account_acknowledged_copy_statistics(&committed);
         committed.copy_finish = true;
         self.finish_staged_write_batches(committed, controls);
     }
@@ -454,14 +455,18 @@ impl Cassie {
                     // by taking the gate before a foreground finisher.
                     self.publication_catalog
                         .mark_collection_projection_hashes_incomplete(&collection);
-                    self.publication_catalog
-                        .adjust_row_cardinality(&collection, report.row_delta);
+                    self.publication_catalog.adjust_committed_row_cardinality(
+                        &collection,
+                        report.collection_generation,
+                        report.row_delta,
+                    );
                     pending_hashes = true;
                 } else {
                     changed_collections.push(CommittedCollection {
                         collection,
                         relation_id: report.relation_id,
                         generation: report.collection_generation,
+                        copy_source_family: report.copy_source_family,
                         row_delta: report.row_delta,
                         changed_ids: report.changed_ids,
                         rollup_changes: report.rollup_changes,

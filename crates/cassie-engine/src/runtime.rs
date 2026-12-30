@@ -201,6 +201,7 @@ pub struct L1PlanHit {
 
 #[derive(Debug)]
 pub struct RuntimeState {
+    pub(crate) copy_refresh: snapshot_metrics::CopyRefreshCounters,
     limits: CassieRuntimeLimits,
     shared_query_memory: Option<cassie_core::request::RequestMemory>,
     pub(crate) finished_inputs: finished_inputs::FinishedInputs,
@@ -255,6 +256,7 @@ impl RuntimeState {
             .map(|spill| Arc::new(tokio::sync::Semaphore::new(spill.max_owners.get())));
         let finished_inputs = finished_inputs::FinishedInputs::new(&limits);
         Ok(Self {
+            copy_refresh: snapshot_metrics::CopyRefreshCounters::default(),
             limits,
             shared_query_memory,
             finished_inputs,

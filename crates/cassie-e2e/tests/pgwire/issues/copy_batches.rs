@@ -2,7 +2,7 @@
 //! behavior.
 
 use crate::support_pgwire as wire;
-use crate::support_waiting_sessions::{limited_cassie, WaitingSession};
+use crate::support_waiting_sessions::{limited_cassie, reaches, WaitingSession};
 use cassie::app::Cassie;
 use std::fmt::Write as _;
 use std::future::Future;
@@ -48,6 +48,22 @@ async fn session_with_table(cassie: &Cassie, statements: &[&str]) -> WaitingSess
     session
 }
 
+async fn wait_for_statistics(cassie: &Cassie, rows: u64) {
+    let table = crate::support_sql::canonical_test_collection(cassie, "loaded");
+    assert!(
+        reaches(|| {
+            cassie
+                .catalog
+                .get_cardinality_stats(&table)
+                .is_some_and(|stats| {
+                    stats.hydrated && stats.row_count == rows && !stats.fields.is_empty()
+                })
+        })
+        .await,
+        "expected exact planner statistics for {rows} rows"
+    );
+}
+
 /// The scan entries that each of two equal batches reads.
 fn entries_of_two_batches(statements: &[&str]) -> [u64; 2] {
     run(async {
@@ -57,6 +73,9 @@ fn entries_of_two_batches(statements: &[&str]) -> [u64; 2] {
         for (batch, read) in entries.iter_mut().enumerate() {
             let before = cassie.midge.query_scan_entries_for_diagnostics();
             copy_batch(&mut session, batch * BATCH).await;
+            if batch == 0 {
+                wait_for_statistics(&cassie, BATCH as u64).await;
+            }
             *read = cassie.midge.query_scan_entries_for_diagnostics() - before;
         }
         entries
@@ -81,16 +100,15 @@ fn should_read_no_more_rows_for_a_second_equal_copy_batch() {
     }
 }
 
-/// Refs #2048. The statistics are built again when the table has more than
-/// doubled since the last time.
+/// Refs #2701.
 #[test]
 fn should_rebuild_planner_statistics_only_after_a_table_has_doubled() {
     // Arrange
     let cassie = limited_cassie(2);
-    let rebuilds = || {
-        cassie.metrics()["cardinality"]["rebuilds"]
+    let submitted = || {
+        cassie.metrics()["cardinality"]["copy_refresh_submitted"]
             .as_u64()
-            .expect("rebuild counter")
+            .expect("COPY refresh submissions")
     };
 
     // Act
@@ -98,9 +116,12 @@ fn should_rebuild_planner_statistics_only_after_a_table_has_doubled() {
         let mut session = session_with_table(&cassie, &[]).await;
         let mut counts = [0; 3];
         for (batch, count) in counts.iter_mut().enumerate() {
-            let before = rebuilds();
+            let before = submitted();
             copy_batch(&mut session, batch * BATCH).await;
-            *count = rebuilds() - before;
+            *count = submitted() - before;
+            if batch != 1 {
+                wait_for_statistics(&cassie, ((batch + 1) * BATCH) as u64).await;
+            }
         }
         counts
     });
@@ -119,6 +140,7 @@ fn should_keep_planner_statistics_as_well_as_time_series_reads_after_copy() {
     let (rows, total) = run(async {
         let mut session = session_with_table(&cassie, &[TIME_INDEX]).await;
         copy_batch(&mut session, 0).await;
+        wait_for_statistics(&cassie, BATCH as u64).await;
         copy_batch(&mut session, BATCH).await;
         let total = wire::data_rows(&session.run(TOTAL).await);
         let table = crate::support_sql::canonical_test_collection(&cassie, "loaded");

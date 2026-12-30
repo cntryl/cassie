@@ -13,11 +13,26 @@ impl Midge {
         &self,
         collection: &str,
     ) -> Result<Option<u64>, CassieError> {
+        self.current_row_schema_identity_in_family(collection, None)
+    }
+
+    /// Checks the acknowledged copy's native family before reading current identity.
+    /// # Errors
+    /// Returns an error when current collection metadata cannot be read.
+    #[doc(hidden)]
+    pub fn current_row_schema_identity_in_family(
+        &self,
+        collection: &str,
+        expected_family: Option<u32>,
+    ) -> Result<Option<u64>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let database = crate::catalog::relation_database_name(&collection)
             .unwrap_or_else(|| self.default_database.clone());
-        let tx =
-            self.begin_raw_database_adapter_tx(&database, super::super::TransactionMode::ReadOnly)?;
+        let family = self.database_family(&database)?.id();
+        if expected_family.is_some_and(|expected| expected != family) {
+            return Ok(None);
+        }
+        let tx = self.begin_raw_adapter_tx(family, super::super::TransactionMode::ReadOnly)?;
         if let Some(schema) = Self::load_row_schema_from_tx(&tx, &collection)? {
             return Ok(Some(schema.relation_id));
         }

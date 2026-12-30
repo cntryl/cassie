@@ -48,6 +48,7 @@ metadata_heap!(
     cassie_core::catalog::storage_metadata::CollectionCardinalityStats {
         built_generation,
         row_count,
+        row_count_carry,
         hydrated,
         indexes,
         fields,

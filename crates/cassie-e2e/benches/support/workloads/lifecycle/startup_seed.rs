@@ -78,6 +78,7 @@ pub fn publish_startup_cardinality(
             }
             let stats = CollectionCardinalityStats {
                 built_generation: original.1,
+                row_count_carry: 0,
                 row_count: u64::try_from(rows).map_err(|_| {
                     CassieError::Execution("startup fixture row count exceeds u64".to_owned())
                 })?,

@@ -80,6 +80,17 @@ impl Catalog {
     /// Moves a known row count by a committed write's row delta. A relation
     /// without a hint keeps none: only a rebuild establishes a base count.
     pub fn adjust_row_cardinality(&self, collection: &str, delta: i64) {
+        self.adjust_committed_row_cardinality(collection, None, delta);
+    }
+
+    /// Applies a receipt only when its rows were absent from the exact scan.
+    #[doc(hidden)]
+    pub fn adjust_committed_row_cardinality(
+        &self,
+        collection: &str,
+        generation: Option<u64>,
+        delta: i64,
+    ) {
         if delta == 0 {
             return;
         }
@@ -88,30 +99,47 @@ impl Catalog {
         let Some(stats) = stored.and_then(|name| cardinality.get_mut(&name)) else {
             return;
         };
-        if delta.is_positive() {
-            stats.row_count = stats.row_count.saturating_add(delta.unsigned_abs());
-        } else if delta.is_negative() {
-            stats.row_count = stats.row_count.saturating_sub(delta.unsigned_abs());
+        if apply_receipt(stats, generation, delta) {
+            self.bump_maintenance_version();
         }
-        self.bump_maintenance_version();
     }
 
-    /// Whether `collection` has no usable statistics, or has more than twice
-    /// the rows that its field statistics were built from.
+    /// Accounts for acknowledged COPY rows and retires outgrown samples.
     #[must_use]
-    pub fn has_outgrown_statistics(&self, collection: &str) -> bool {
-        let cardinality = self.state.objects().cardinality.read();
-        let stats = stored_key(&cardinality, collection).and_then(|key| cardinality.get(&key));
-        let Some(stats) = stats.filter(|stats| stats.hydrated) else {
+    #[doc(hidden)]
+    pub fn account_copy_cardinality(
+        &self,
+        collection: &str,
+        generation: Option<u64>,
+        delta: i64,
+    ) -> bool {
+        let mut cardinality = self.state.objects().cardinality.write();
+        let Some(stats) =
+            stored_key(&cardinality, collection).and_then(|key| cardinality.get_mut(&key))
+        else {
             return true;
         };
-        let sampled = stats
-            .fields
-            .values()
-            .map(|field| field.non_null_count + field.null_count + field.missing_count)
-            .max()
-            .unwrap_or_default();
-        stats.row_count > sampled.saturating_mul(2)
+        let changed = apply_receipt(stats, generation, delta);
+        let refresh = samples_outgrown(stats);
+        let retire = refresh && (!stats.fields.is_empty() || !stats.indexes.is_empty());
+        if retire {
+            stats.fields.clear();
+            stats.indexes.clear();
+        }
+        if changed || retire {
+            self.bump_maintenance_version();
+        }
+        refresh
+    }
+
+    /// Checks whether a queued refresh is still useful after a catalog update.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn has_outgrown_statistics(&self, collection: &str) -> bool {
+        let cardinality = self.state.objects().cardinality.read();
+        stored_key(&cardinality, collection)
+            .and_then(|key| cardinality.get(&key))
+            .is_none_or(samples_outgrown)
     }
 
     pub fn set_index_cardinality(&self, collection: &str, key: String, cardinality: u64) {
@@ -150,9 +178,62 @@ impl Catalog {
     }
 }
 
+fn apply_receipt(
+    stats: &mut CollectionCardinalityStats,
+    generation: Option<u64>,
+    delta: i64,
+) -> bool {
+    if delta == 0
+        || stats.hydrated
+            && generation.is_some_and(|generation| generation <= stats.built_generation)
+    {
+        return false;
+    }
+    stats.apply_row_delta(delta);
+    true
+}
+
+fn samples_outgrown(stats: &CollectionCardinalityStats) -> bool {
+    let sampled = stats
+        .fields
+        .values()
+        .map(|field| field.non_null_count + field.null_count + field.missing_count)
+        .max()
+        .unwrap_or_default();
+    !stats.hydrated || stats.row_count > sampled.saturating_mul(2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refs #2701.
+    #[test]
+    fn should_account_out_of_order_receipts_after_the_exact_count_generation() {
+        // Arrange
+        let catalog = Catalog::new();
+        catalog.hydrate_cardinality_stats(
+            "t",
+            CollectionCardinalityStats {
+                built_generation: 40,
+                row_count: 0,
+                ..CollectionCardinalityStats::default()
+            },
+        );
+
+        // Act
+        catalog.adjust_committed_row_cardinality("t", Some(42), -1);
+        catalog.adjust_committed_row_cardinality("t", Some(40), 25);
+        catalog.adjust_committed_row_cardinality("t", Some(41), 1);
+        catalog.adjust_committed_row_cardinality("t", Some(43), 2);
+
+        // Assert
+        let stats = catalog
+            .get_cardinality_stats("t")
+            .expect("exact count base");
+        assert_eq!(stats.built_generation, 40);
+        assert_eq!(stats.row_count, 2);
+    }
 
     /// Refs #2034.
     #[test]

@@ -796,9 +796,16 @@ The versions of a transaction's staged rows share every row that they have in co
 - **Dropped tables (#2037).** The rows and index entries of a dropped table are deleted
   5,000 keys at a time. Commits to other tables continue between and during these
   steps. After a restart the cleanup goes on with what is left.
-- **`COPY` (#2048).** Planner statistics are built again when a table has more than
-  twice the rows that they were built from. After other batches only the row count
-  changes. The indexes are maintained by the load itself.
+- **`COPY` (#2048, #2701).** An acknowledged autocommit load requests a planner
+  statistics refresh when a table has more than twice the rows that the current
+  estimates were built from, or when estimates are missing. COPY maintains the
+  indexes and advances any known planner row count with the committed rows. The
+  planner uses the known row count and its usual fallbacks while statistics are
+  pending. One worker combines requests for the same table and reads the rows
+  from a single committed snapshot outside the table write gate. It publishes
+  in-memory hints only while the snapshot still describes the current table.
+  A busy or full refresh queue cannot delay COPY. Fresh work can be requested on
+  a later batch, and startup handles missing or out-of-date persisted hints.
 - **Time-series counts (#2079).** A read checks the number of rows of the buckets that
   it needs. With a partition these are the buckets of that partition in the time range.
   Without one, the read goes from partition to partition and leaves out the buckets

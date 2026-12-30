@@ -1,4 +1,5 @@
 use std::mem::size_of;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cassie_core::request::accounted::allocation::{grow_vec, try_reserve_vec};
@@ -12,7 +13,8 @@ use cassie_core::request::{
 use super::{
     key_encoding, payload_contains_index_membership, payload_contains_vector_membership,
     CassieError, CollectionCardinalityStats, CollectionMeta, IndexMeta, Midge,
-    NativeStatementReadScope, Query, RowSchema, Schema, StorageRequestContext,
+    NativeStatementReadScope, NativeStatementSnapshot, Query, RowSchema, Schema,
+    StorageRequestContext,
 };
 use crate::embeddings::VectorIndexRecord;
 
@@ -21,6 +23,56 @@ mod field;
 use field::FieldAccumulator;
 
 impl Midge {
+    /// Collects advisory hints entirely from one ordinary native snapshot.
+    /// Keeps the reservation with the result until the caller publishes it.
+    ///
+    /// # Errors
+    /// Returns an error if the snapshot data cannot be read or admitted.
+    #[doc(hidden)]
+    pub fn collect_pinned_cardinality_stats(
+        self: &Arc<Self>,
+        snapshot: &Arc<NativeStatementSnapshot>,
+        collection: &str,
+        relation_id: u64,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<Accounted<CollectionCardinalityStats>>, CassieError> {
+        let database = crate::catalog::relation_database_name(collection)
+            .unwrap_or_else(|| self.default_database.clone());
+        if !snapshot.matches(self, &database) {
+            return Ok(None);
+        }
+        let _pinned = NativeStatementReadScope::enter(Some(snapshot), None);
+        let Some(source) = self
+            .statement_projection_source_generation(collection)?
+            .filter(|source| source.relation_id == relation_id)
+        else {
+            return Ok(None);
+        };
+        let admission = controls.reserve_query_memory(0)?;
+        let (stats, memory) =
+            self.collect_cardinality_stats(collection, source.generation, controls, &admission)?;
+        Ok(Some(Accounted::from_admitted(stats, memory)))
+    }
+
+    /// Checks the current relation and generation together, under the caller's
+    /// short catalog and collection guards, with no retained statement scope.
+    ///
+    /// # Errors
+    /// Returns an error if current collection metadata cannot be read.
+    #[doc(hidden)]
+    pub fn cardinality_source_matches(
+        &self,
+        database: &str,
+        collection: &str,
+        relation_id: u64,
+        generation: u64,
+    ) -> Result<bool, CassieError> {
+        let tx = self.begin_raw_database_adapter_tx(database, super::TransactionMode::ReadOnly)?;
+        Ok(Self::load_row_schema_from_tx(&tx, collection)?
+            .is_some_and(|schema| schema.relation_id == relation_id)
+            && Self::load_collection_generation_from_tx(&tx, collection)? == generation)
+    }
+
     /// Rebuilds exact planner hints under the default standalone memory allowance.
     /// # Errors
     /// Returns an error when a rebuild cannot be admitted, read, or published.

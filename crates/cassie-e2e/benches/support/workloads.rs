@@ -67,6 +67,7 @@ pub use context::{
 pub use document_batches::{bench_document_write_batch_ranges, BENCH_DOCUMENT_WRITE_BATCH_ROWS};
 pub use empty_context::{
     empty_context, empty_context_with_temp_budget, empty_disk_context_with_temp_budget,
+    empty_product_pgwire_context,
 };
 pub use hotpath::*;
 pub use http::*;

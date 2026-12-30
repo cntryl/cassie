@@ -20,11 +20,15 @@ mod tests {
 
     /// Refs #1350
     #[test]
-    fn should_select_only_the_full_non_vector_dispatch_for_time_series_qualification() {
+    fn should_select_full_dispatches_for_time_series_qualification() {
         // Arrange
         let cases = [
             (
                 serde_json::json!({"inputs": {"metric": "non-vector", "profile": "full"}}),
+                true,
+            ),
+            (
+                serde_json::json!({"inputs": {"metric": "time-series", "profile": "full"}}),
                 true,
             ),
             (
@@ -33,6 +37,10 @@ mod tests {
             ),
             (
                 serde_json::json!({"inputs": {"metric": "non-vector", "profile": "smoke"}}),
+                false,
+            ),
+            (
+                serde_json::json!({"inputs": {"metric": "time-series", "profile": "smoke"}}),
                 false,
             ),
             (

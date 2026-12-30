@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 
 use std::future::{ready, Ready};
-use std::sync::Arc;
+use std::path::PathBuf;
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
@@ -42,12 +42,34 @@ pub fn empty_disk_context_with_temp_budget(
     ready(empty_context_with_config(
         label,
         BenchmarkStorageMode::Disk,
-        |config| {
-            config.limits.max_result_rows = dataset_rows;
-            config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
-            config.limits.query_timeout_ms = 0;
-        },
+        |config| set_disk_temp_limits(config, dataset_rows, query_memory_budget_bytes),
     ))
+}
+
+/// Opens a disk-backed product fixture with the same credentials its pgwire clients use.
+///
+/// # Errors
+/// Returns configuration, storage or engine startup errors.
+pub fn empty_product_pgwire_context(
+    label: &str,
+    dataset_rows: usize,
+    query_memory_budget_bytes: usize,
+) -> Result<(BenchContext, CassieRuntimeConfig), CassieError> {
+    let (dir, incoming) = fixture_environment(label, BenchmarkStorageMode::Disk)?;
+    let mut config = super::tier4_network::resolve_tier4_fixture_config(incoming);
+    set_disk_temp_limits(&mut config, dataset_rows, query_memory_budget_bytes);
+    let context = open_empty(dir, config.clone())?;
+    Ok((context, config))
+}
+
+fn set_disk_temp_limits(
+    config: &mut CassieRuntimeConfig,
+    dataset_rows: usize,
+    query_memory_budget_bytes: usize,
+) {
+    config.limits.max_result_rows = dataset_rows;
+    config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
+    config.limits.query_timeout_ms = 0;
 }
 
 pub(super) fn empty_context_with_config(
@@ -55,22 +77,26 @@ pub(super) fn empty_context_with_config(
     storage_mode: BenchmarkStorageMode,
     configure: impl FnOnce(&mut CassieRuntimeConfig),
 ) -> Result<BenchContext, CassieError> {
+    let (dir, mut config) = fixture_environment(label, storage_mode)?;
+    configure(&mut config);
+    open_empty(dir, config)
+}
+
+fn fixture_environment(
+    label: &str,
+    storage_mode: BenchmarkStorageMode,
+) -> Result<(PathBuf, CassieRuntimeConfig), CassieError> {
     configure_benchmark_environment();
     if matches!(storage_mode, BenchmarkStorageMode::Disk) {
         std::env::set_var("CASSIE_STORAGE_MODE", "local");
     }
     let dir = benchmark_data_dir_for_mode(label, storage_mode);
-    let mut config = CassieRuntimeConfig::from_env()
+    let config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
-    configure(&mut config);
-    let cassie = Arc::new(Cassie::new_with_data_dir_and_config(dir.clone(), config)?);
-    cassie.startup()?;
-    let session = cassie.create_session("benchmark", None);
-    Ok(BenchContext {
-        cassie,
-        session,
-        collection: "bench_documents".to_string(),
-        data_dir: dir,
-        _embedding_server: None,
-    })
+    Ok((dir, config))
+}
+
+fn open_empty(dir: PathBuf, config: CassieRuntimeConfig) -> Result<BenchContext, CassieError> {
+    let cassie = Cassie::new_with_data_dir_and_config(dir.clone(), config)?;
+    BenchContext::start(cassie, dir)
 }

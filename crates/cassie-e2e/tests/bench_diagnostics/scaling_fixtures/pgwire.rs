@@ -296,6 +296,31 @@ fn should_release_owned_pgwire_socket_when_the_driver_is_cancelled() {
 #[path = "../../../benches/tier5_connection_storm/login_samples.rs"]
 mod login_samples;
 
+#[path = "../../../benches/tier5_connection_storm/login_quota.rs"]
+mod login_quota;
+
+/// Refs #2072.
+#[test]
+fn should_require_the_hosted_password_profile_resource_limits() {
+    // Arrange
+    let cases = [
+        ("100000 100000\n", "2147483648\n", "0\n", true),
+        ("25000 25000", "2147483648", "0", true),
+        ("max 100000", "2147483648", "0", false),
+        ("200000 100000", "2147483648", "0", false),
+        ("0 0", "2147483648", "0", false),
+        ("100000 100000 extra", "2147483648", "0", false),
+        ("100000 100000", "max", "0", false),
+        ("100000 100000", "2147483648", "max", false),
+    ];
+
+    // Act
+    let accepted = cases.map(|(cpu, ram, swap, _)| login_quota::is_hosted_quota(cpu, ram, swap));
+
+    // Assert
+    assert_eq!(accepted, cases.map(|(_, _, _, accepted)| accepted));
+}
+
 /// Refs #2072.
 #[test]
 fn should_count_each_password_sample_once_when_frames_overlap_or_are_missing() {
@@ -346,4 +371,37 @@ fn should_count_each_password_sample_once_when_frames_overlap_or_are_missing() {
     assert_eq!(counts.other, 3);
     assert_eq!(counts.unresolved, 13);
     assert_eq!(counts.total(), 28);
+}
+
+/// Refs #1350
+#[test]
+fn should_start_product_pgwire_from_the_default_password() {
+    use crate::product_mixed::PgwireFixture;
+
+    // Arrange
+    let runtime = super::workloads::runtime();
+    let incoming = CassieRuntimeConfig::default();
+    assert_eq!(incoming.password, "");
+    let config = super::workloads::resolve_tier4_fixture_config(incoming);
+    let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("create product fixture");
+    cassie.startup().expect("start product fixture");
+
+    runtime.block_on(async {
+        // Act
+        let fixture = PgwireFixture::start(Arc::new(cassie), &config)
+            .await
+            .expect("authenticate product fixture");
+        let mut readers = fixture.prepared_clients("SELECT 1::INT", 1).await;
+        let (reader, driver, statement) = readers.pop().expect("prepared reader");
+        let answer = reader
+            .query_one(&statement, &[])
+            .await
+            .expect("read fixture");
+
+        // Assert
+        assert_eq!(answer.get::<_, i32>(0), 1);
+        drop(reader);
+        driver.await.expect("join product reader");
+        fixture.shutdown().await;
+    });
 }

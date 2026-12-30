@@ -14,6 +14,10 @@ on:
         type: choice
         options: [smoke, standard, full]
         default: standard
+      owner:
+        description: Registered timed Cargo target (blank runs all selected owners)
+        type: string
+        required: false
   schedule:
     - cron: "17 8 * * *"
 
@@ -31,4 +35,5 @@ jobs:
     with:
       tiers: ${{ inputs.tier == 'tier1' && '1' || inputs.tier == 'tier2' && '2' || inputs.tier == 'tier3' && '3' || '1,2,3' }}
       profile: ${{ inputs.profile || 'standard' }}
+      owner: ${{ inputs.owner || '' }}
       max-parallel: 4

@@ -1,7 +1,7 @@
 #[path = "../../benches/support/owned_benchmark_storage.rs"]
 mod owned_benchmark_storage;
 #[path = "../../benches/support/workloads.rs"]
-mod workloads;
+pub(super) mod workloads;
 
 #[path = "scaling_fixtures/analytics.rs"]
 mod analytics;

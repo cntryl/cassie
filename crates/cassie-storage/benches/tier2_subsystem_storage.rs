@@ -4,6 +4,10 @@ mod snapshot_range;
 #[path = "support/heap_lanes.rs"]
 mod heap_lanes;
 
+#[cfg(target_os = "linux")]
+#[path = "support/cursor_pair.rs"]
+mod cursor_pair;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -72,6 +76,8 @@ fn main() {
         should_read_the_entire_shared_fixture(&midge, batches[active]);
     }
     runner.finish();
+    #[cfg(target_os = "linux")]
+    cursor_pair::run_if_selected();
 }
 
 fn measure_heap_lanes(runner: &mut stress::CassieStressRunner) {

@@ -5,10 +5,10 @@ on:
   workflow_dispatch:
     inputs:
       metric:
-        description: Run all product owners, only the five non-vector owners, or one vector shard
+        description: Run all product owners, the five non-vector owners, one vector shard, or time-series alone
         type: choice
         default: all
-        options: [all, non-vector, vector]
+        options: [all, non-vector, vector, time-series]
       profile:
         description: Smoke uses deterministic small fixtures; full uses pinned inputs
         type: choice
@@ -37,17 +37,32 @@ env:
 # Product owners run only from main.
 jobs:
   product-non-vector:
-    if: github.ref == 'refs/heads/main' && inputs.metric != 'vector'
+    if: github.ref == 'refs/heads/main' && (inputs.metric == 'all' || inputs.metric == 'non-vector' || inputs.metric == 'time-series')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
+    env:
+      CASSIE_BENCH_PRODUCT_METRIC: ${{ inputs.metric }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: rustup toolchain install
       - name: Run non-vector owners serially
+        shell: bash
         run: |
-          for owner in tier5_product_projection tier5_product_fulltext tier5_product_time_series tier3_product_column tier3_product_graph; do
+          case "$CASSIE_BENCH_PRODUCT_METRIC" in
+            all|non-vector)
+              owners=(tier5_product_projection tier5_product_fulltext tier5_product_time_series tier3_product_column tier3_product_graph)
+              ;;
+            time-series)
+              owners=(tier5_product_time_series)
+              ;;
+            *)
+              echo 'Invalid non-vector product metric' >&2
+              exit 1
+              ;;
+          esac
+          for owner in "${owners[@]}"; do
             CASSIE_BENCH_PRODUCT_OUTPUT_DIR="$STRESS_OUTPUT_DIR/$owner" cargo bench --locked --workspace --bench "$owner"
           done
       - uses: actions/upload-artifact@v7
@@ -61,7 +76,7 @@ jobs:
           retention-days: 90
 
   product-vector:
-    if: github.ref == 'refs/heads/main' && inputs.metric != 'non-vector'
+    if: github.ref == 'refs/heads/main' && (inputs.metric == 'all' || inputs.metric == 'vector')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     env:

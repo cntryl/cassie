@@ -14,9 +14,18 @@ pub mod stress;
 #[path = "support/workloads.rs"]
 mod workloads;
 
-#[cfg(all(unix, feature = "replay-benchmark-observation"))]
+#[cfg(any(
+    target_os = "linux",
+    all(unix, feature = "replay-benchmark-observation")
+))]
 #[path = "tier5_connection_storm/login.rs"]
 mod login;
+#[cfg(target_os = "linux")]
+#[path = "tier5_connection_storm/login_hosted.rs"]
+mod login_hosted;
+#[cfg(target_os = "linux")]
+#[path = "tier5_connection_storm/login_quota.rs"]
+mod login_quota;
 
 const OWNER: &str = "tier5_connection_storm";
 const ROWS: usize = 10_000;
@@ -320,6 +329,13 @@ fn client_config(
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == login_hosted::CHILD_ARGUMENT)
+    {
+        return login_hosted::run_child();
+    }
     if std::env::var_os("BENCH_PASSWORD_LOGIN_PROFILE").is_some() {
         assert_eq!(
             std::env::var("BENCH_PASSWORD_LOGIN_PROFILE").as_deref(),
@@ -332,6 +348,10 @@ fn main() {
     }
 
     run_connection_storm();
+    #[cfg(target_os = "linux")]
+    if login_hosted::selected() {
+        login_hosted::run();
+    }
 }
 
 fn run_connection_storm() {

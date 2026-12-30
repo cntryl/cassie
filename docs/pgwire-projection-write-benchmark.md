@@ -3,7 +3,7 @@
 ## Hosted Linux verification for #1630
 
 Use the **Verify pgwire projection writes** workflow on a standard
-`ubuntu-24.04-arm` runner. Supply the full commit containing the benchmark
+`ubuntu-24.04-arm` runner. For full qualification, supply the full commit containing the benchmark
 drivers and a `sha256:…` digest published by Containers for that commit. The
 workflow selects `linux/arm64` and checks the image revision label before
 running. The client is the optimized `tokio-postgres` benchmark executable
@@ -36,6 +36,17 @@ result. The workflow uploads raw client samples, readback, observations and
 placement logs when a target or execution step fails. Earlier macOS and stock
 libpq measurements retain their original client and placement as historical
 evidence in the issue.
+
+To time the five exchanges on a trusted branch before its image is published,
+dispatch that branch with `verification_mode=exchange-timing` and
+`image_origin=runner-build`. Set `source_revision` to the exact dispatch SHA and
+leave `image_digest` empty. The runner builds the committed Dockerfile and
+locked dependencies from that checkout, then loads the Linux ARM64 image into
+its own Docker daemon. It checks the OCI revision and image ID before timing a
+single instrumented write/no-write pair. The artifact retains the local image
+ID, source tree and build log. Published loopback ports, CPU and memory limits,
+live verification and clean-reopen checks also apply to this diagnostic.
+Full qualification continues through the immutable GHCR image.
 
 ## Driver options
 

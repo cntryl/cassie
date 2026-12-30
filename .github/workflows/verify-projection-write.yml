@@ -13,13 +13,20 @@ on:
   workflow_dispatch:
     inputs:
       source_revision:
-        description: Full Cassie commit used to build the driver and the Containers image
+        description: Full Cassie commit used for the driver and image
         type: string
         required: true
       image_digest:
-        description: Immutable GHCR digest from Containers for the same commit (sha256:…)
+        description: Immutable GHCR digest for the same commit (leave blank for runner-build)
         type: string
-        required: true
+        required: false
+      image_origin:
+        description: Published GHCR image or unpublished build for exchange timing
+        type: choice
+        options:
+          - ghcr
+          - runner-build
+        default: ghcr
       verification_mode:
         description: Full qualification or one instrumented write and no-write pair
         type: choice
@@ -53,16 +60,21 @@ jobs:
     env:
       PROJECTION_SOURCE_REVISION: ${{ inputs.source_revision }}
       PROJECTION_IMAGE_DIGEST: ${{ inputs.image_digest }}
+      PROJECTION_IMAGE_ORIGIN: ${{ inputs.image_origin || 'ghcr' }}
       PROJECTION_VERIFICATION_MODE: ${{ inputs.verification_mode || 'qualification' }}
     steps:
+      - name: Check out the trusted workflow revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Validate immutable inputs
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/projection-write"
-          [[ $PROJECTION_SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]
-          [[ $PROJECTION_IMAGE_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ $PROJECTION_VERIFICATION_MODE == qualification || $PROJECTION_VERIFICATION_MODE == exchange-timing ]]
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          bash .github/scripts/verify-projection-write.sh --check-inputs
       - uses: actions/checkout@v7
+        if: env.PROJECTION_IMAGE_ORIGIN == 'ghcr'
         with:
           ref: ${{ inputs.source_revision }}
           persist-credentials: false
@@ -72,14 +84,16 @@ jobs:
           [[ $(git rev-parse HEAD) == "$PROJECTION_SOURCE_REVISION" ]]
           helper_revision=$PROJECTION_SOURCE_REVISION
           if [[ $PROJECTION_VERIFICATION_MODE == exchange-timing ]]; then
-            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            if [[ $PROJECTION_IMAGE_ORIGIN == ghcr ]]; then
+              git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            fi
             helper_revision=$GITHUB_SHA
           fi
           helper="$RUNNER_TEMP/verify-projection-write.sh"
           git show "${helper_revision}:.github/scripts/verify-projection-write.sh" > "$helper"
           {
-            printf 'workflow_revision=%s\nhelper_revision=%s\nsource_revision=%s\nmode=%s\n' \
-              "$GITHUB_SHA" "$helper_revision" "$PROJECTION_SOURCE_REVISION" "$PROJECTION_VERIFICATION_MODE"
+            printf 'workflow_revision=%s\nhelper_revision=%s\nsource_revision=%s\nmode=%s\nimage_origin=%s\n' \
+              "$GITHUB_SHA" "$helper_revision" "$PROJECTION_SOURCE_REVISION" "$PROJECTION_VERIFICATION_MODE" "$PROJECTION_IMAGE_ORIGIN"
             sha256sum "$helper"
           } > "$RUNNER_TEMP/projection-write/workflow-helper.txt"
           bash -n "$helper"

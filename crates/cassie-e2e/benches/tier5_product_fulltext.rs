@@ -102,13 +102,12 @@ struct WindowReport {
 
 fn run_window(profile: product::ProductProfile, window: usize) -> WindowReport {
     let runtime = workloads::runtime();
-    let context = runtime
-        .block_on(workloads::empty_disk_context_with_temp_budget(
-            &format!("product-fulltext-{window}"),
-            profile.seeded_rows.saturating_add(10_000),
-            64 * 1024 * 1024,
-        ))
-        .expect("full-text fixture");
+    let (context, config) = workloads::empty_product_pgwire_context(
+        &format!("product-fulltext-{window}"),
+        profile.seeded_rows.saturating_add(10_000),
+        64 * 1024 * 1024,
+    )
+    .expect("full-text fixture");
     context
         .cassie
         .execute_sql(
@@ -132,7 +131,9 @@ fn run_window(profile: product::ProductProfile, window: usize) -> WindowReport {
         .map_or_else(|| TABLE.to_owned(), |schema| schema.collection);
     seed_documents(&context, &collection, profile.seeded_rows);
 
-    let fixture = runtime.block_on(PgwireFixture::start(Arc::clone(&context.cassie)));
+    let fixture = runtime
+        .block_on(PgwireFixture::start(Arc::clone(&context.cassie), &config))
+        .expect("start product pgwire fixture");
     let clients = runtime.block_on(fixture.prepared_clients(
         &format!("SELECT id, search_score(body, $1) AS score FROM {TABLE} WHERE search(body, $1) ORDER BY score DESC, id ASC LIMIT 10"),
         4,

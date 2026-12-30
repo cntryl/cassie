@@ -88,13 +88,12 @@ struct WindowReport {
 
 fn run_window(profile: product::ProductProfile, window: usize) -> WindowReport {
     let runtime = workloads::runtime();
-    let context = runtime
-        .block_on(workloads::empty_disk_context_with_temp_budget(
-            &format!("product-projection-{window}"),
-            profile.seeded_rows.saturating_add(10_000),
-            64 * 1024 * 1024,
-        ))
-        .expect("projection fixture");
+    let (context, config) = workloads::empty_product_pgwire_context(
+        &format!("product-projection-{window}"),
+        profile.seeded_rows.saturating_add(10_000),
+        64 * 1024 * 1024,
+    )
+    .expect("projection fixture");
     context
         .cassie
         .execute_sql(
@@ -121,7 +120,9 @@ fn run_window(profile: product::ProductProfile, window: usize) -> WindowReport {
         .expect("seed projector checkpoint");
     seed_rows(&context, profile.seeded_rows);
 
-    let fixture = runtime.block_on(PgwireFixture::start(Arc::clone(&context.cassie)));
+    let fixture = runtime
+        .block_on(PgwireFixture::start(Arc::clone(&context.cassie), &config))
+        .expect("start product pgwire fixture");
     let clients = runtime.block_on(fixture.prepared_clients(
         "SELECT p.id, p.email, c.position FROM product_projection_rows p CROSS JOIN product_projection_checkpoint c WHERE p.id = $1",
         4,

@@ -321,6 +321,7 @@ impl Database {
     ///
     /// # Panics
     /// Panics if the fixture query fails.
+    #[must_use]
     pub fn request(&self, sql: &str) -> (QueryResult, RequestMemory) {
         self.cassie
             .execute_sql_with_cancellation_converted(
@@ -337,6 +338,7 @@ impl Database {
     ///
     /// # Panics
     /// Panics if the fixture query fails.
+    #[must_use]
     pub fn observed_request(&self, sql: &str) -> (QueryResult, RequestMemory, StatementWorkCounts) {
         self.cassie
             .execute_sql_with_cancellation_converted(

@@ -1,4 +1,6 @@
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +20,73 @@ impl PacedWindowStep {
             // Exhausting scheduled offers does not close the measurement window.
             Self::Wait(next_batch.min(end).duration_since(now))
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PacedOffer<T> {
+    Accepted,
+    Full(T),
+    Expired,
+}
+
+pub(super) fn try_paced_send<T>(
+    sender: &SyncSender<T>,
+    batch: T,
+    now: Instant,
+    end: Instant,
+) -> Result<PacedOffer<T>, TrySendError<T>> {
+    if now >= end {
+        return Ok(PacedOffer::Expired);
+    }
+    match sender.try_send(batch) {
+        Ok(()) => Ok(PacedOffer::Accepted),
+        Err(TrySendError::Full(batch)) => Ok(PacedOffer::Full(batch)),
+        Err(error) => Err(error),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PacedAcknowledgements(Vec<PacedAcknowledgement>);
+
+struct PacedAcknowledgement {
+    at: Instant,
+    last_position: u64,
+    events: u64,
+}
+
+#[derive(Default)]
+pub(super) struct PacedAcknowledgementCounts {
+    pub(super) events: u64,
+    pub(super) batches: usize,
+    pub(super) total_before_end: u64,
+}
+
+impl PacedAcknowledgements {
+    pub(super) fn record(&mut self, at: Instant, last_position: u64, events: u64) {
+        self.0.push(PacedAcknowledgement {
+            at,
+            last_position,
+            events,
+        });
+    }
+
+    pub(super) fn counts(
+        &self,
+        times: Range<Instant>,
+        positions: Range<u64>,
+    ) -> PacedAcknowledgementCounts {
+        let mut counts = PacedAcknowledgementCounts::default();
+        for mark in &self.0 {
+            if mark.at < times.end {
+                counts.total_before_end += mark.events;
+            }
+            if times.contains(&mark.at) && positions.contains(&mark.last_position) {
+                counts.events += mark.events;
+                counts.batches += 1;
+            }
+        }
+        counts
     }
 }
 

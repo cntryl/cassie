@@ -128,7 +128,10 @@ mod tests {
 mod window;
 
 mod measured_window {
-    use super::window::{PacedWindowStep, WindowBacklog};
+    use super::window::{
+        try_paced_send, PacedAcknowledgements, PacedOffer, PacedWindowStep, WindowBacklog,
+    };
+    use std::sync::mpsc::{self, TryRecvError};
     use std::time::{Duration, Instant};
 
     /// Refs #1350
@@ -158,6 +161,79 @@ mod measured_window {
                 PacedWindowStep::Complete,
                 PacedWindowStep::Complete
             ]
+        );
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_retry_a_full_paced_offer_when_capacity_returns() {
+        // Arrange
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.try_send(1).expect("prefill writer queue");
+        let now = Instant::now();
+        let end = now + Duration::from_secs(1);
+
+        // Act
+        let PacedOffer::Full(pending) = try_paced_send(&sender, 2, now, end).expect("live writer")
+        else {
+            panic!("full queue must return the pending batch immediately");
+        };
+        let queued = receiver.try_recv();
+        let retried = try_paced_send(&sender, pending, now, end).expect("live writer");
+        let accepted = receiver.try_recv();
+
+        // Assert
+        assert_eq!(
+            (queued, retried, accepted, receiver.try_recv()),
+            (Ok(1), PacedOffer::Accepted, Ok(2), Err(TryRecvError::Empty)),
+        );
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_discard_a_pending_paced_offer_at_the_deadline() {
+        // Arrange
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.try_send(1).expect("prefill writer queue");
+        let now = Instant::now();
+        let end = now + Duration::from_secs(1);
+        let PacedOffer::Full(pending) = try_paced_send(&sender, 2, now, end).expect("live writer")
+        else {
+            panic!("the queued batch must leave the second batch pending");
+        };
+        receiver.try_recv().expect("restore queue capacity");
+
+        // Act
+        let retried = try_paced_send(&sender, pending, end, end).expect("live writer");
+
+        // Assert
+        assert_eq!(
+            (retried, receiver.try_recv()),
+            (PacedOffer::Expired, Err(TryRecvError::Empty))
+        );
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_count_acknowledgements_within_the_paced_window() {
+        // Arrange
+        let before = Instant::now();
+        let start = before + Duration::from_secs(1);
+        let end = start + Duration::from_secs(8);
+        let mut journal = PacedAcknowledgements::default();
+        journal.record(before, 128, 128);
+        journal.record(start, 256, 128);
+        journal.record(end - Duration::from_millis(1), 384, 128);
+        journal.record(end, 512, 128);
+        journal.record(end + Duration::from_millis(1), 640, 128);
+
+        // Act
+        let counts = journal.counts(start..end, 129..641);
+
+        // Assert
+        assert_eq!(
+            (counts.events, counts.batches, counts.total_before_end),
+            (256, 2, 384)
         );
     }
 

@@ -2,6 +2,17 @@ pub mod accounted;
 pub mod control;
 pub mod text;
 
+#[cfg(any(test, feature = "request-memory-test-hooks"))]
+#[doc(hidden)]
+pub mod memory_observation;
+
+macro_rules! observe_memory_operation {
+    ($tracker:expr, $operation:ident) => {{
+        #[cfg(any(test, feature = "request-memory-test-hooks"))]
+        memory_observation::record($tracker, memory_observation::Operation::$operation);
+    }};
+}
+
 pub use control::ExecutionControl;
 
 #[cfg(test)]
@@ -278,6 +289,7 @@ impl std::fmt::Debug for MemoryPressureReclaimer {
 impl RequestMemoryTracker {
     #[must_use]
     pub fn current_bytes(&self) -> usize {
+        observe_memory_operation!(self, StatusLoad);
         if self.shared.is_some() {
             self.admitted.load(Ordering::Acquire)
         } else {
@@ -287,6 +299,7 @@ impl RequestMemoryTracker {
 
     #[must_use]
     pub fn peak_bytes(&self) -> usize {
+        observe_memory_operation!(self, StatusLoad);
         self.peak.load(Ordering::Acquire).max(self.current_bytes())
     }
 }
@@ -387,6 +400,7 @@ impl RequestMemory {
     #[must_use]
     #[doc(hidden)]
     pub fn budget_refusal_revision(&self) -> usize {
+        observe_memory_operation!(&self.0, StatusLoad);
         self.0.budget_refusals.load(Ordering::Acquire)
     }
 
@@ -398,6 +412,7 @@ impl RequestMemory {
     pub fn has_headroom(&self, bytes: usize) -> bool {
         let mut tracker = Some(self.0.as_ref());
         while let Some(current) = tracker {
+            observe_memory_operation!(current, StatusLoad);
             if current
                 .used
                 .load(Ordering::Acquire)
@@ -506,6 +521,7 @@ impl RequestMemory {
 
     #[must_use]
     pub fn peak_bytes(&self) -> usize {
+        observe_memory_operation!(&self.0, StatusLoad);
         self.0.peak.load(Ordering::Acquire)
     }
 
@@ -660,6 +676,7 @@ impl RequestMemoryReservation {
 
     #[must_use]
     pub fn tracker_peak_bytes(&self) -> usize {
+        observe_memory_operation!(&self.tracker, StatusLoad);
         self.tracker.peak.load(Ordering::Acquire)
     }
 
@@ -746,6 +763,7 @@ fn reserve_tracker_memory(
             refusal,
             RequestMemoryRefusal::LocalLimit(_) | RequestMemoryRefusal::Shared(_)
         ) {
+            observe_memory_operation!(tracker, RefusalUpdate);
             tracker.budget_refusals.fetch_add(1, Ordering::Release);
         }
         if let Some(observation) = tracker.denial.get().and_then(|slot| {
@@ -787,6 +805,7 @@ fn try_reserve_tracker_memory(
     }
     if let Some(shared) = &tracker.shared {
         if let Err(error) = try_reserve_tracker_memory(shared, bytes, admission) {
+            observe_memory_operation!(tracker, UsedRollback);
             tracker.used.fetch_sub(bytes, Ordering::AcqRel);
             return Err(match error {
                 RequestMemoryRefusal::LocalLimit(limit) => RequestMemoryRefusal::Shared(limit),
@@ -815,6 +834,7 @@ fn reserve_local_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
 ) -> Result<(), RequestMemoryRefusal> {
+    observe_memory_operation!(tracker, UsedLoad);
     let mut used = tracker.used.load(Ordering::Acquire);
     loop {
         let Some(next) = used.checked_add(bytes) else {
@@ -836,35 +856,44 @@ fn reserve_local_tracker_memory(
             .compare_exchange_weak(used, next, Ordering::AcqRel, Ordering::Acquire)
         {
             Ok(_) => {
+                observe_memory_operation!(tracker, CasSuccess);
                 // The root has no later admission check that can refuse this claim.
                 if tracker.shared.is_none() {
-                    raise_peak(&tracker.peak, next);
+                    raise_peak(tracker, next);
                 }
                 return Ok(());
             }
-            Err(actual) => used = actual,
+            Err(actual) => {
+                observe_memory_operation!(tracker, CasFailure);
+                used = actual;
+            }
         }
     }
 }
 
 fn record_local_admission(tracker: &RequestMemoryTracker, bytes: usize) {
+    observe_memory_operation!(tracker, AdmittedAdd);
     let previous = tracker.admitted.fetch_add(bytes, Ordering::AcqRel);
-    raise_peak(&tracker.peak, previous + bytes);
+    raise_peak(tracker, previous + bytes);
 }
 
 /// Raises a monotonic peak; a total at or below the observed peak needs no
 /// read-modify-write, which keeps steady-state leases off the locked path.
 #[inline]
-fn raise_peak(peak: &AtomicUsize, total: usize) {
-    if total > peak.load(Ordering::Acquire) {
-        peak.fetch_max(total, Ordering::AcqRel);
+fn raise_peak(tracker: &RequestMemoryTracker, total: usize) {
+    observe_memory_operation!(tracker, PeakLoad);
+    if total > tracker.peak.load(Ordering::Acquire) {
+        observe_memory_operation!(tracker, PeakUpdate);
+        tracker.peak.fetch_max(total, Ordering::AcqRel);
     }
 }
 
 fn release_local_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
     if tracker.shared.is_some() {
+        observe_memory_operation!(tracker, AdmittedSubtract);
         tracker.admitted.fetch_sub(bytes, Ordering::AcqRel);
     }
+    observe_memory_operation!(tracker, UsedRelease);
     tracker.used.fetch_sub(bytes, Ordering::AcqRel);
 }
 

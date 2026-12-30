@@ -2,7 +2,7 @@
 mod artifacts;
 
 mod tests {
-    use super::artifacts::write_report_artifacts;
+    use super::artifacts::{dispatch_selects_qualification, write_report_artifacts};
     use crate::fixture_dir::FixtureDir;
     use std::env::VarError;
     use std::fs;
@@ -16,6 +16,39 @@ mod tests {
         fs::create_dir(&path).expect("create isolated evidence directory");
         let cleanup = FixtureDir::new(&path);
         (path, cleanup)
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_select_only_the_full_non_vector_dispatch_for_time_series_qualification() {
+        // Arrange
+        let cases = [
+            (
+                serde_json::json!({"inputs": {"metric": "non-vector", "profile": "full"}}),
+                true,
+            ),
+            (
+                serde_json::json!({"inputs": {"metric": "all", "profile": "full"}}),
+                false,
+            ),
+            (
+                serde_json::json!({"inputs": {"metric": "non-vector", "profile": "smoke"}}),
+                false,
+            ),
+            (
+                serde_json::json!({"inputs": {"metric": "vector", "profile": "full"}}),
+                false,
+            ),
+            (serde_json::json!({}), false),
+        ];
+
+        // Act
+        let selected = cases
+            .each_ref()
+            .map(|(event, _)| dispatch_selects_qualification(event));
+
+        // Assert
+        assert_eq!(selected, cases.map(|(_, expected)| expected));
     }
 
     /// Refs #1350

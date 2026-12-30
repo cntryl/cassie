@@ -4,12 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use super::artifacts;
 use super::fixture::{Fixture, QUERY_MEMORY_BUDGET_BYTES};
 use super::workers::ScenarioReport;
 use super::RunKind;
-
-#[path = "artifacts.rs"]
-mod artifacts;
 
 const MINIMUM_FREE_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -117,10 +115,16 @@ pub fn write_report(
     fixture: &Fixture,
     kind: RunKind,
     report: &ScenarioReport,
+    qualification_directory: Option<&Path>,
 ) -> PathBuf {
-    let directory = std::env::var_os("CASSIE_BENCH_PRODUCT_OUTPUT_DIR").map_or_else(
-        || PathBuf::from("target/time-series-mixed-1350"),
-        PathBuf::from,
+    let directory = qualification_directory.map_or_else(
+        || {
+            std::env::var_os("CASSIE_BENCH_PRODUCT_OUTPUT_DIR").map_or_else(
+                || PathBuf::from("target/time-series-mixed-1350"),
+                PathBuf::from,
+            )
+        },
+        Path::to_path_buf,
     );
     std::fs::create_dir_all(&directory).expect("create raw mixed-workload evidence directory");
     let id = uuid::Uuid::new_v4();
@@ -176,11 +180,16 @@ pub fn write_report(
     };
     let bytes =
         serde_json::to_vec_pretty(&campaign).expect("serialize raw mixed campaign evidence");
+    let product_profile = if qualification_directory.is_some() {
+        Err(std::env::VarError::NotPresent)
+    } else {
+        std::env::var("CASSIE_BENCH_PRODUCT_PROFILE")
+    };
     artifacts::write_report_artifacts(
         &path,
         &bytes,
         matches!(kind, RunKind::Mixed),
-        &std::env::var("CASSIE_BENCH_PRODUCT_PROFILE"),
+        &product_profile,
         |raw_path, profile| write_product_receipts(raw_path, report, profile),
     );
     path

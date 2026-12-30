@@ -9,12 +9,11 @@ import json
 import os
 from pathlib import Path
 import platform
-from subprocess import SubprocessError
+import re
 
 import psycopg
 
 from . import perf
-from .columnar import error_details
 from .docker import POSTGRES, POSTGRES_VERSION, Limits, build_cassie, docker, git
 from .plan_cache_qualification import metrics_reader, queries
 from .workloads import rbac
@@ -33,33 +32,43 @@ FRONTEND = {
     "simple": ("query",),
     "prepared": ("bind", "describe", "execute", "sync"),
 }
-TRANSPORT_ERRORS = (psycopg.Error, OSError, RuntimeError, SubprocessError, ValueError)
+
+
+class CounterFault(RuntimeError):
+    """A known counter validation failure with a locally constructed message."""
+
+
+def error_identity(error: Exception) -> dict[str, str]:
+    details = {"type": type(error).__name__}
+    if isinstance(error, psycopg.Error) and error.sqlstate and re.fullmatch(r"[0-9A-Z]{5}", error.sqlstate):
+        details["sqlstate"] = error.sqlstate
+    return details
 
 
 def snapshot(metrics: Callable[[], dict]) -> dict[str, dict[str, int]]:
     raw = metrics()
     pgwire = raw.get("pgwire") if isinstance(raw, dict) else None
     if not isinstance(pgwire, dict):
-        raise RuntimeError("missing Cassie pgwire metrics")
+        raise CounterFault("missing Cassie pgwire metrics")
     observed = {}
     for field in ("messages_total", *OPERATIONS.values()):
         counters = pgwire.get(field)
         if not isinstance(counters, dict):
-            raise RuntimeError(f"missing pgwire counter map {field}")
+            raise CounterFault(f"missing pgwire counter map {field}")
         if any(type(value) is not int or value < 0 for value in counters.values()):
-            raise RuntimeError(f"invalid pgwire counter in {field}")
+            raise CounterFault(f"invalid pgwire counter in {field}")
         observed[field] = dict(counters)
     return observed
 
 
 def counter_delta(before: dict, after: dict) -> dict:
     deltas = {}
-    for field, first in before.items():
-        last = after[field]
+    for field in ("messages_total", *OPERATIONS.values()):
+        first, last = before[field], after[field]
         changes = {label: last.get(label, 0) - first.get(label, 0)
                    for label in sorted(first.keys() | last.keys())}
         if any(value < 0 for value in changes.values()):
-            raise RuntimeError(f"pgwire counter regressed in {field}")
+            raise CounterFault(f"pgwire counter regressed in {field}")
         deltas[field] = changes
     labels = {label for field in OPERATIONS.values() for label in deltas[field]}
     operations = {
@@ -70,6 +79,25 @@ def counter_delta(before: dict, after: dict) -> dict:
         "frontend_messages": {name: count for name, count in deltas["messages_total"].items() if count},
         "operations": {label: values for label, values in operations.items() if any(values.values())},
     }
+
+
+def validate_counters(pgwire: dict, protocol: str, pairs: int) -> None:
+    delta = pgwire["delta"]
+    expected = {label: pairs for label in FRONTEND[protocol]}
+    if delta["frontend_messages"] != expected:
+        raise CounterFault(f"unexpected {protocol} frontend messages; expected {expected}")
+    baseline = pgwire["before"]
+    if not any(count > 0 and baseline[OPERATIONS["completed"]].get(label, 0) > 0
+               and label in baseline[OPERATIONS["elapsed_ms"]]
+               for label, count in baseline[OPERATIONS["started"]].items()):
+        raise CounterFault("no completed pgwire operation observed before the measured batch")
+    for label, observed in delta["operations"].items():
+        if observed["errors"] or observed["join_failed"]:
+            raise CounterFault("observed a pgwire operation error or join failure")
+        if observed["started"] != observed["completed"]:
+            raise CounterFault("pgwire started and completed counts disagree")
+        if label not in pgwire["after"][OPERATIONS["elapsed_ms"]]:
+            raise CounterFault("missing elapsed-ms counter for an observed pgwire operation")
 
 
 def measure_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, str],
@@ -96,18 +124,19 @@ def measure_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, 
         pgwire["after"] = snapshot(metrics)
         stage = "counter_validation"
         pgwire["delta"] = counter_delta(pgwire["before"], pgwire["after"])
-        expected = {label: pairs for label in FRONTEND[protocol]}
-        if pgwire["delta"]["frontend_messages"] != expected:
-            raise RuntimeError(f"unexpected {protocol} frontend messages; expected {expected}")
-    except AssertionError as error:
+        validate_counters(pgwire, protocol, pairs)
+    except perf.WorkloadAnswerMismatch as error:
         result.update(status="answer_mismatch", stage=stage, engine=engine, position=position,
-                      error=error_details(error))
+                      error=error_identity(error))
     except psycopg.Error as error:
         result.update(status="query_error", stage=stage, engine=engine, position=position,
-                      error=error_details(error))
-    except (OSError, RuntimeError, ValueError) as error:
+                      error=error_identity(error))
+    except CounterFault as error:
         result.update(status="diagnostic_error", stage=stage, engine=engine, position=position,
-                      error=error_details(error))
+                      error={**error_identity(error), "message": str(error)})
+    except Exception as error:
+        result.update(status="diagnostic_error", stage=stage, engine=engine, position=position,
+                      error=error_identity(error))
     else:
         result["status"] = "complete"
         result["client_latency_ms"] = {
@@ -128,18 +157,25 @@ def run_trial(image: str, profile: Limits, servers: Callable, workload: Workload
               trial: dict) -> None:
     order = trial["engine_order"]
     with ExitStack() as stack:
+        trial["stage"] = "start_servers"
         live, simple = servers(stack, image, profile, order, expose_cassie_rest=True)
+        trial["stage"] = "open_prepared_sessions"
         prepared = {engine: stack.enter_context(
             stack.enter_context(psycopg.connect(server.conninfo(), autocommit=True)).cursor())
             for engine, server in live.items()}
+        trial["stage"] = "load_rbac_fixture"
         for engine in order:
             perf.load(simple[engine], workload, analyze=engine == "postgres")
             perf.use_schema(prepared[engine], workload)
+        trial["stage"] = "metrics_login"
         metrics = metrics_reader(live["cassie"])
+        trial["stage"] = "measure_batches"
         cursors = {"simple": simple, "prepared": prepared}
         for query in selected:
             for protocol in perf.PROTOCOLS:
                 trial["batches"].append(measure_batch(cursors[protocol], query, protocol, order, metrics, PAIRS))
+        trial["stage"] = "cleanup"
+    trial.pop("stage")
 
 
 def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> int:
@@ -163,14 +199,19 @@ def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> 
             "scope": "Cassie process-wide pgwire counters, bracketed once per warmed batch outside client timings",
             "resolution": "each blocking operation contributes whole elapsed milliseconds rounded down",
             "interpretation": "cumulative operation spans can overlap; zero elapsed does not imply zero work; no phase quantiles",
+            "activity_check": "a completed operation before measurement confirms recorder activity; measured labels may change",
         },
     }
     output.mkdir(parents=True, exist_ok=True)
     path = output / "rbac-phases.json"
+    setup_stage = "source_identity"
     try:
         report.update(revision=git("rev-parse", "HEAD"), tree=git("rev-parse", "HEAD^{tree}"))
+        setup_stage = "select_cassie_image"
         image = image or build_cassie()
+        setup_stage = "pull_postgres_image"
         docker("pull", POSTGRES, timeout=600)
+        setup_stage = "inspect_images"
         cassie, postgres = image_identity(image), image_identity(POSTGRES)
         report["images"] = {"cassie": cassie, "postgres": postgres}
         if (cassie["os"], cassie["architecture"]) != (postgres["os"], postgres["architecture"]):
@@ -181,16 +222,17 @@ def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> 
             report["trials"].append(trial)
             try:
                 run_trial(cassie["id"], profile, servers, workload, selected, trial)
-            except TRANSPORT_ERRORS as error:
-                trial["setup_or_transport_error"] = error_details(error)
+            except Exception as error:
+                trial["setup_or_transport_error"] = error_identity(error)
             else:
                 if (len(trial["batches"]) == len(selected) * len(FRONTEND)
                         and all(batch["status"] == "complete" for batch in trial["batches"])):
                     trial["status"] = "complete"
+            setup_stage = "write_trial_receipt"
             path.write_text(json.dumps(report, indent=2) + "\n")
         if all(trial["status"] == "complete" for trial in report["trials"]):
             report["status"] = "complete"
-    except TRANSPORT_ERRORS as error:
-        report["setup_or_transport_error"] = error_details(error)
+    except Exception as error:
+        report.update(setup_or_transport_stage=setup_stage, setup_or_transport_error=error_identity(error))
     path.write_text(json.dumps(report, indent=2) + "\n")
     return 0 if report["status"] == "complete" else 1

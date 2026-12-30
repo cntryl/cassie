@@ -1,8 +1,14 @@
 from decimal import Decimal
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from psycopg.errors import QueryCanceled
+
 from tools.parity import rbac_phases
+from tools.parity.docker import Limits
 from tools.parity.perf import assess, difference, geomean, percentiles, timed, trial
 from tools.parity.workloads.model import Query, Workload
 
@@ -122,15 +128,20 @@ class PerfTests(unittest.TestCase):
 
 class RbacPhaseTests(unittest.TestCase):
     @staticmethod
-    def counters(messages, binds):
+    def counters(messages, started=None, *, completed=None, errors=None, join_failed=None):
+        started = started or {}
         return {"pgwire": {
             "messages_total": messages,
-            "blocking_started_total": {"pgwire_bind_plan": binds},
-            "blocking_completed_total": {"pgwire_bind_plan": binds},
-            "blocking_error_total": {},
-            "blocking_join_failed_total": {},
-            "blocking_elapsed_ms_total": {"pgwire_bind_plan": 0},
+            "blocking_started_total": started,
+            "blocking_completed_total": started if completed is None else completed,
+            "blocking_error_total": errors or {},
+            "blocking_join_failed_total": join_failed or {},
+            "blocking_elapsed_ms_total": dict.fromkeys(started, 0),
         }}
+
+    @staticmethod
+    def prepared_workers(count):
+        return {"pgwire_bind_plan": count, "pgwire_extended_query": count}
 
     def test_should_bracket_checked_warmed_pairs_and_preserve_zero_whole_ms_counters(self):
         # Arrange
@@ -138,8 +149,10 @@ class RbacPhaseTests(unittest.TestCase):
         order = ("postgres", "cassie")
         cursors = {engine: FakeCursor(log, engine, "prepared") for engine in order}
         query = Query("q", "SELECT 1", ((1,),))
-        before = self.counters({"parse": 1, "bind": 1, "describe": 1, "execute": 1, "sync": 2}, 1)
-        after = self.counters({"parse": 1, "bind": 3, "describe": 3, "execute": 3, "sync": 4}, 3)
+        before = self.counters({"parse": 1, "bind": 1, "describe": 1, "execute": 1, "sync": 2},
+                               self.prepared_workers(1))
+        after = self.counters({"parse": 1, "bind": 3, "describe": 3, "execute": 3, "sync": 4},
+                              self.prepared_workers(3))
         snapshots = iter((before, after))
 
         def metrics():
@@ -165,8 +178,9 @@ class RbacPhaseTests(unittest.TestCase):
         # Arrange
         order = ("postgres", "cassie")
         query = Query("q", "SELECT 1", ((1,),))
-        before = self.counters({}, 0)
-        reparse = self.counters({"parse": 1, "bind": 1, "describe": 1, "execute": 1, "sync": 1}, 1)
+        before = self.counters({})
+        reparse = self.counters({"parse": 1, "bind": 1, "describe": 1, "execute": 1, "sync": 1},
+                                self.prepared_workers(1))
         cursors = {engine: FakeCursor([], engine, "prepared") for engine in order}
 
         # Act
@@ -174,7 +188,7 @@ class RbacPhaseTests(unittest.TestCase):
             unexpected_parse = rbac_phases.measure_batch(
                 cursors, query, "prepared", order, Mock(side_effect=[before, reparse]), 1,
             )
-            with patch.object(cursors["cassie"], "fetchall", return_value=[(2,)]):
+            with patch.object(cursors["cassie"], "fetchall", return_value=[("unexpected-test-value",)]):
                 wrong_answer = rbac_phases.measure_batch(
                     cursors, query, "prepared", order, Mock(return_value=before), 1,
                 )
@@ -184,19 +198,113 @@ class RbacPhaseTests(unittest.TestCase):
         self.assertEqual(unexpected_parse["cassie_pgwire"]["delta"]["frontend_messages"]["parse"], 1)
         self.assertEqual(wrong_answer["status"], "answer_mismatch")
         self.assertEqual(wrong_answer["engine"], "cassie")
-        self.assertIn("expected 1, got 2", wrong_answer["error"]["message"])
+        self.assertEqual(wrong_answer["error"], {"type": "WorkloadAnswerMismatch"})
+        self.assertNotIn("unexpected-test-value", json.dumps(wrong_answer))
         self.assertEqual(set(wrong_answer["pairs"][0]["ms"]), {"postgres"})
 
     def test_should_reject_missing_counter_maps_and_decreasing_counters(self):
         # Arrange
-        before = rbac_phases.snapshot(lambda: self.counters({"query": 5}, 2))
-        after = rbac_phases.snapshot(lambda: self.counters({"query": 6}, 1))
+        before = rbac_phases.snapshot(lambda: self.counters({"query": 5}, {"pgwire_simple_query": 2}))
+        after = rbac_phases.snapshot(lambda: self.counters({"query": 6}, {"pgwire_simple_query": 1}))
 
         # Act / Assert
         with self.assertRaisesRegex(RuntimeError, "missing pgwire counter map"):
             rbac_phases.snapshot(lambda: {"pgwire": {"messages_total": {}}})
         with self.assertRaisesRegex(RuntimeError, "pgwire counter regressed"):
             rbac_phases.counter_delta(before, after)
+
+    def test_should_reject_a_batch_when_the_recorder_was_never_observed(self):
+        # Arrange
+        order = ("postgres", "cassie")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {engine: FakeCursor([], engine, "simple") for engine in order}
+        measurements = [self.counters({}), self.counters({"query": 1})]
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 0):
+            result = rbac_phases.measure_batch(cursors, query, "simple", order, Mock(side_effect=measurements), 1)
+
+        # Assert
+        self.assertEqual(result["status"], "diagnostic_error")
+        self.assertEqual(result["stage"], "counter_validation")
+        self.assertEqual(result["cassie_pgwire"]["delta"]["frontend_messages"], {"query": 1})
+
+    def test_should_report_an_empty_worker_delta_when_warmup_proved_the_recorder(self):
+        # Arrange
+        order = ("postgres", "cassie")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {engine: FakeCursor([], engine, "simple") for engine in order}
+        seeded = {"pgwire_auth": 1}
+        measurements = [self.counters({}, seeded), self.counters({"query": 1}, seeded)]
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 0):
+            result = rbac_phases.measure_batch(cursors, query, "simple", order, Mock(side_effect=measurements), 1)
+
+        # Assert
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["cassie_pgwire"]["delta"]["operations"], {})
+
+    def test_should_reject_incomplete_or_failed_blocking_observations(self):
+        # Arrange
+        order = ("postgres", "cassie")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {engine: FakeCursor([], engine, "simple") for engine in order}
+        seeded = {"pgwire_auth": 1}
+        expected = {**seeded, "pgwire_simple_query": 1}
+        before = self.counters({}, seeded)
+        incomplete = self.counters({"query": 1}, expected)
+        del incomplete["pgwire"]["blocking_elapsed_ms_total"]["pgwire_simple_query"]
+        for after in (
+            self.counters({"query": 1}, expected, completed=seeded),
+            self.counters({"query": 1}, expected, errors={"pgwire_simple_query": 1}),
+            self.counters({"query": 1}, expected, join_failed={"pgwire_copy_parse": 1}),
+            incomplete,
+        ):
+            with self.subTest(after=after), patch("tools.parity.perf.WARMUPS", 0):
+                # Act
+                result = rbac_phases.measure_batch(
+                    cursors, query, "simple", order, Mock(side_effect=[before, after]), 1,
+                )
+
+                # Assert
+                self.assertEqual(result["status"], "diagnostic_error")
+                self.assertEqual(result["stage"], "counter_validation")
+                self.assertEqual(result["cassie_pgwire"]["delta"]["frontend_messages"], {"query": 1})
+
+    def test_should_keep_driver_and_setup_messages_out_of_receipts(self):
+        # Arrange
+        order = ("postgres", "cassie")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {engine: FakeCursor([], engine, "simple") for engine in order}
+        metrics = Mock(return_value=self.counters({}))
+        connection_text = "postgresql://root:test-secret@localhost/postgres"
+        image = {"id": "fixture", "os": "linux", "architecture": "arm64"}
+        fail_start = Mock(side_effect=RuntimeError(connection_text))
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 0):
+            with patch.object(cursors["cassie"], "execute", side_effect=QueryCanceled(connection_text)):
+                query_failure = rbac_phases.measure_batch(cursors, query, "simple", order, metrics, 1)
+            with patch.object(cursors["cassie"], "execute", side_effect=AssertionError(connection_text)):
+                assertion_failure = rbac_phases.measure_batch(cursors, query, "simple", order, metrics, 1)
+        with (TemporaryDirectory() as directory,
+              patch.object(rbac_phases, "git", return_value="revision"),
+              patch.object(rbac_phases, "docker"),
+              patch.object(rbac_phases, "image_identity", return_value=image)):
+            output = Path(directory)
+            status = rbac_phases.run("image", output, Limits("fixture", "2", 4096, 256), fail_start)
+            setup = json.loads((output / "rbac-phases.json").read_text())
+
+        # Assert
+        self.assertEqual(query_failure["status"], "query_error")
+        self.assertEqual(query_failure["error"], {"type": "QueryCanceled", "sqlstate": "57014"})
+        self.assertEqual(assertion_failure["status"], "diagnostic_error")
+        self.assertEqual(assertion_failure["error"], {"type": "AssertionError"})
+        self.assertEqual(status, 1)
+        self.assertEqual(setup["trials"][0]["stage"], "start_servers")
+        self.assertEqual(setup["trials"][0]["setup_or_transport_error"], {"type": "RuntimeError"})
+        self.assertNotIn("test-secret", json.dumps(setup))
 
 
 if __name__ == "__main__":

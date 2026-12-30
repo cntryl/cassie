@@ -554,13 +554,17 @@ struct MeasuredWindow {
 }
 
 impl MeasuredWindow {
+    fn sample_range(&self) -> std::ops::Range<usize> {
+        self.before.sampler_ticks..self.after.sampler_ticks
+    }
+
     fn backlog(
         &self,
         kind: RunKind,
         samples: &[SecondSample],
     ) -> (WindowBacklog, std::ops::Range<usize>) {
         let backlog_events_at_window_end = self.after.backlog;
-        let window_sample_range = self.before.sampler_ticks..self.after.sampler_ticks;
+        let window_sample_range = self.sample_range();
         let window_samples = samples[window_sample_range.clone()]
             .iter()
             .map(|sample| sample.backlog_events)
@@ -740,8 +744,13 @@ impl ScenarioRun {
         }
     }
 
-    fn stop(&mut self) {
-        self.shared.running.store(false, Ordering::Release);
+    fn stop(&mut self) -> usize {
+        let shutdown_sample_start = {
+            // Mark shutdown while holding the same lock used to append samples.
+            let samples = self.shared.samples.lock().expect("sample vector mutex");
+            self.shared.running.store(false, Ordering::Release);
+            samples.len()
+        };
         if let Some(readers) = self.readers.take() {
             readers.stop_and_join();
         }
@@ -754,6 +763,7 @@ impl ScenarioRun {
         if let Some(sampler) = self.sampler.take() {
             sampler.join().expect("sampling thread completed");
         }
+        shutdown_sample_start
     }
 
     fn report(

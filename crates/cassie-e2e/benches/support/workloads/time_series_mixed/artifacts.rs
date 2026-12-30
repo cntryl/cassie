@@ -1,5 +1,8 @@
 use std::env::VarError;
+use std::ops::Range;
 use std::path::Path;
+
+use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum QualificationRoute {
@@ -14,6 +17,13 @@ pub(super) fn qualification_dispatch(event: &serde_json::Value) -> Option<Qualif
         (Some("non-vector"), Some("full")) => Some(QualificationRoute::AfterProduct),
         _ => None,
     }
+}
+
+#[derive(Serialize)]
+pub(super) struct RetentionSamples<'a, T> {
+    pub(super) samples: &'a [T],
+    pub(super) window_sample_range: Range<usize>,
+    pub(super) shutdown_sample_start: usize,
 }
 
 pub(super) fn write_retention_deadline_artifact(path: &Path, evidence: &serde_json::Value) {

@@ -4,7 +4,7 @@ mod artifacts;
 mod tests {
     use super::artifacts::{
         qualification_dispatch, write_report_artifacts, write_retention_deadline_artifact,
-        QualificationRoute,
+        QualificationRoute, RetentionSamples,
     };
     use crate::fixture_dir::FixtureDir;
     use std::env::VarError;
@@ -81,6 +81,41 @@ mod tests {
             receipt,
             serde_json::json!({"status": "failed", "error": "DeadlineExceeded",
                                               "final_oracle": null, "evidence": progress})
+        );
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_distinguish_measured_samples_in_the_deadline_receipt() {
+        // Arrange
+        let (directory, _cleanup) = evidence_directory();
+        let raw = directory.join("retention-deadline.json");
+        let samples = [
+            serde_json::json!({"elapsed_seconds": 1, "backlog_events": 1}),
+            serde_json::json!({"elapsed_seconds": 2, "backlog_events": 2}),
+            serde_json::json!({"elapsed_seconds": 3, "backlog_events": 3}),
+            serde_json::json!({"elapsed_seconds": 4, "backlog_events": 4}),
+        ];
+        let timeline = RetentionSamples {
+            samples: &samples,
+            window_sample_range: 1..2,
+            shutdown_sample_start: 3,
+        };
+
+        // Act
+        write_retention_deadline_artifact(&raw, &serde_json::json!({"sample_timeline": timeline}));
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(raw).expect("read failure receipt"))
+                .expect("parse failure receipt");
+
+        // Assert
+        assert_eq!(
+            receipt["evidence"]["sample_timeline"],
+            serde_json::json!({
+                "samples": samples,
+                "window_sample_range": {"start": 1, "end": 2},
+                "shutdown_sample_start": 3,
+            })
         );
     }
 

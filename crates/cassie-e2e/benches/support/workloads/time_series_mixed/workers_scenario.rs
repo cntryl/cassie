@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::super::artifacts::RetentionSamples;
 use super::{
     current_fallback_scans, reconcile_paced_window, Fixture, RetentionDeadline, RunKind,
-    ScenarioOutcome, ScenarioReport, ScenarioRun,
+    ScenarioOutcome, ScenarioReport, ScenarioRun, SharedMetrics,
 };
 
 pub fn run_scenario(
@@ -23,14 +24,20 @@ pub fn run_scenario(
     let mut run = ScenarioRun::start(&fixture, kind);
     let mut outcome = run.execute(&fixture, kind, duration, sustainable_rate);
     let elapsed = outcome.measured_elapsed;
-    run.stop();
+    let shutdown_sample_start = run.stop();
     reconcile_paced_window(&mut outcome, &run.shared);
     let fallback_scans =
         current_fallback_scans(&fixture.cassie).saturating_sub(run.fallback_scans_before);
     if let Some(deadline) = outcome.retention_deadline.as_ref() {
         return (
             fixture,
-            Err(deadline_evidence(&outcome, deadline, fallback_scans)),
+            Err(deadline_evidence(
+                &outcome,
+                deadline,
+                fallback_scans,
+                &run.shared,
+                shutdown_sample_start,
+            )),
         );
     }
     let reopened = fixture.reopen();
@@ -49,7 +56,15 @@ fn deadline_evidence(
     outcome: &ScenarioOutcome,
     deadline: &RetentionDeadline,
     fallback_scans: u64,
+    shared: &SharedMetrics,
+    shutdown_sample_start: usize,
 ) -> Value {
+    let samples = shared.samples.lock().expect("sample vector mutex");
+    let timeline = RetentionSamples {
+        samples: samples.as_slice(),
+        window_sample_range: outcome.window.sample_range(),
+        shutdown_sample_start,
+    };
     let before = &outcome.window.before;
     let after = &outcome.window.after;
     json!({
@@ -67,5 +82,6 @@ fn deadline_evidence(
         "writer_counters_at_window_close": [after.scheduled, after.offered, after.acknowledged],
         "writer_counter_order": ["scheduled", "offered", "acknowledged"],
         "time_series_fallback_scans": fallback_scans,
+        "sample_timeline": timeline,
     })
 }

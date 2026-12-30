@@ -80,9 +80,11 @@ through the matrix. A correctness failure also fails the benchmark after its
 available evidence is saved. A scheduled retention statement that reaches
 its request deadline fails the benchmark and saves a separate receipt with
 the attempted batch, completed batches, last observed catalog progress, and
-completed phase evidence. The final oracle is absent because retention may
-have made only partial progress. The `all` and `smoke` choices continue
-through the existing product path.
+completed phase evidence. The receipt retains per-second samples with the
+measured range and the first shutdown sample index. Samples between the
+end of that range and the shutdown index cover finishing work. The final
+oracle is absent because retention may have made only partial progress.
+The `all` and `smoke` choices continue through the existing product path.
 
 ### Historical workstation commands
 

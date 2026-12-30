@@ -18,12 +18,12 @@ pub(super) fn ordered_actions(cycle: usize) -> [Action; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::ordered_actions;
-    use super::Action::{Commit, Idle, Rollback};
-
     /// Refs #1871
     #[test]
     fn should_rotate_the_first_action_across_three_cycles() {
+        use super::ordered_actions;
+        use super::Action::{Commit, Idle, Rollback};
+
         // Arrange
         let cycles = [0, 1, 2];
 

@@ -223,7 +223,7 @@ mod measured_window {
         let mut journal = PacedAcknowledgements::default();
         journal.record(before, 128, 128);
         journal.record(start, 256, 128);
-        journal.record(end - Duration::from_millis(1), 384, 128);
+        journal.record(start + Duration::from_millis(7_999), 384, 128);
         journal.record(end, 512, 128);
         journal.record(end + Duration::from_millis(1), 640, 128);
 

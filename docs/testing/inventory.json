@@ -74,8 +74,8 @@
     ],
     "files": 2309,
     "rust_files": 2277,
-    "rust_test_declarations": 15404,
-    "registered_rust_instances": 15414,
+    "rust_test_declarations": 15405,
+    "registered_rust_instances": 15417,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -460391,12 +460391,12 @@
       "id": "tests/support/temp_dirs.rs::tests::should_separate_fixture_namespaces_for_users_sharing_a_temp_directory",
       "name": "should_separate_fixture_namespaces_for_users_sharing_a_temp_directory",
       "current_file": "tests/support/temp_dirs.rs",
-      "line": 177,
-      "end_line": 189,
+      "line": 266,
+      "end_line": 278,
       "inline_modules": [
         "tests"
       ],
-      "inline_module_lines": 109,
+      "inline_module_lines": 163,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -460433,12 +460433,12 @@
       "id": "tests/support/temp_dirs.rs::tests::should_sweep_an_abandoned_run_with_a_duplicated_owner_handle",
       "name": "should_sweep_an_abandoned_run_with_a_duplicated_owner_handle",
       "current_file": "tests/support/temp_dirs.rs",
-      "line": 194,
-      "end_line": 228,
+      "line": 283,
+      "end_line": 317,
       "inline_modules": [
         "tests"
       ],
-      "inline_module_lines": 109,
+      "inline_module_lines": 163,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -460472,15 +460472,56 @@
       }
     },
     {
-      "id": "tests/support/temp_dirs.rs::tests::should_sweep_only_stale_owned_runs_without_a_live_lock",
-      "name": "should_sweep_only_stale_owned_runs_without_a_live_lock",
+      "id": "tests/support/temp_dirs.rs::tests::should_report_the_marker_content_guard_from_the_sweep",
+      "name": "should_report_the_marker_content_guard_from_the_sweep",
       "current_file": "tests/support/temp_dirs.rs",
-      "line": 231,
-      "end_line": 277,
+      "line": 321,
+      "end_line": 346,
       "inline_modules": [
         "tests"
       ],
-      "inline_module_lines": 109,
+      "inline_module_lines": 163,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "cassie_test_support",
+          "name": "support_temp_dirs::tests::should_report_the_marker_content_guard_from_the_sweep"
+        },
+        {
+          "suite": "everyday_queries",
+          "name": "support_temp_dirs::tests::should_report_the_marker_content_guard_from_the_sweep"
+        },
+        {
+          "suite": "native_wal_background",
+          "name": "support_temp_dirs::tests::should_report_the_marker_content_guard_from_the_sweep"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "cassie_test_support",
+        "category": "",
+        "directory": "tests/support",
+        "file": "tests/support/temp_dirs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/support/temp_dirs.rs::tests::should_sweep_only_stale_owned_runs_without_a_live_lock",
+      "name": "should_sweep_only_stale_owned_runs_without_a_live_lock",
+      "current_file": "tests/support/temp_dirs.rs",
+      "line": 349,
+      "end_line": 401,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 163,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -510930,9 +510971,9 @@
       "current_file": "tests/support/temp_dirs.rs",
       "role": "shared_support",
       "action": "keep",
-      "lines": 278,
-      "sha256": "246e84dc1d1bc447d6d1ca1af60adf4d31b59927fe70e719fcd7f56b2dcd1204",
-      "test_declarations": 3,
+      "lines": 402,
+      "sha256": "eb9f0950e26e2b2bb1e6da2ec78affd5a1d74a30dfc72c3f8fa831735b32f6e3",
+      "test_declarations": 4,
       "registered_suites": [
         "cassie_test_support",
         "everyday_queries",

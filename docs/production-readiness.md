@@ -274,7 +274,9 @@ The selected scale and skew workloads have separate relational read-efficiency e
 
 The maintainer withdrew the ECS verification, limited verification for this
 work to GitHub Actions, and closed the four stand-alone issues as **Not planned**.
-The production support envelope still requires the evidence below. [Recorded disposition](https://github.com/cntryl/cassie/issues/849#issuecomment-8227252997)
+The evidence below remains missing for the corresponding deployment claims.
+The ledger requires an explicit qualified, excluded, or blocked disposition for
+each selected profile. [Recorded disposition](https://github.com/cntryl/cassie/issues/849#issuecomment-8227252997)
 
 | Historical record | Evidence still missing |
 | --- | --- |

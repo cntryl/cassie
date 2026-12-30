@@ -261,7 +261,7 @@ metrics, bounded process memory, and workload-specific Fargate qualification.
 
 The stand-alone issues for ECS verification, Fargate/S3 qualification, native
 capacity, and release recovery were closed as **Not planned**. The production
-evidence ledger remains open for the required evidence and support limits.
+evidence ledger remains open for profile-specific qualification and support limits.
 [Production Readiness](production-readiness.md#remaining-deployment-evidence) · [#849](https://github.com/cntryl/cassie/issues/849)
 
 ## Deferred catalog compatibility

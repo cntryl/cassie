@@ -59,9 +59,11 @@ the loaded machine; that is a latency observation and is open.
 
 ## Run command
 
-Run **Bench Product** from `main` with `metric=non-vector` and `profile=full` for
-the hosted Linux ARM64 qualification. The time-series benchmark saves the
-existing single-cell product results first. It then runs the three measured
+Run **Bench Product** from `main` with `metric=time-series` and `profile=full`
+for the hosted Linux ARM64 qualification. This selects only the time-series
+benchmark. A `metric=non-vector`, `profile=full` dispatch also includes the
+qualification among its other product benchmarks. The time-series benchmark
+saves the existing single-cell product results first. It then runs the three measured
 phases at 100k events and 16 devices before proceeding to 100k/1,024,
 250k/16, and 250k/1,024. Each mixed phase uses half of that cell's measured
 sustainable ingest-only rate and the registered ten-minute window. Both

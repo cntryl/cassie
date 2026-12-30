@@ -2,8 +2,9 @@
 set -euo pipefail
 
 check_serial_report() {
-  local report=$1 workload=$2 warmups=$3 samples=$4 expected=$5
-  jq -e --arg workload "$workload" --argjson warmups "$warmups" --argjson samples "$samples" --argjson expected "$expected" '
+  local report=$1 workload=$2 warmups=$3 samples=$4 expected=$5 instrumented=${6:-false}
+  jq -e --arg workload "$workload" --argjson warmups "$warmups" --argjson samples "$samples" \
+    --argjson expected "$expected" --argjson instrumented "$instrumented" '
     ([.raw_samples_ns[] | tonumber] | sort) as $durations |
     ($samples / 2 | floor) as $middle |
     (if $samples % 2 == 0 then (($durations[$middle - 1] + $durations[$middle]) / 2 | floor)
@@ -13,9 +14,13 @@ check_serial_report() {
     .verified_row_count == $expected and .verified_checkpoint == $expected and
     .storage == "local" and .shape == "unindexed" and .seed_rows == 0 and
     .topology == "external server" and .requested_transaction_mode == "replayable" and
-    .instrumented_exchange_timings == false and .worker_observations_enabled == false and
+    .instrumented_exchange_timings == $instrumented and .worker_observations_enabled == false and
     ($durations | length == $samples) and
-    (.p50_ns | tonumber | . == $median)
+    (.p50_ns | tonumber | . == $median) and
+    (if $instrumented then
+      (.exchange_samples_ns | type == "array" and length == $samples and
+        all(.[]; type == "array" and length == 5 and all(.[]; type == "string" and test("^[0-9]+$"))))
+    else true end)
   ' "$report" > /dev/null
 }
 
@@ -38,16 +43,57 @@ JSON
   fi
 }
 
+should_require_five_exchanges_per_instrumented_sample() {
+  local complete incomplete
+  complete=$(mktemp "${RUNNER_TEMP:?}/exchange-proof.XXXXXX")
+  incomplete=$(mktemp "${RUNNER_TEMP:?}/exchange-incomplete.XXXXXX")
+  # Arrange
+  cat > "$complete" <<'JSON'
+{
+  "status": "valid", "errors": 0, "workload": "no_write", "warmups": 1, "samples": 2,
+  "verified_row_count": 0, "verified_checkpoint": 0, "storage": "local", "shape": "unindexed",
+  "seed_rows": 0, "topology": "external server", "requested_transaction_mode": "replayable",
+  "instrumented_exchange_timings": true, "worker_observations_enabled": false,
+  "p50_ns": "1000000", "raw_samples_ns": ["1000000", "1000000"],
+  "exchange_samples_ns": [["1", "2", "3", "4", "5"], ["0", "1", "2", "3", "4"]]
+}
+JSON
+  jq 'del(.exchange_samples_ns[1][4])' "$complete" > "$incomplete"
+
+  # Act
+  check_serial_report "$complete" no_write 1 2 0 true
+
+  # Assert
+  if check_serial_report "$incomplete" no_write 1 2 0 true; then
+    echo 'Instrumented serial validator accepted an incomplete exchange sample' >&2
+    return 1
+  fi
+  if check_serial_report "$complete" no_write 1 2 0; then
+    echo 'Uninstrumented serial validator accepted instrumented samples' >&2
+    return 1
+  fi
+}
+
 build_drivers() {
+  local -a clients=(tier4_projection_write)
+  local -a targets=(--bench tier4_projection_write)
   local owner
+  if [[ $verification_mode == qualification ]]; then
+    clients+=(tier4_projection_sustained)
+    targets+=(--bench tier4_projection_sustained)
+  fi
   rustup toolchain install > "$evidence/rustup.log" 2>&1
   rustc --version --verbose > "$evidence/rustc.txt"
-  cargo bench --locked -p cassie-e2e --bench tier4_projection_write --bench tier4_projection_sustained \
+  cargo bench --locked -p cassie-e2e "${targets[@]}" \
     --no-run --message-format=json-render-diagnostics \
     > "$evidence/build-clients.jsonl" 2> "$evidence/build-clients.log"
-  for owner in tier4_projection_write tier4_projection_sustained; do
+  for owner in "${clients[@]}"; do
     copy_driver "$owner" "$evidence/build-clients.jsonl" "$work/$owner"
   done
+  if [[ $verification_mode == exchange-timing ]]; then
+    sha256sum "$work/tier4_projection_write" > "$evidence/driver-sha256.txt"
+    return
+  fi
   cargo bench --locked -p cassie-e2e --bench tier4_projection_write \
     --features replay-benchmark-observation --no-run --message-format=json-render-diagnostics \
     > "$evidence/build-observer.jsonl" 2> "$evidence/build-observer.log"
@@ -141,7 +187,7 @@ run_driver() {
 }
 
 serial_arm() {
-  local block=$1 workload=$2 directory=$3 expected=0
+  local block=$1 workload=$2 directory=$3 expected=0 instrumented=false
   local resource="$run_id-$block-$workload"
   if [[ $workload == transaction ]]; then expected=1200; fi
   mkdir -p "$directory"/{live,reopened} || return 1
@@ -153,10 +199,14 @@ serial_arm() {
     "CASSIE_PROJECTION_BENCH_WORKLOAD=$workload" CASSIE_PROJECTION_BENCH_MODE=replayable
     CASSIE_PROJECTION_BENCH_SHAPE=unindexed CASSIE_PROJECTION_BENCH_SEED=0
   )
+  if [[ $verification_mode == exchange-timing ]]; then
+    settings+=(CASSIE_PROJECTION_BENCH_INSTRUMENT=yes)
+    instrumented=true
+  fi
   run_driver "$directory/live/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
     "$work/tier4_projection_write" || return 1
   local report="$directory/live/serial.jsonl"
-  check_serial_report "$report" "$workload" 200 1000 "$expected" || return 1
+  check_serial_report "$report" "$workload" 200 1000 "$expected" "$instrumented" || return 1
   stop_server "$directory/live" || return 1
   start_server "$resource-reopened" projection-benchmark "$directory/reopened" || return 1
   run_driver "$directory/reopened/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
@@ -258,10 +308,13 @@ prepare_evidence() {
 }
 
 run_serial_pairs() {
-  local block workload directory status=0
+  local block workload directory status=0 status_file="$evidence/latency-status.txt"
   local -a forward=(transaction no_write) reverse=(no_write transaction) order
+  if [[ $verification_mode == exchange-timing ]]; then
+    status_file="$evidence/exchange-timing-status.txt"
+  fi
   : > "$evidence/serial-summary.jsonl"
-  for block in 1 2 3; do
+  for block in "$@"; do
     if (( block % 2 )); then order=("${forward[@]}"); else order=("${reverse[@]}"); fi
     for workload in "${order[@]}"; do
       directory="$evidence/serial-$block-$workload"
@@ -280,20 +333,25 @@ run_serial_pairs() {
       no_write: map(select(.workload == "no_write")) | first})
   ' "$evidence/serial-summary.jsonl" > "$evidence/serial-pairs.json" || return 1
   if (( status != 0 )); then
-    printf 'incomplete_measurements\n' > "$evidence/latency-status.txt"
+    printf 'incomplete_measurements\n' > "$status_file"
     return 1
+  fi
+  if [[ $verification_mode == exchange-timing ]]; then
+    printf 'instrumented_write_and_no_write_verified\n' > "$status_file"
+    return
   fi
   if jq -e 'length == 3 and all(.[]; .write != null and .no_write != null and (.write.p50_ns | tonumber < 1000000))' \
     "$evidence/serial-pairs.json" > /dev/null; then
-    printf 'all_three_write_medians_below_1ms\n' > "$evidence/latency-status.txt"
+    printf 'all_three_write_medians_below_1ms\n' > "$status_file"
   else
-    printf 'write_median_target_missed\n' > "$evidence/latency-status.txt"
+    printf 'write_median_target_missed\n' > "$status_file"
     return 1
   fi
 }
 
 if [[ ${1:-} == --check-validator ]]; then
   check_serial_receipt_validator
+  should_require_five_exchanges_per_instrumented_sample
   echo 'Serial receipt validator fixtures passed'
   exit 0
 fi
@@ -301,7 +359,9 @@ fi
 evidence=${1:?expected workflow artifact directory}
 revision=${PROJECTION_SOURCE_REVISION:?}
 digest=${PROJECTION_IMAGE_DIGEST:?}
+verification_mode=${PROJECTION_VERIFICATION_MODE:-qualification}
 [[ $revision =~ ^[0-9a-f]{40}$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+[[ $verification_mode == qualification || $verification_mode == exchange-timing ]]
 image="ghcr.io/cntryl/cassie@$digest"
 run_id="cassie-projection-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 work=$(mktemp -d "${RUNNER_TEMP:?}/projection-work.XXXXXX")
@@ -312,11 +372,17 @@ client_version=$(awk '/^name = "tokio-postgres"$/ { getline; gsub(/"/, "", $3); 
 prepare_evidence
 build_drivers
 serial_source=$(driver_source "$work/tier4_projection_write")
+if [[ $verification_mode == exchange-timing ]]; then
+  printf '%s\n' BEGIN 'SET LOCAL' 'Payload insert or prepared echo' 'Checkpoint update or prepared echo' COMMIT \
+    > "$evidence/exchange-order.txt"
+  run_serial_pairs 1
+  exit 0
+fi
 sustained_source=$(driver_source "$work/tier4_projection_sustained")
 observer_source=$(driver_source "$work/projection-observer")
 
 outcome=0
-if ! run_serial_pairs; then outcome=1; fi
+if ! run_serial_pairs 1 2 3; then outcome=1; fi
 : > "$evidence/sustained-summary.jsonl"
 for clients in 1 4 16; do
   directory="$evidence/sustained-$clients"

@@ -14,8 +14,8 @@ import re
 import psycopg
 
 from . import perf
-from .docker import POSTGRES, POSTGRES_VERSION, Limits, build_cassie, docker, git
-from .plan_cache_qualification import metrics_reader, queries
+from .docker import POSTGRES, POSTGRES_VERSION, WORKER_OBSERVATION_LABEL, Limits, build_cassie, docker, git
+from .plan_cache_qualification import metrics_reader, queries, snapshot as plan_cache_snapshot
 from .workloads import rbac
 from .workloads.model import Query, Workload
 
@@ -28,6 +28,10 @@ OPERATIONS = {
     "join_failed": "blocking_join_failed_total",
     "elapsed_ms": "blocking_elapsed_ms_total",
 }
+WORKER_FIELDS = (
+    "workers", "workers_without_observation", "dispatch_to_start_elapsed_ns",
+    "operation_elapsed_ns", "cleanup_elapsed_ns",
+)
 FRONTEND = {
     "simple": ("query",),
     "prepared": ("bind", "describe", "execute", "sync"),
@@ -45,7 +49,7 @@ def error_identity(error: Exception) -> dict[str, str]:
     return details
 
 
-def snapshot(metrics: Callable[[], dict]) -> dict[str, dict[str, int]]:
+def snapshot(metrics: Callable[[], dict]) -> dict[str, dict]:
     raw = metrics()
     pgwire = raw.get("pgwire") if isinstance(raw, dict) else None
     if not isinstance(pgwire, dict):
@@ -58,6 +62,22 @@ def snapshot(metrics: Callable[[], dict]) -> dict[str, dict[str, int]]:
         if any(type(value) is not int or value < 0 for value in counters.values()):
             raise CounterFault(f"invalid pgwire counter in {field}")
         observed[field] = dict(counters)
+    if "worker_observations" in pgwire:
+        workers = pgwire["worker_observations"]
+        if not isinstance(workers, dict):
+            raise CounterFault("invalid pgwire worker observation map")
+        phases = {}
+        for label, counters in workers.items():
+            if not isinstance(counters, dict) or any(
+                type(counters.get(field)) is not int or counters[field] < 0 for field in WORKER_FIELDS
+            ):
+                raise CounterFault("missing or invalid pgwire worker phase counter")
+            phases[label] = {field: counters[field] for field in WORKER_FIELDS}
+        observed["worker_observations"] = phases
+        try:
+            observed["cache_observations"] = plan_cache_snapshot(lambda: raw)
+        except RuntimeError as error:
+            raise CounterFault("missing or invalid plan cache observations") from error
     return observed
 
 
@@ -75,10 +95,33 @@ def counter_delta(before: dict, after: dict) -> dict:
         label: {name: deltas[field].get(label, 0) for name, field in OPERATIONS.items()}
         for label in sorted(labels)
     }
-    return {
+    result = {
         "frontend_messages": {name: count for name, count in deltas["messages_total"].items() if count},
         "operations": {label: values for label, values in operations.items() if any(values.values())},
     }
+    if ("worker_observations" in before) != ("worker_observations" in after):
+        raise CounterFault("worker observations changed availability")
+    if "worker_observations" in before:
+        first, last = before["worker_observations"], after["worker_observations"]
+        phases = {}
+        for label in sorted(first.keys() | last.keys()):
+            changes = {field: last.get(label, {}).get(field, 0) - first.get(label, {}).get(field, 0)
+                       for field in WORKER_FIELDS}
+            if any(value < 0 for value in changes.values()):
+                raise CounterFault("pgwire worker phase counter regressed")
+            if any(changes.values()):
+                phases[label] = changes
+        result["worker_observations"] = phases
+        old_cache, new_cache = before["cache_observations"], after["cache_observations"]
+        entries = "plan_cache.entries"
+        cache_counters = {key: new_cache[key] - previous for key, previous in old_cache.items() if key != entries}
+        if any(delta < 0 for delta in cache_counters.values()):
+            raise CounterFault("pgwire plan cache counter regressed")
+        result["cache_observations"] = {
+            "counters": cache_counters,
+            "plan_cache_entries": {"before": old_cache[entries], "after": new_cache[entries]},
+        }
+    return result
 
 
 def validate_counters(pgwire: dict, protocol: str, pairs: int) -> None:
@@ -98,6 +141,15 @@ def validate_counters(pgwire: dict, protocol: str, pairs: int) -> None:
             raise CounterFault("pgwire started and completed counts disagree")
         if label not in pgwire["after"][OPERATIONS["elapsed_ms"]]:
             raise CounterFault("missing elapsed-ms counter for an observed pgwire operation")
+    if "worker_observations" in delta:
+        phases = delta["worker_observations"]
+        operations = delta["operations"]
+        for label in phases.keys() | operations.keys():
+            observed = phases.get(label, {})
+            if observed.get("workers", 0) != operations.get(label, {}).get("completed", 0):
+                raise CounterFault("pgwire worker observation count disagrees with completed operations")
+            if observed.get("workers_without_observation", 0):
+                raise CounterFault("pgwire completed a worker without phase observations")
 
 
 def measure_batch(cursors: dict, query: Query, protocol: str, order: tuple[str, str],
@@ -150,7 +202,8 @@ def image_identity(reference: str) -> dict:
     labels = details["Config"].get("Labels") or {}
     return {"reference": reference, "id": details["Id"], "digests": details.get("RepoDigests"),
             "architecture": details["Architecture"], "os": details["Os"],
-            "revision": labels.get("org.opencontainers.image.revision")}
+            "revision": labels.get("org.opencontainers.image.revision"),
+            "worker_observations": labels.get(WORKER_OBSERVATION_LABEL) == "true"}
 
 
 def run_trial(image: str, profile: Limits, servers: Callable, workload: Workload, selected: tuple[Query, ...],
@@ -200,6 +253,7 @@ def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> 
             "resolution": "each blocking operation contributes whole elapsed milliseconds rounded down",
             "interpretation": "cumulative operation spans can overlap; zero elapsed does not imply zero work; no phase quantiles",
             "activity_check": "a completed operation before measurement confirms recorder activity; measured labels may change",
+            "worker_phases": "feature-enabled diagnostic builds record separate dispatch, body and cleanup sums in nanoseconds",
         },
     }
     output.mkdir(parents=True, exist_ok=True)
@@ -208,7 +262,7 @@ def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> 
     try:
         report.update(revision=git("rev-parse", "HEAD"), tree=git("rev-parse", "HEAD^{tree}"))
         setup_stage = "select_cassie_image"
-        image = image or build_cassie()
+        image = image or build_cassie(observe_pgwire_workers=True)
         setup_stage = "pull_postgres_image"
         docker("pull", POSTGRES, timeout=600)
         setup_stage = "inspect_images"
@@ -227,7 +281,13 @@ def run(image: str | None, output: Path, profile: Limits, servers: Callable) -> 
             else:
                 if (len(trial["batches"]) == len(selected) * len(FRONTEND)
                         and all(batch["status"] == "complete" for batch in trial["batches"])):
-                    trial["status"] = "complete"
+                    if cassie["worker_observations"] and any(
+                        "worker_observations" not in batch["cassie_pgwire"]["delta"] for batch in trial["batches"]
+                    ):
+                        trial["setup_or_transport_error"] = {"type": "CounterFault",
+                                                             "message": "diagnostic image did not expose worker phases"}
+                    else:
+                        trial["status"] = "complete"
             setup_stage = "write_trial_receipt"
             path.write_text(json.dumps(report, indent=2) + "\n")
         if all(trial["status"] == "complete" for trial in report["trials"]):

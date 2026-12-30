@@ -97,10 +97,11 @@ jobs:
           } >> "$PARITY_OUTPUT/provenance.txt"
 
           args=(--output "$PARITY_OUTPUT")
+          image="cassie-parity:$GITHUB_SHA"
           if [[ "$PARITY_RBAC_PHASES" == true ]]; then
             args+=(--rbac-phases)
+            image="cassie-parity-observed:$GITHUB_SHA"
           fi
-          image="cassie-parity:$GITHUB_SHA"
           if [[ -n "$CASSIE_IMAGE_DIGEST" ]]; then
             if [[ ! "$CASSIE_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo 'Expected a sha256 digest for a published Cassie image.' >&2

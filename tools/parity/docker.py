@@ -6,9 +6,11 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import subprocess
+from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 
 from psycopg import ClientCursor, Connection, OperationalError
@@ -17,6 +19,8 @@ POSTGRES = "postgres@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a
 POSTGRES_VERSION = "19.0"
 USER = "root"  # Same role name on both servers.
 LOOPBACK = "127.0.0.1"
+WORKER_OBSERVATION_FEATURE = "replay-benchmark-observation"
+WORKER_OBSERVATION_LABEL = "io.cntryl.cassie.pgwire-worker-observations"
 
 
 @dataclass(frozen=True)
@@ -54,14 +58,26 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def build_cassie() -> str:
+def build_cassie(*, observe_pgwire_workers: bool = False) -> str:
     """Build the Cassie image from the clean, checked-out commit."""
     if git("status", "--porcelain"):
         raise RuntimeError("commit or stash changes first; the image must match HEAD")
     revision = git("rev-parse", "HEAD")
-    image = f"cassie-parity:{revision}"
-    docker("build", "--label", f"org.opencontainers.image.revision={revision}", "-t", image, ".",
-           timeout=3600)
+    repository = "cassie-parity-observed" if observe_pgwire_workers else "cassie-parity"
+    image = f"{repository}:{revision}"
+    args = ("--label", f"org.opencontainers.image.revision={revision}", "-t", image)
+    if observe_pgwire_workers:
+        recipe = Path("Dockerfile").read_text(encoding="utf-8")
+        build = "cargo build --release --locked --bin cassie"
+        if recipe.count(build) != 1:
+            raise RuntimeError("expected one Cassie release build in Dockerfile")
+        with NamedTemporaryFile(mode="w", encoding="utf-8") as diagnostic_recipe:
+            diagnostic_recipe.write(recipe.replace(build, f"{build} --features {WORKER_OBSERVATION_FEATURE}"))
+            diagnostic_recipe.flush()
+            docker("build", "--file", diagnostic_recipe.name,
+                   "--label", f"{WORKER_OBSERVATION_LABEL}=true", *args, ".", timeout=3600)
+    else:
+        docker("build", *args, ".", timeout=3600)
     return image
 
 

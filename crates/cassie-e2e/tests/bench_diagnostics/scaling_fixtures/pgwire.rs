@@ -51,7 +51,7 @@ fn product_projection_rows(cassie: &Cassie, reader: &CassieSession) -> Vec<Vec<V
 
 /// Refs #1350.
 #[test]
-fn should_publish_the_product_row_and_checkpoint_before_acknowledgement() {
+fn should_publish_the_product_event_before_acknowledgement() {
     // Arrange
     let (cassie, reader, writer) = product_projection_fixture();
 

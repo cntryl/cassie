@@ -170,7 +170,13 @@ fn lock_stale_owner(path: &Path, id: &str, now: SystemTime) -> Option<File> {
 mod tests {
     use super::{sweep_stale, FixtureRun, IsolatedDataDir, OWNER_MARKER, RUN_PREFIX, STALE_AFTER};
     use std::fs::{self, FileTimes};
+    use std::path::Path;
     use std::time::{Duration, SystemTime};
+
+    fn observe_sweep(namespace: &Path, now: SystemTime, _watched: &Path) -> impl std::fmt::Debug {
+        sweep_stale(namespace, now);
+        "watched run not observed"
+    }
 
     #[cfg(unix)]
     #[test]
@@ -225,6 +231,36 @@ mod tests {
             contender.try_lock()
         );
         drop(duplicate);
+    }
+
+    /// Refs #2688
+    #[test]
+    fn should_report_the_marker_content_guard_from_the_sweep() {
+        // Arrange
+        let namespace = IsolatedDataDir::new("sweep-marker-content");
+        fs::create_dir(namespace.path()).expect("create sweep namespace");
+        let run = FixtureRun::create(namespace.path()).expect("owned run");
+        let path = run.path.clone();
+        let marker = path.join(OWNER_MARKER);
+        fs::write(&marker, b"invalid owner").expect("replace marker contents");
+        let now = SystemTime::now();
+        run.owner
+            .set_times(FileTimes::new().set_modified(now - STALE_AFTER - Duration::from_mins(1)))
+            .expect("age owner marker");
+        drop(run);
+
+        // Act
+        let observation = observe_sweep(namespace.path(), now, &path);
+
+        // Assert
+        assert!(
+            path.is_dir(),
+            "preserve the directory with a mismatched marker"
+        );
+        assert!(
+            format!("{observation:?}").contains("MarkerContentsMismatch"),
+            "sweep must report the original marker content guard: {observation:?}"
+        );
     }
 
     #[test]

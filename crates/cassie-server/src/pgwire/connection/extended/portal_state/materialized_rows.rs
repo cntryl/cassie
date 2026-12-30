@@ -1,8 +1,7 @@
 use std::mem::size_of;
 
-use cassie_core::request::accounted::allocation::try_reserve_vec;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::owned::grow_vec;
+use cassie_runtime::memory::owned::{grow_vec, try_reserve_vec};
 use cassie_runtime::QueryResult;
 
 pub(super) const MAX_CACHED_BYTES: usize = 64 * 1024;
@@ -23,11 +22,12 @@ impl MaterializedRows {
         if !(2..=max_rows).contains(&rows) {
             return None;
         }
-        let (row_ends, memory) = try_reserve_vec(rows, result.admission()).ok()?;
+        let admission = QueryMemoryReservation::from_core(result.admission().try_sibling(0).ok()?);
+        let (row_ends, memory) = try_reserve_vec(rows, &admission).ok()?;
         Some(Self {
             bytes: Vec::new(),
             row_ends,
-            memory: QueryMemoryReservation::from_core(memory),
+            memory,
         })
     }
 

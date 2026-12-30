@@ -25,6 +25,9 @@ mod replay_index_metadata;
 mod replay_mode;
 #[path = "bench_diagnostics/replay_read_ownership.rs"]
 mod replay_read_ownership;
+#[cfg(feature = "request-memory-test-hooks")]
+#[path = "bench_diagnostics/request_memory_atomic_work.rs"]
+mod request_memory_atomic_work;
 #[path = "bench_diagnostics/scaling_fixtures.rs"]
 mod scaling_fixtures;
 use scaling_fixtures::workloads;

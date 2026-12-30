@@ -11,6 +11,7 @@ workspace = true
 
 [features]
 replay-benchmark-observation = ["cassie/replay-benchmark-observation"]
+request-memory-test-hooks = ["cassie-core/request-memory-test-hooks"]
 
 [[bench]]
 name = "tier4_pgwire_fixture_profile"

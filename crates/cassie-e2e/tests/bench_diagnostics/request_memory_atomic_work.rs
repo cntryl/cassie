@@ -1,4 +1,4 @@
-//! Hosted #2098 baseline for one checked, materialized RowStore read.
+//! Hosted #2098 baseline for one checked, materialized `RowStore` read.
 
 use std::io::{self, Write as _};
 use std::num::NonZeroUsize;

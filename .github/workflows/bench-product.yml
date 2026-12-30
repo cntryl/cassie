@@ -5,24 +5,39 @@ on:
   workflow_dispatch:
     inputs:
       metric:
-        description: Run all product owners, the five non-vector owners, one vector shard, or time-series alone
+        description: Run existing product owners or choose the generated-corpus vector comparison
         type: choice
         default: all
-        options: [all, non-vector, vector, time-series]
+        options: [all, non-vector, vector, time-series, vector-generated]
       profile:
-        description: Smoke uses deterministic small fixtures; full uses pinned inputs
+        description: Smoke uses small fixtures or 25 queries per generated split; full uses all selected inputs
         type: choice
         default: full
         options: [smoke, full]
       vector_configuration:
-        description: One registered vector configuration for this vector shard
+        description: One registered configuration for the archive-backed vector shard
         type: choice
         default: exact
         options: [exact, hnsw-1, hnsw-2, ivfflat-1, ivfflat-2]
       vector_query_range:
-        description: Half-open range within each 1,000-ID split, such as 0..250
+        description: Archive-backed half-open range in each 1,000-ID split, such as 0..250
         type: string
         default: "0..250"
+      generated_model:
+        description: Model for vector-generated
+        type: choice
+        default: bge-base
+        options: [bge-base, bge-small]
+      generated_set:
+        description: Corpus size for vector-generated
+        type: choice
+        default: 10k
+        options: [10k, 100k]
+      generated_distance:
+        description: SQL distance metric for vector-generated
+        type: choice
+        default: cosine
+        options: [cosine, l2]
 
 permissions:
   contents: read
@@ -106,5 +121,204 @@ jobs:
           path: |
             target/product/
             Cargo.lock
+          if-no-files-found: warn
+          retention-days: 90
+
+  product-vector-generated:
+    if: github.ref == 'refs/heads/main' && inputs.metric == 'vector-generated'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-amd64-disk
+      GENERATED_MODEL: ${{ inputs.generated_model }}
+      GENERATED_SET: ${{ inputs.generated_set }}
+      GENERATED_DISTANCE: ${{ inputs.generated_distance }}
+      EMBEDDING_MANIFEST: crates/cassie-e2e/tests/corpus/embeddings/manifest.json
+      OMP_NUM_THREADS: '4'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      GENERATED_IDENTITY_CHECK: |
+        def id_files: .files | map(select(.name | endswith(".ids.txt"))) | sort_by(.name);
+        length == 2
+          and ((.[0] | del(.files)) == (.[1] | del(.files)))
+          and ((.[0] | id_files) == (.[1] | id_files))
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify identity guard and record dispatch
+        id: prepare
+        run: |
+          # Arrange
+          pinned='{"model":"pinned","files":[{"name":"docs.ids.txt","sha256":"ids"},{"name":"docs.f32","sha256":"archive"}]}'
+          changed_vectors='{"model":"pinned","files":[{"name":"docs.ids.txt","sha256":"ids"},{"name":"docs.f32","sha256":"generated"}]}'
+          changed_recipe='{"model":"other","files":[{"name":"docs.ids.txt","sha256":"ids"}]}'
+          changed_ids='{"model":"pinned","files":[{"name":"docs.ids.txt","sha256":"other"}]}'
+
+          # Act / Assert
+          printf '%s\n' "$pinned" "$changed_vectors" | jq -es "$GENERATED_IDENTITY_CHECK" >/dev/null
+          for changed in "$changed_recipe" "$changed_ids"; do
+            if printf '%s\n' "$pinned" "$changed" | jq -es "$GENERATED_IDENTITY_CHECK" >/dev/null; then
+              echo '::error::Generated corpus identity check accepted a changed pin'
+              exit 1
+            fi
+          done
+
+          test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$GENERATED_MODEL/$GENERATED_SET/$GENERATED_DISTANCE" in
+            bge-base/10k/cosine|bge-base/10k/l2|bge-base/100k/cosine|bge-base/100k/l2|\
+            bge-small/10k/cosine|bge-small/10k/l2|bge-small/100k/cosine|bge-small/100k/l2) ;;
+            *) echo '::error::Unsupported generated corpus selection'; exit 1 ;;
+          esac
+          case "$CASSIE_BENCH_PRODUCT_PROFILE" in
+            smoke) coverage=bounded_diagnostic; queries=25 ;;
+            full) coverage=full_selected_corpus_splits; queries=1000 ;;
+            *) echo '::error::Unsupported generated corpus profile'; exit 1 ;;
+          esac
+          scratch="$RUNNER_TEMP/vector-generated-private"
+          evidence="$RUNNER_TEMP/vector-generated-evidence"
+          mkdir "$scratch" "$evidence"
+          cp "$EMBEDDING_MANIFEST" "$scratch/pinned-manifest.json"
+          echo "queries=$queries" >> "$GITHUB_OUTPUT"
+          sha256sum "$EMBEDDING_MANIFEST" tools/embeddings/generate.py tools/embeddings/requirements.txt > "$evidence/recipe.sha256"
+          lscpu --json > "$evidence/cpu.json"
+          jq -n --arg source "$GITHUB_SHA" --arg run "$CASSIE_BENCH_RUN_ID" \
+            --arg platform "$RUNNER_OS/$RUNNER_ARCH" --arg image "${ImageVersion:-unknown}" \
+            --arg deployment "$CASSIE_BENCH_DEPLOYMENT_PROFILE_ID" \
+            --arg model "$GENERATED_MODEL" --arg set "$GENERATED_SET" --arg metric "$GENERATED_DISTANCE" \
+            --arg profile "$CASSIE_BENCH_PRODUCT_PROFILE" --arg coverage "$coverage" \
+            --argjson queries "$queries" --argjson threads "$OMP_NUM_THREADS" \
+            '{issue:1365, source:$source, run:$run, platform:$platform, image:$image, deployment:$deployment, model:$model,
+              set:$set, metric:$metric, profile:$profile, coverage:$coverage, queries_per_split:$queries,
+              generation_threads:$threads, input_origin:"generated on this runner"}' > "$evidence/run.json"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install pinned CPU generation dependencies
+        id: dependencies
+        timeout-minutes: 12
+        run: |
+          scratch="$RUNNER_TEMP/vector-generated-private"
+          python -m venv "$scratch/venv"
+          python_bin="$scratch/venv/bin/python"
+          torch_pin=$(sed -n 's/^torch==//p' tools/embeddings/requirements.txt)
+          if {
+            "$python_bin" -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==${torch_pin}+cpu" &&
+            "$python_bin" -m pip install --no-cache-dir -r tools/embeddings/requirements.txt &&
+            "$python_bin" -m pip check
+          } > "$scratch/dependencies.log" 2>&1; then
+            "$python_bin" --version > "$RUNNER_TEMP/vector-generated-evidence/python-version.txt"
+            "$python_bin" -m pip list --format=json > "$RUNNER_TEMP/vector-generated-evidence/python-packages.json"
+          else
+            code=$?
+            echo "::error::Pinned generation dependency installation exited $code"
+            exit "$code"
+          fi
+      - name: Generate the selected corpus once
+        id: generate
+        timeout-minutes: 160
+        run: |
+          scratch="$RUNNER_TEMP/vector-generated-private"
+          evidence="$RUNNER_TEMP/vector-generated-evidence"
+          export HF_HOME="$scratch/hf"
+          if "$scratch/venv/bin/python" tools/embeddings/generate.py \
+            --models "$GENERATED_MODEL" --sets "$GENERATED_SET" \
+            --device cpu --threads "$OMP_NUM_THREADS" --update-manifest \
+            > "$scratch/generation.log" 2>&1; then
+            echo 'Pinned CPU generation completed'
+          else
+            code=$?
+            echo "::error::Pinned CPU generation exited $code"
+            exit "$code"
+          fi
+          if ! jq -es "$GENERATED_IDENTITY_CHECK" "$scratch/pinned-manifest.json" "$EMBEDDING_MANIFEST" >/dev/null; then
+            echo '::error::Generation changed the pinned recipe, splits or ID checksums'
+            exit 1
+          fi
+          jq -e --arg model "$GENERATED_MODEL" --arg set "$GENERATED_SET" '
+            . as $manifest
+            | (.models[] | select(.key == $model)) as $chosen
+            | (.sets[] | select(.name == $set)) as $size
+            | .corpus.name as $corpus
+            | "\($corpus)-\($chosen.file_stem)-\($set).f32" as $documents
+            | "\($corpus)-\($chosen.file_stem)-queries.f32" as $queries
+            | [$documents, $queries, "\($corpus)-\($set).ids.txt", "\($corpus)-queries.ids.txt"] as $names
+            | [.files[] | select(.name as $name | $names | index($name))] as $files
+            | select(($files | map(.name) | sort) == ($names | sort))
+            | {corpus:$manifest.corpus.source, model:$chosen, set:$size, files:$files,
+               documents_sha256:($files[] | select(.name == $documents) | .sha256),
+               queries_sha256:($files[] | select(.name == $queries) | .sha256)}
+          ' "$EMBEDDING_MANIFEST" > "$evidence/generated-inputs.json"
+          sha256sum "$EMBEDDING_MANIFEST" > "$evidence/generated-manifest.sha256"
+      - run: rustup toolchain install
+      - name: Measure exact and both settings of each ANN index
+        id: benchmark
+        timeout-minutes: 170
+        env:
+          QUERIES_PER_SPLIT: ${{ steps.prepare.outputs.queries }}
+          CASSIE_BENCH_EMBEDDING_WORKLOADS: '1'
+          CASSIE_BENCH_EMBEDDING_TUNING_POINTS: '2'
+          CASSIE_BENCH_EMBEDDING_ALGORITHMS: exact,hnsw,ivfflat
+          CASSIE_BENCH_EMBEDDING_MODELS: ${{ inputs.generated_model }}
+          CASSIE_BENCH_EMBEDDING_SETS: ${{ inputs.generated_set }}
+          CASSIE_BENCH_EMBEDDING_METRICS: ${{ inputs.generated_distance }}
+        run: |
+          scratch="$RUNNER_TEMP/vector-generated-private"
+          evidence="$RUNNER_TEMP/vector-generated-evidence"
+          export CASSIE_BENCH_EMBEDDINGS_DIR="$GITHUB_WORKSPACE/target/embeddings"
+          # Use the existing comparison runner with all five points on these bytes.
+          unset CASSIE_BENCH_PRODUCT_PROFILE CASSIE_BENCH_EMBEDDING_QUERY_LIMIT
+          rustc -Vv > "$evidence/rust-toolchain.txt"
+          if [[ "$QUERIES_PER_SPLIT" == 25 ]]; then
+            export CASSIE_BENCH_EMBEDDING_QUERY_LIMIT=25
+          fi
+          if cargo bench --locked -p cassie-e2e --bench tier5_embedding_workloads > "$scratch/benchmark.log" 2>&1; then
+            echo 'All selected configurations finished'
+          else
+            code=$?
+            echo "::error::Embedding benchmark exited $code"
+            exit "$code"
+          fi
+          shopt -s nullglob
+          reports=("$CASSIE_BENCH_EMBEDDINGS_DIR"/results/*.json)
+          test "${#reports[@]}" -eq 1
+          cp "${reports[0]}" "$evidence/measurements.json"
+          jq -e --slurpfile inputs "$evidence/generated-inputs.json" --slurpfile manifest "$EMBEDDING_MANIFEST" \
+            --arg metric "$GENERATED_DISTANCE" --argjson queries "$QUERIES_PER_SPLIT" '
+            .documents_sha256 == $inputs[0].documents_sha256
+            and .queries_sha256 == $inputs[0].queries_sha256
+            and .model == $inputs[0].model.key and .set == $inputs[0].set.name
+            and ([.rows[].metric] | unique) == [$metric]
+            and ([.rows[] | [.algorithm, .tuning_point]] | unique | group_by(.[0])
+              | map([.[0][0], length])) == [["exact",1],["hnsw",2],["ivfflat",2]]
+            and (.rows | group_by([.algorithm,.tuning_point,.filter,.split])
+              | length == 40 and all(.[];
+                .[0] as $cell
+                | ($cell.filter | IN("unfiltered", "t1", "t10", "t50"))
+                  and ($cell.split | IN("tuning", "held_out"))
+                  and ([.[].per_query[].query_id] | sort) == ($manifest[0].queries[$cell.split].ids[:$queries] | sort)))
+          ' "$evidence/measurements.json" >/dev/null
+      - name: Record generated corpus stage outcomes
+        if: always()
+        env:
+          PREPARE: ${{ steps.prepare.outcome }}
+          DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          GENERATION: ${{ steps.generate.outcome }}
+          BENCHMARK: ${{ steps.benchmark.outcome }}
+        run: |
+          evidence="$RUNNER_TEMP/vector-generated-evidence"
+          mkdir -p "$evidence"
+          jq -n --arg source "$GITHUB_SHA" --arg prepare "$PREPARE" --arg dependencies "$DEPENDENCIES" \
+            --arg generation "$GENERATION" --arg benchmark "$BENCHMARK" \
+            '{source:$source, prepare:$prepare, dependencies:$dependencies, generation:$generation, benchmark:$benchmark}' \
+            > "$evidence/status.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-product-vector-generated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vector-generated-evidence/
           if-no-files-found: warn
           retention-days: 90

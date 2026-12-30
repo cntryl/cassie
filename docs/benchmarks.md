@@ -62,7 +62,7 @@ counts, and final errors. A failed case returns a nonzero exit status.
 python3 tools/database_schema_setup.py --image "$CASSIE_IMAGE"
 ```
 
-GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
+The timed workflows use `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
 `rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) runs only when it is
 started manually. It checks the shared registry once, then compiles three groups
 one after the other on ARM64 and runs each group's registered timed and product
@@ -108,16 +108,30 @@ The registry classifies `relevance_cranfield`, `tier3_application_queries`,
 The smoke workflow compiles those targets and the measurement workflows
 leave them for direct Cargo runs.
 
-The product workflow is manually dispatched from `main` on the same Linux
-arm64 runner. It runs non-vector owners serially. A vector run selects one of
+The product workflow is manually dispatched from `main`. The existing product
+owners run on Linux ARM64, with non-vector owners running serially. A `vector`
+dispatch selects one of
 `exact`, `hnsw-1`, `hnsw-2`, `ivfflat-1`, or `ivfflat-2` and one half-open
 query-ID range such as `0..250`; repeat the dispatch for other ranges and
 configurations. Full vector runs require the private
 `CASSIE_BENCH_VECTOR_INPUT_URL` HTTPS archive and verify pinned input hashes in
 the benchmark owner. Corpus inputs and the downloaded archive are never
 uploaded as workflow artifacts; only product results are retained. Missing
-private input blocks hosted full vector measurement without affecting other
-product or timed runs.
+private input blocks the archive-backed full vector mode.
+
+Choose `metric=vector-generated` to generate and compare one corpus on a standard
+Linux x86-64 runner using the pinned Python 3.12 recipe. Select `generated_model`
+(`bge-base` or `bge-small`), `generated_set` (`10k` or `100k`), and
+`generated_distance` (`cosine` or `l2`). The same generated files feed exact
+search and both settings of HNSW and IVFFlat across the registered filters. A
+`smoke` run measures the first 25 queries per committed split. A `full` run uses
+each complete 1,000-query split for the selected corpus and metric. The
+archive-mode configuration and range inputs apply only to the archive runner.
+The artifact holds per-query measurement JSON, file checksums and runner
+metadata. Generation stays opt-in and uses public sources. The full matrix, 0.90
+recall@20 floor and paired p95 improvement beyond measured noise remain
+qualification requirements.
+[Embedding recipe](../tools/embeddings/README.md) · [Vector qualification](vector-metric-qualification.md)
 
 ### Frequent-term ranked search
 

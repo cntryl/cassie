@@ -1,11 +1,12 @@
 # Embedding workload generation (#1365)
 
-Workstation-only machinery that produces real semantic embeddings for the opt-in
-`tier5_embedding_workloads` benchmark. Nothing here runs in CI or `cargo test`. No corpus
-text and no vectors are committed or redistributed: the committed
+This recipe produces real semantic embeddings for the opt-in
+`tier5_embedding_workloads` benchmark. It runs on workstations and in the explicit
+`vector-generated` mode of Bench Product. The committed
 [`crates/cassie-e2e/tests/corpus/embeddings/manifest.json`](../../crates/cassie-e2e/tests/corpus/embeddings/manifest.json) holds
-the recipe, pins, query splits and checksums, and every contributor regenerates the files
-under `target/embeddings/` (git-ignored).
+the recipe, pins, query splits and checksums. Each run regenerates the files
+under the ignored `target/embeddings/` directory. Corpus text and generated
+vectors stay in that run's storage.
 
 ## Sources
 
@@ -58,10 +59,21 @@ minutes for the 100k set. Downloads are about 1 GB of parquet plus two model che
 (under `target/embeddings/cache/`). Output: 15 MB (10k, 384d), 31 MB (10k, 768d), 154 MB
 (100k, 384d), 307 MB (100k, 768d), plus small id files.
 
-Generation prints the SHA-256 of every output. `--update-manifest` writes them into the
-manifest; commit the manifest change. A different CPU or library version can change the
-last bits, so the checksums identify the exact run; regenerate and re-record them if the
-loader reports a mismatch.
+Generation prints the SHA-256 of every output. `--update-manifest` writes the
+checksums to the manifest. A different CPU or library version can change the
+last bits, so the checksums identify the exact input bytes for that run.
+
+For hosted generation, choose `vector-generated` in **Bench Product** on
+`main`. The standard Linux x86-64 runner uses Python 3.12 and the pinned CPU
+requirements. It generates one selected model and set once, then verifies the
+recipe and query splits with `.files` excluded from the comparison. It also
+matches the document and query ID file checksums to the committed pins. The
+checkout's temporary manifest supplies the generated vector checksums to the
+benchmark loader. Each algorithm and tuning point uses those same bytes.
+The artifact retains checksums, run metadata and raw measurement JSON with
+committed query IDs. Downloaded files, generated vectors, ID lists, caches
+and command logs stay in the disposable runner. See [Bench Product](../../docs/benchmarks.md#running-registered-benchmarks)
+for the dispatch inputs and scope of each profile.
 
 ## Running the benchmark
 

@@ -1,7 +1,8 @@
 from decimal import Decimal
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from tools.parity import rbac_phases
 from tools.parity.perf import assess, difference, geomean, percentiles, timed, trial
 from tools.parity.workloads.model import Query, Workload
 
@@ -117,6 +118,85 @@ class PerfTests(unittest.TestCase):
         self.assertIsNone(numeric_sum)
         self.assertEqual(text_value, "row 1, column 2: expected 250, got '250'")
         self.assertEqual(missing_row, "expected 1 rows, got 0")
+
+
+class RbacPhaseTests(unittest.TestCase):
+    @staticmethod
+    def counters(messages, binds):
+        return {"pgwire": {
+            "messages_total": messages,
+            "blocking_started_total": {"pgwire_bind_plan": binds},
+            "blocking_completed_total": {"pgwire_bind_plan": binds},
+            "blocking_error_total": {},
+            "blocking_join_failed_total": {},
+            "blocking_elapsed_ms_total": {"pgwire_bind_plan": 0},
+        }}
+
+    def test_should_bracket_checked_warmed_pairs_and_preserve_zero_whole_ms_counters(self):
+        # Arrange
+        log = []
+        order = ("postgres", "cassie")
+        cursors = {engine: FakeCursor(log, engine, "prepared") for engine in order}
+        query = Query("q", "SELECT 1", ((1,),))
+        before = self.counters({"parse": 1, "bind": 1, "describe": 1, "execute": 1, "sync": 2}, 1)
+        after = self.counters({"parse": 1, "bind": 3, "describe": 3, "execute": 3, "sync": 4}, 3)
+        snapshots = iter((before, after))
+
+        def metrics():
+            log.append("metrics")
+            return next(snapshots)
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 1):
+            result = rbac_phases.measure_batch(cursors, query, "prepared", order, metrics, 2)
+
+        # Assert
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual([index for index, call in enumerate(log) if call == "metrics"], [2, 7])
+        self.assertEqual([item["engine_order"] for item in result["pairs"]], [order, order[::-1]])
+        self.assertTrue(all(item[2] == {"prepare": True} for item in log if item != "metrics"))
+        delta = result["cassie_pgwire"]["delta"]
+        self.assertEqual(delta["frontend_messages"],
+                         {"bind": 2, "describe": 2, "execute": 2, "sync": 2})
+        self.assertEqual(delta["operations"]["pgwire_bind_plan"],
+                         {"started": 2, "completed": 2, "errors": 0, "join_failed": 0, "elapsed_ms": 0})
+
+    def test_should_distinguish_a_prepared_reparse_from_an_exact_answer_mismatch(self):
+        # Arrange
+        order = ("postgres", "cassie")
+        query = Query("q", "SELECT 1", ((1,),))
+        before = self.counters({}, 0)
+        reparse = self.counters({"parse": 1, "bind": 1, "describe": 1, "execute": 1, "sync": 1}, 1)
+        cursors = {engine: FakeCursor([], engine, "prepared") for engine in order}
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 0):
+            unexpected_parse = rbac_phases.measure_batch(
+                cursors, query, "prepared", order, Mock(side_effect=[before, reparse]), 1,
+            )
+            with patch.object(cursors["cassie"], "fetchall", return_value=[(2,)]):
+                wrong_answer = rbac_phases.measure_batch(
+                    cursors, query, "prepared", order, Mock(return_value=before), 1,
+                )
+
+        # Assert
+        self.assertEqual(unexpected_parse["status"], "diagnostic_error")
+        self.assertEqual(unexpected_parse["cassie_pgwire"]["delta"]["frontend_messages"]["parse"], 1)
+        self.assertEqual(wrong_answer["status"], "answer_mismatch")
+        self.assertEqual(wrong_answer["engine"], "cassie")
+        self.assertIn("expected 1, got 2", wrong_answer["error"]["message"])
+        self.assertEqual(set(wrong_answer["pairs"][0]["ms"]), {"postgres"})
+
+    def test_should_reject_missing_counter_maps_and_decreasing_counters(self):
+        # Arrange
+        before = rbac_phases.snapshot(lambda: self.counters({"query": 5}, 2))
+        after = rbac_phases.snapshot(lambda: self.counters({"query": 6}, 1))
+
+        # Act / Assert
+        with self.assertRaisesRegex(RuntimeError, "missing pgwire counter map"):
+            rbac_phases.snapshot(lambda: {"pgwire": {"messages_total": {}}})
+        with self.assertRaisesRegex(RuntimeError, "pgwire counter regressed"):
+            rbac_phases.counter_delta(before, after)
 
 
 if __name__ == "__main__":

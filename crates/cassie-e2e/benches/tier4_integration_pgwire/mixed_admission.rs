@@ -16,6 +16,9 @@ use tokio_postgres::{Client, SimpleQueryMessage};
 use super::workloads::pgwire_listener::{PgwireClientConfig, PgwireListener};
 use super::{performance_benchmarks, stress, workloads, FIXTURE_ROWS};
 
+#[path = "mixed_admission/observed.rs"]
+mod observed;
+
 const WORKLOAD: &str = "mixed_admission";
 const SCALE: &str = "10k-mixed";
 const RECEIPT_FILE: &str = "tier4-integration-pgwire-mixed-admission.json";
@@ -155,7 +158,7 @@ pub(super) fn measure(runner: &mut stress::CassieStressRunner, case: stress::Str
         },
         "arms": client_receipts,
     });
-    write_receipt(&receipt);
+    write_receipt(RECEIPT_FILE, &receipt);
 
     let evidence_cassie = Arc::clone(&fixture.cassie);
     let case = case
@@ -168,6 +171,9 @@ pub(super) fn measure(runner: &mut stress::CassieStressRunner, case: stress::Str
         runtime.block_on(run_arm(&clients));
         1_u64
     });
+    if observed::manual_full() {
+        runtime.block_on(observed::run(&fixture.cassie, &clients));
+    }
     runtime.block_on(async {
         for (client, connection) in clients {
             drop(client);
@@ -289,10 +295,10 @@ fn boundary(cassie: &Cassie) -> serde_json::Value {
     })
 }
 
-fn write_receipt(receipt: &serde_json::Value) {
+fn write_receipt(filename: &str, receipt: &serde_json::Value) {
     let directory = std::env::var_os("STRESS_OUTPUT_DIR")
         .map_or_else(|| PathBuf::from("target/stress"), PathBuf::from);
     std::fs::create_dir_all(&directory).expect("create mixed admission receipt directory");
     let bytes = serde_json::to_vec_pretty(receipt).expect("encode mixed admission receipt");
-    std::fs::write(directory.join(RECEIPT_FILE), bytes).expect("write mixed admission receipt");
+    std::fs::write(directory.join(filename), bytes).expect("write mixed admission receipt");
 }

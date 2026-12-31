@@ -1,3 +1,6 @@
+#[cfg(feature = "transport-test-hooks")]
+use super::pgwire_admission_probe::{measure_feedback_lock, FeedbackLock};
+
 use super::{
     apply_feedback_observation, current_time_millis, prune_feedback_by_age, touch,
     OperatorFeedbackEstimate, RuntimeFeedbackKey, RuntimeFeedbackLookup,
@@ -24,7 +27,12 @@ impl RuntimeState {
         let now_ms = current_time_millis();
         let ttl_seconds = self.limits.feedback_ttl_seconds;
         let ttl_ms = ttl_seconds.saturating_mul(1_000);
+        #[cfg(not(feature = "transport-test-hooks"))]
         let mut feedback = self.feedback.lock().expect("runtime feedback");
+        #[cfg(feature = "transport-test-hooks")]
+        let mut feedback = measure_feedback_lock(FeedbackLock::RuntimeLookup, || {
+            self.feedback.lock().expect("runtime feedback")
+        });
         let mut evictions = 0;
         let record = feedback.entries.get(key).cloned();
         let lookup = match record {
@@ -103,7 +111,12 @@ impl RuntimeState {
             && matches!(key.operator_family.as_str(), "row_scan" | "index_read");
         let now_ms = current_time_millis();
         let max_entries = self.limits.feedback_entries.max(1);
+        #[cfg(not(feature = "transport-test-hooks"))]
         let mut feedback = self.feedback.lock().expect("runtime feedback");
+        #[cfg(feature = "transport-test-hooks")]
+        let mut feedback = measure_feedback_lock(FeedbackLock::RuntimeMutation, || {
+            self.feedback.lock().expect("runtime feedback")
+        });
         let mut evictions =
             prune_feedback_by_age(&mut feedback, now_ms, self.limits.feedback_ttl_seconds);
 

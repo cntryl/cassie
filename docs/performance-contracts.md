@@ -1405,6 +1405,24 @@ Correctness, evidence, setup, and configured resource-bound failures are hard ga
 
 `document_create_get/10k` is retained as diagnostic mutation evidence rather than an intended release regression gate. Creating documents against the fully indexed 10k fixture triggers non-stationary index maintenance, so shared-runner timing variance is evidence about the mutation environment, not a stable transport regression signal. The Tier 4 HTTP query and vector-search rows remain the trustworthy release gates and run first against the pristine shared fixture; each HTTP query sample executes a fixed batch of 128 requests, preserving one request as the logical operation while lifting the measured sample above transport scheduling noise. Tier 4 HTTP, pgwire simple-query, and protocol-comparison owners use the same score-index seek and return 20 rows, keeping the HTTP transport measurement within the REST request deadline on the 10k fixture. Tier 4 pgwire multi-statement samples use two indexed 10-row component queries. Tier 4 pgwire simple-query samples likewise execute fixed batches of 64 complete queries, avoiding a duration-loop shape whose intentionally serial throughput can be mistaken for capped capacity. The document row runs last so its state changes cannot contaminate either stable gate, while still enforcing request completion, response correctness, runtime evidence, and artifact retention. Tier 4 and Tier 5 time exactly the named create and get requests, while the Tier 6 soak uses an explicit create/get/delete cycle to keep its hour-long fixture bounded.
 
+The manual **Bench Integration** full profile adds a same-build admission
+diagnostic to the existing `tier4_integration_pgwire` mixed fixture. It keeps
+the ordinary three-arm receipt and records three separate observer-off/on
+pairs on the same warmed connections in alternating order. Every arm checks
+16 replies for each of the six point-read and two aggregate-read clients.
+Observed arms match a server sample to each checked reply by backend PID
+and one-based request ordinal. They verify that no statement remains queued
+and no SQL or operator worker still holds capacity at arm boundaries.
+
+The separate `tier4-integration-pgwire-mixed-admission-observed-aa.json`
+artifact reports client wall time, admission wait and re-waits, inclusive
+engine worker time, and separate acquisition counts and time for the
+feedback lookup, mutation, and pending locks encountered on that worker.
+Those lock timings are part of the worker interval. Zero acquisitions
+record a phase the worker did not enter. The observer-off/on pairs measure
+the observer's cost under the ordinary wake policy. They establish the
+measurement baseline for [#1874](https://github.com/cntryl/cassie/issues/1874).
+
 ## Fixtures, Setup, Cache, and SQL
 
 Filtering happens before setup. Fixture construction is lazy, one fixture is reused per owner and scale, and fixture construction plus preflight remain outside measured closures. Preflight may validate fixture counts and plans, but it must not execute or warm the timed statement. Artifacts record setup time separately from measurement time.

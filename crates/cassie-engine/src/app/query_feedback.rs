@@ -166,7 +166,13 @@ impl Cassie {
     ) {
         // Recording and queueing under one guard keeps a key's queued record
         // in the order its in-memory record changed. Storage is not touched.
+        #[cfg(not(feature = "transport-test-hooks"))]
         let mut pending = self.feedback_pending.lock();
+        #[cfg(feature = "transport-test-hooks")]
+        let mut pending = {
+            use crate::runtime::pgwire_admission_probe::{measure_feedback_lock, FeedbackLock};
+            measure_feedback_lock(FeedbackLock::Pending, || self.feedback_pending.lock())
+        };
         for key in keys {
             pending.queue(self.runtime.record_feedback_mutation(&key, observation));
         }

@@ -64,6 +64,12 @@ Pushes to `main` trigger the `Containers` workflow to build `linux/amd64` and
 
 The image build uses fat link-time optimization with one codegen unit.
 `cargo build --release` does not, so its timings do not describe the image.
+For a faster build of a slower server, turn both off:
+
+```sh
+docker build --build-arg CARGO_PROFILE_RELEASE_LTO=off \
+  --build-arg CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 -t cassie:fast-build .
+```
 
 The `Release` workflow releases `ghcr.io/cntryl/cassie` from `main`. Its called
 `Containers` workflow publishes the immutable `:<semver>` manifest plus

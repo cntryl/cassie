@@ -634,7 +634,7 @@ impl Fixture {
         Self::serve(cassie, config).await
     }
 
-    async fn serve(cassie: Cassie, config: CassieRuntimeConfig) -> Self {
+    pub(super) async fn serve(cassie: Cassie, config: CassieRuntimeConfig) -> Self {
         let password = config.password.clone();
         let cassie = Arc::new(cassie);
         cassie.startup().unwrap();

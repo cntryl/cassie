@@ -31,6 +31,8 @@ pub use error::{
 };
 
 pub use crate::column_batch_format_v1::NumericValues;
+#[cfg(feature = "storage-test-hooks")]
+mod cloud_trace_fixture;
 mod collection_gates;
 mod commit_source;
 mod core;

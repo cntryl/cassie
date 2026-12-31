@@ -517,12 +517,19 @@ impl<'a> TypedScanStream<'a> {
                 lanes.documents = lanes.documents.saturating_add(documents.len());
             }
             lanes.values = lanes.values.saturating_add(documents.len());
+            // Admit the decoded carriers of the column in one step, while the
+            // source guards remain live.
+            let mut heap = 0;
+            for source in &documents {
+                conversion::check_controls(self.controls)?;
+                heap = add(heap, column_value_bytes(source.document(), name)?)?;
+            }
+            memory.try_grow(heap)?;
             let mut values = Vec::with_capacity(documents.len());
             for source in &documents {
                 conversion::check_controls(self.controls)?;
                 let document = source.document();
                 let mut value = if is_row_identity_column(name) {
-                    memory.try_grow(document.id.len())?;
                     Value::String(document.id.clone())
                 } else {
                     document
@@ -530,12 +537,6 @@ impl<'a> TypedScanStream<'a> {
                         .as_object()
                         .and_then(|object| projected_field_value(object, name))
                         .map_or(Ok(Value::Null), |value| {
-                            // Admit the decoded carrier while the original source guard remains live.
-                            let heap = match value {
-                                serde_json::Value::String(text) => text.len(),
-                                _ => cassie_runtime::accounted::json::retained_bytes(value)?,
-                            };
-                            memory.try_grow(heap)?;
                             try_json_to_typed_value(value, data_type)
                         })?
                 };
@@ -634,6 +635,25 @@ mod finished_tests;
 #[cfg(test)]
 #[path = "typed/profile_tests.rs"]
 mod profile_tests;
+
+/// The heap bytes of one decoded column value of a document.
+fn column_value_bytes(
+    document: &cassie_storage::adapter::DocumentRef,
+    column: &str,
+) -> Result<usize, QueryError> {
+    if is_row_identity_column(column) {
+        return Ok(document.id.len());
+    }
+    let value = document
+        .payload
+        .as_object()
+        .and_then(|object| projected_field_value(object, column));
+    match value {
+        None => Ok(0),
+        Some(serde_json::Value::String(text)) => Ok(text.len()),
+        Some(value) => Ok(cassie_runtime::accounted::json::retained_bytes(value)?),
+    }
+}
 
 #[cfg(test)]
 mod tests {

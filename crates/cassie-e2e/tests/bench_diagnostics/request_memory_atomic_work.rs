@@ -47,6 +47,15 @@ fn should_count_request_memory_operations_on_a_heap_read() {
         assert!(witness.scan_opens >= 2, "scan reached the next heap page");
         assert!(witness.retained_result_bytes > 0, "result owned a lease");
         assert!(witness.root_operations > 0);
+        // Before charges were grouped, a row took 67 operations on its request
+        // tracker, and 152 with a shared budget.
+        let per_row = witness.total_operations / u64::try_from(ROWS).expect("row count");
+        let limit = if witness.shared_budget_bytes.is_some() {
+            54
+        } else {
+            23
+        };
+        assert!(per_row <= limit, "{per_row} memory operations per row");
         assert_eq!(witness.local_bytes_after_drop, 0);
         assert_eq!(witness.shared_bytes_after_drop, 0);
         assert_eq!(witness.result_cache_hits, 0);

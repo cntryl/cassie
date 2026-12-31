@@ -143,6 +143,24 @@ fn should_learn_the_size_of_a_row_before_reading_ahead() {
 }
 
 #[test]
+fn should_not_read_ahead_while_every_row_was_missing() {
+    // Arrange
+    let midge = fixture(1_000);
+    let mut ids = (0..10).map(|n| format!("gone-{n}")).collect::<Vec<_>>();
+    ids.extend((0..ROWS).map(id));
+    let request = TestRequest::with_budget(1024 * 1024);
+    let mut reader = queued(&midge, &ids);
+
+    // Act
+    let missing = read_all(&mut reader, 10, &request.context());
+    let _first = read_all(&mut reader, 1, &request.context());
+
+    // Assert
+    assert!(missing.iter().all(Option::is_none));
+    assert_eq!(reader.fetched.len(), 0);
+}
+
+#[test]
 fn should_release_the_charge_of_each_row_as_it_is_returned() {
     // Arrange
     let midge = fixture(1_000);

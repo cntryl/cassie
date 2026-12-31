@@ -138,8 +138,8 @@ impl<'a> DocumentBatchReader<'a> {
     }
 
     /// Reads the next rows, as many as the largest row so far lets
-    /// [`BATCH_BYTES`] and query memory hold. The first call reads one row, to
-    /// learn its size.
+    /// [`BATCH_BYTES`] and query memory hold. Until a row was found, a call
+    /// reads one row, to learn its size.
     fn fetch(&mut self, controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
         let rows = self.window.min(self.queued.len());
         let expected = rows.saturating_mul(self.largest_row);
@@ -164,9 +164,11 @@ impl<'a> DocumentBatchReader<'a> {
         }
         let rows = raw.len();
         self.fetched.extend(self.queued.drain(..rows).zip(raw));
-        self.window = (self.window * BATCH_GROWTH)
-            .min(BATCH_BYTES / self.largest_row.max(1))
-            .clamp(1, DOCUMENT_BATCH_ROWS);
+        if let Some(fitting) = BATCH_BYTES.checked_div(self.largest_row) {
+            self.window = (self.window * BATCH_GROWTH)
+                .min(fitting)
+                .clamp(1, DOCUMENT_BATCH_ROWS);
+        }
         Ok(())
     }
 

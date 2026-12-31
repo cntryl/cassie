@@ -9,7 +9,7 @@ use cassie_maintenance::projections::verification::{
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
-use cassie_storage::adapter::IntegrityCheckReport;
+use cassie_storage::adapter::{IntegrityCheckReport, QueryStorageRequest};
 
 pub(crate) fn projection_verification_column_definitions() -> [(&'static str, DataType); 10] {
     [
@@ -53,7 +53,7 @@ pub(in crate::executor::execution) fn verify_projection(
         controls,
     )?;
     let output = result.finish()?;
-    publish_verification(cassie, verification)?;
+    publish_verification(cassie, verification, controls)?;
     Ok(output)
 }
 
@@ -64,7 +64,7 @@ pub(in crate::executor::execution) fn verify_projection_state(
 ) -> Result<catalog::ProjectionVerificationState, QueryError> {
     let verification = prepare_verification(cassie, statement)?;
     check_timeout(controls)?;
-    publish_verification(cassie, verification)
+    publish_verification(cassie, verification, controls)
 }
 
 struct Verification {
@@ -111,6 +111,7 @@ fn prepare_verification(
 fn publish_verification(
     cassie: &Cassie,
     verification: Verification,
+    controls: &QueryExecutionControls,
 ) -> Result<catalog::ProjectionVerificationState, QueryError> {
     let Verification {
         target,
@@ -118,9 +119,11 @@ fn publish_verification(
         integrity,
     } = verification;
     let key = cassie.midge.canonical_collection_name(&target.metadata_key);
-    cassie
-        .midge
-        .with_collection_gates(std::slice::from_ref(&key), || {
+    cassie.midge.with_transaction_write_gates(
+        std::slice::from_ref(&key),
+        false,
+        &controls.storage_request(),
+        || {
             let stored = cassie
                 .midge
                 .projection_metadata(&key)
@@ -140,7 +143,8 @@ fn publish_verification(
                 integrity,
             );
             persist_projection_metadata(cassie, projection)
-        })?;
+        },
+    )?;
     cassie.runtime.record_projection_integrity_verification(
         target.metadata_key,
         report.state != catalog::ProjectionVerificationState::Verified,

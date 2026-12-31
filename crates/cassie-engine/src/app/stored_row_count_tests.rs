@@ -209,3 +209,37 @@ fn should_keep_the_row_count_right_when_a_replay_follows_a_failed_metadata_write
         assert_eq!(restarted, settled(512), "{storage:?}: restarted");
     }
 }
+
+/// Refs #2748.
+#[test]
+fn should_stop_a_verification_at_its_timeout_while_a_writer_holds_the_table() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 300;
+    let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+    cassie.startup().unwrap();
+    let fixture = Fixture {
+        cassie,
+        storage: Storage::Memory,
+        path: PathBuf::new(),
+    };
+    fixture.run("CREATE TABLE e (k INT)").unwrap();
+    fixture.insert(0..3);
+    let gate = fixture.cassie.midge.collection_write_gate(&fixture.table());
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    // Act
+    let answer = std::thread::scope(|scope| {
+        let writer = gate.lock();
+        scope.spawn(|| sender.send(fixture.run("VERIFY PROJECTION e MODE full")));
+        let answer = receiver.recv_timeout(std::time::Duration::from_secs(10));
+        drop(writer);
+        answer
+    });
+
+    // Assert
+    let error = answer
+        .expect("an answer while the table is held")
+        .unwrap_err();
+    assert!(error.contains("timeout"), "{error}");
+}

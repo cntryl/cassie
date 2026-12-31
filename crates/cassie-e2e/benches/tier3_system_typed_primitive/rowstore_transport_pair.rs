@@ -241,7 +241,7 @@ pub(super) fn run() {
         &mut stream,
         &json!({
             "phase": "provenance", "issue": 1870, "fixture_sha256": FIXTURE_SHA256,
-            "fixture_scale": 1, "fixture_seed": 42, "storage": "Midge 0.11.10 memory RowStore",
+            "fixture_scale": 1, "fixture_seed": 42, "storage": "Midge 0.12.0 memory RowStore",
             "source_sha": std::env::var("GITHUB_SHA").ok(), "run_id": std::env::var("GITHUB_RUN_ID").ok(),
             "run_attempt": std::env::var("GITHUB_RUN_ATTEMPT").ok(),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH,

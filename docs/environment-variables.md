@@ -160,7 +160,7 @@ names belong in `CASSIE_STORAGE_PROVIDER`, never in `CASSIE_STORAGE_MODE`.
 | `CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Separate Midge startup WAL recovery allowance for cloud storage. Setting it opts cloud storage into independent startup and runtime limits. |
 | `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size for memory or local storage. Midge validates it against its memory pools. |
 | `CASSIE_STORAGE_PROVIDER` | Provider identifier listed below | Unset | Required when `CASSIE_STORAGE_MODE=cloud`. |
-| `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge local visibility and upload asynchronously. `strict` is rejected; Cassie does not offer synchronous cloud acknowledgment. Used only when `CASSIE_STORAGE_MODE=cloud`. |
+| `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge after an fsync of the local cache and upload asynchronously. Losing the cache before the upload can lose them. `strict` is rejected; Cassie does not offer synchronous cloud acknowledgment. Used only when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_PREFIX` | Object-key prefix | Empty | Optional namespace prefix for cloud objects. |
 | `CASSIE_STORAGE_CACHE_PATH` | Directory path | `./.cassie-cloud-cache` | Local cache for cloud-backed storage. |
 | `CASSIE_STORAGE_WRITER_GENERATION` | Positive unsigned integer | Unset | Enables Midge's generation-ordered writer handoff for shared local or cloud storage. Supply a strictly higher generation for every replacement, including rollback to an older Cassie image; Cassie never generates a process-local value. |
@@ -302,6 +302,9 @@ These are the only valid values for both `CASSIE_STORAGE_PROVIDER` and
 | `sqrzl-s3` | None | Local emulator S3 front door; bucket defaults to `cassie`, endpoint to `http://127.0.0.1:9000`. |
 | `sqrzl-azure` | None | Local emulator Azure front door with the same emulator defaults. |
 | `sqrzl-gcs` | None | Local emulator GCS front door with the same emulator defaults. |
+
+Every provider needs object versioning enabled on the bucket or container. Startup
+of a new database fails without it.
 
 Any other provider identifier fails startup. The `sqrzl-*` providers are
 development emulators, not production provider choices: they always

@@ -67,7 +67,7 @@ pub(super) fn run() {
             "executable_sha256": sha256(&std::fs::read(executable).expect("read diagnostic executable")),
             "arch": env::consts::ARCH, "os": env::consts::OS,
             "runner_image": env::var("ImageOS").ok(), "runner_image_version": env::var("ImageVersion").ok(),
-            "fixture_sha256": FIXTURE_SHA256, "seed": 42, "scale": 1, "midge_version": "0.11.10",
+            "fixture_sha256": FIXTURE_SHA256, "seed": 42, "scale": 1, "midge_version": "0.12.0",
             "per_query_bytes": BUDGET, "shared_query_bytes": BUDGET, "finished_cap_bytes": FINISHED_CAP,
             "decoded_lane_cache_bytes": 0, "result_cache": "disabled", "storage_mode": "memory",
             "trials": TRIALS, "warm_pairs_per_trial": WARM_PAIRS,

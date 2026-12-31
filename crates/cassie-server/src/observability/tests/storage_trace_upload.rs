@@ -16,7 +16,7 @@ use tokio_postgres::{NoTls, SimpleQueryMessage};
 const PROVIDER_BUCKET: &str = "private_wal_trace_bucket";
 const PROVIDER_PREFIX: &str = "private_wal_trace_namespace";
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(15);
-// The per-segment CommitLinks bound in published Midge 0.11.10.
+// The per-segment CommitLinks bound in published Midge 0.12.0.
 const MAX_LINKS_PER_SEGMENT: usize = 128;
 
 #[derive(Clone, Copy)]

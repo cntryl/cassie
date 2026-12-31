@@ -21,6 +21,8 @@ thread_local! {
     /// The rows that were read back while the write transaction was open.
     pub(super) static ROWS_READ_IN_TRANSACTION: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    /// The tables that were read and hashed ahead of a write.
+    pub(super) static TABLES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The writes that publish the hash state of a table, collected before the
@@ -75,6 +77,8 @@ impl Midge {
         &self,
         collection: &str,
     ) -> Result<Option<CommittedHashes>, CassieError> {
+        #[cfg(test)]
+        TABLES_READ.set(TABLES_READ.get() + 1);
         let tx = self.begin_data_readonly_tx_for(collection)?;
         let (Some(metadata), Some(row_schema)) = (
             Self::load_projection_metadata_from_tx(&tx, collection)?,

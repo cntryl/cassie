@@ -2,8 +2,9 @@
 
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
-use super::super::hash_in_commit::ROWS_READ_IN_TRANSACTION;
+use super::super::hash_in_commit::{ROWS_READ_IN_TRANSACTION, TABLES_READ};
 use super::{Midge, RangeHashRecord, RowHashRecord};
+use crate::adapter::projections::ReplayBatchCommit;
 use crate::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
 use crate::catalog::{IndexKind, IndexMeta};
 use std::collections::BTreeMap;
@@ -377,4 +378,47 @@ fn should_count_the_rows_of_an_unfinished_write_with_the_next_one() {
     midge.rebuild_projection_hashes(&table).unwrap();
     assert_eq!(metadata.hashes.rows.row_count, 302);
     assert_eq!(published, stored_hashes(&midge, &table));
+}
+
+/// A projector sends a batch again after a lost acknowledgment.
+/// Refs #1350
+#[test]
+fn should_not_read_the_table_for_a_replay_without_new_events() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let mut metadata = midge.projection_metadata(&table).unwrap().unwrap();
+    let mut read = Vec::new();
+
+    for new_event_ids in [vec!["event-1".to_owned()], vec![]] {
+        let writes = new_event_ids.iter().map(|_| DocumentWriteOp::Put {
+            id: "007".to_owned(),
+            payload: serde_json::json!({"value": "new"}),
+        });
+        let replay = ReplayBatchCommit {
+            expected_metadata: Some(metadata.clone()),
+            metadata: metadata.clone(),
+            source_identity: "stream".to_owned(),
+            batch_id: "batch".to_owned(),
+            observed_events: Vec::new(),
+            new_event_ids: new_event_ids.clone(),
+        };
+        let options = DocumentWriteBatchOptions::for_replay(
+            midge.write_options_buffered(),
+            replay,
+            Vec::new(),
+            false,
+        );
+        TABLES_READ.set(0);
+
+        // Act
+        midge
+            .apply_document_write_batch_with_options(&table, writes.collect(), &options)
+            .unwrap();
+        read.push(TABLES_READ.get());
+        metadata = midge.projection_metadata(&table).unwrap().unwrap();
+    }
+
+    // Assert
+    assert_eq!(read, [1, 0]);
+    assert_eq!(metadata.hashes.root.row_count, 300);
 }

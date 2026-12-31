@@ -57,8 +57,14 @@ impl DocumentWriteBatchOptions {
     /// Whether the commit of the rows also publishes the hashes of their table.
     /// SQL statements leave the hashes to the work after their commit.
     pub(super) fn publishes_hashes(&self) -> bool {
-        (self.replay.is_some() || self.refresh_after_commit)
-            && self.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered
+        let writes_rows = self
+            .replay
+            .as_ref()
+            .map_or(self.refresh_after_commit, |replay| {
+                // A projector may send events again that change nothing.
+                !replay.new_event_ids.is_empty()
+            });
+        writes_rows && self.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered
     }
 
     /// True when the batch must commit even without row changes.

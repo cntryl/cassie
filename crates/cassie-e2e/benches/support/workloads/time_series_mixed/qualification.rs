@@ -4,22 +4,19 @@ use cntryl_stress::StressRunner;
 use serde::Serialize;
 
 use super::{
-    artifacts::dispatch_selects_qualification, correctness_failures, open_timing_criteria,
-    run_scenario_spec, stress_runner, HostProfile, RunKind, ScenarioInput, CARDINALITIES,
-    QUERY_BUDGET_BYTES, SCALES,
+    artifacts::{qualification_dispatch, QualificationRoute},
+    correctness_failures, open_timing_criteria, run_scenario_spec, stress_runner, HostProfile,
+    RunKind, ScenarioInput, CARDINALITIES, QUERY_BUDGET_BYTES, SCALES,
 };
 
-pub(super) fn run_selected(host: &HostProfile) {
-    let Some(directory) = selected_directory() else {
-        return;
-    };
+pub(super) fn run(host: &HostProfile, directory: &Path) {
     assert_eq!(
         super::model::time_scale_percent(),
         100,
         "qualification requires the full timeline"
     );
-    std::fs::create_dir_all(&directory).expect("create #1350 qualification evidence directory");
-    let mut runner = stress_runner(host, Some(&directory));
+    std::fs::create_dir_all(directory).expect("create #1350 qualification evidence directory");
+    let mut runner = stress_runner(host, Some(directory));
     let mut receipt = Receipt {
         status: "running",
         source_revision: std::env::var("GITHUB_SHA").ok(),
@@ -32,7 +29,7 @@ pub(super) fn run_selected(host: &HostProfile) {
         reported_phases: Vec::new(),
         stop: None,
     };
-    receipt.write(&directory);
+    receipt.write(directory);
     // The registered order starts with the 100k/16 pilot. Stop before the
     // next cell if the current cell cannot establish its operating point.
     'matrix: for (events, scale) in SCALES {
@@ -40,7 +37,7 @@ pub(super) fn run_selected(host: &HostProfile) {
             if let Err(stop) = run_cell(
                 &mut runner,
                 host,
-                &directory,
+                directory,
                 events,
                 scale,
                 devices,
@@ -48,7 +45,7 @@ pub(super) fn run_selected(host: &HostProfile) {
             ) {
                 receipt.status = if stop.failed { "failed" } else { "stopped" };
                 receipt.stop = Some(stop);
-                receipt.write(&directory);
+                receipt.write(directory);
                 break 'matrix;
             }
         }
@@ -66,11 +63,11 @@ pub(super) fn run_selected(host: &HostProfile) {
         );
     } else {
         receipt.status = "complete";
-        receipt.write(&directory);
+        receipt.write(directory);
     }
 }
 
-fn selected_directory() -> Option<PathBuf> {
+pub(super) fn selected_campaign() -> Option<(QualificationRoute, PathBuf)> {
     if !std::env::var("GITHUB_EVENT_NAME").is_ok_and(|value| value == "workflow_dispatch")
         || !std::env::var("GITHUB_WORKFLOW").is_ok_and(|value| value == "Bench Product")
         || !std::env::var("GITHUB_REF").is_ok_and(|value| value == "refs/heads/main")
@@ -81,12 +78,10 @@ fn selected_directory() -> Option<PathBuf> {
     let path = std::env::var_os("GITHUB_EVENT_PATH").expect("workflow dispatch event path");
     let event = std::fs::File::open(path).expect("open workflow dispatch event");
     let event = serde_json::from_reader(event).expect("read workflow dispatch inputs");
-    if !dispatch_selects_qualification(&event) {
-        return None;
-    }
+    let route = qualification_dispatch(&event)?;
     let output = std::env::var_os("CASSIE_BENCH_PRODUCT_OUTPUT_DIR")
         .expect("time-series product evidence directory");
-    Some(PathBuf::from(output).join("qualification-1350"))
+    Some((route, PathBuf::from(output).join("qualification-1350")))
 }
 
 #[derive(Serialize)]
@@ -120,6 +115,24 @@ struct Stop {
     reasons: Vec<String>,
 }
 
+impl Stop {
+    fn failed(phase: String, reason: String) -> Self {
+        Self {
+            phase,
+            failed: true,
+            reasons: vec![reason],
+        }
+    }
+
+    fn unmeasured(phase: String, reason: &str) -> Self {
+        Self {
+            phase,
+            failed: false,
+            reasons: vec![reason.to_owned()],
+        }
+    }
+}
+
 fn run_cell(
     runner: &mut StressRunner,
     host: &HostProfile,
@@ -133,7 +146,7 @@ fn run_cell(
     let mut reader_baseline_p95 = None;
     for kind in RunKind::ALL {
         let phase = format!("{}.{scale}.{device_count}devices", kind.slug());
-        let Some(report) = run_scenario_spec(
+        let report = match run_scenario_spec(
             runner,
             host,
             ScenarioInput {
@@ -145,12 +158,23 @@ fn run_cell(
                 reader_baseline_p95,
                 qualification_directory: Some(directory),
             },
-        ) else {
-            return Err(Stop {
-                phase,
-                failed: true,
-                reasons: vec!["scenario produced no raw report".to_owned()],
-            });
+        ) {
+            Ok(Some(report)) => report,
+            Ok(None) => {
+                return Err(Stop::failed(
+                    phase,
+                    "scenario produced no raw report".to_owned(),
+                ))
+            }
+            Err(path) => {
+                return Err(Stop::failed(
+                    phase,
+                    format!(
+                        "scheduled retention reached its request deadline; failed evidence: {}",
+                        path.display()
+                    ),
+                ))
+            }
         };
         receipt.reported_phases.push(phase.clone());
         receipt.write(directory);
@@ -188,18 +212,16 @@ fn run_cell(
                 reader_baseline_p95 = Some(report.reader_p95_us);
             }
             RunKind::IngestOnly => {
-                return Err(Stop {
+                return Err(Stop::unmeasured(
                     phase,
-                    failed: false,
-                    reasons: vec!["no sustainable ingest rate was measured".to_owned()],
-                });
+                    "no sustainable ingest rate was measured",
+                ));
             }
             RunKind::ReaderOnly => {
-                return Err(Stop {
+                return Err(Stop::unmeasured(
                     phase,
-                    failed: false,
-                    reasons: vec!["no positive reader-only p95 was measured".to_owned()],
-                });
+                    "no positive reader-only p95 was measured",
+                ));
             }
             RunKind::Mixed => {
                 let mut reasons = open_timing_criteria(&phase, kind, reader_baseline_p95, &report);

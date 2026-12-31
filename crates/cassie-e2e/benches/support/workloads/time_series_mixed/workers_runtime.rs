@@ -7,9 +7,10 @@ use super::{
     BTreeMap, Cassie, CassieSession, Duration, EventCursor, EventRow, Fixture, Instant, JoinHandle,
     MaintenanceAction, MaintenanceCommand, MaintenanceResult, MaintenanceWorker, MeasuredWindow,
     Mutation, Ordering, PreparedReaderProbe, ProducerCommand, RateAttempt, ReaderCommand,
-    ReaderPool, Receiver, RunKind, ScenarioOutcome, SecondSample, SharedMetrics, TryRecvError,
-    Value, WriterQueue, WriterService, BRACKET_FIRST_RATE, BRACKET_MAX_RATE, BRACKET_REFINEMENTS,
-    BRACKET_WINDOW, DAILY_ROLLUP, PAGE_ROWS, READER_COUNT, TABLE, WRITER_DRAIN_TIMEOUT,
+    ReaderPool, Receiver, RetentionDeadline, RunKind, ScenarioOutcome, SecondSample, SharedMetrics,
+    TryRecvError, Value, WriterQueue, WriterService, BRACKET_FIRST_RATE, BRACKET_MAX_RATE,
+    BRACKET_REFINEMENTS, BRACKET_WINDOW, DAILY_ROLLUP, PAGE_ROWS, READER_COUNT, TABLE,
+    WRITER_DRAIN_TIMEOUT,
 };
 
 pub(super) fn writer_loop(
@@ -626,6 +627,7 @@ pub(super) struct MixedWindowResult {
     pub(super) correction_events_expected: u64,
     pub(super) correction_events_acknowledged: u64,
     pub(super) retention_applied: bool,
+    pub(super) retention_deadline: Option<RetentionDeadline>,
     pub(super) window: MeasuredWindow,
 }
 

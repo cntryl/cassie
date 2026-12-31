@@ -2,7 +2,10 @@
 mod artifacts;
 
 mod tests {
-    use super::artifacts::{dispatch_selects_qualification, write_report_artifacts};
+    use super::artifacts::{
+        qualification_dispatch, write_report_artifacts, write_retention_deadline_artifact,
+        QualificationRoute, RetentionSamples,
+    };
     use crate::fixture_dir::FixtureDir;
     use std::env::VarError;
     use std::fs;
@@ -25,38 +28,95 @@ mod tests {
         let cases = [
             (
                 serde_json::json!({"inputs": {"metric": "non-vector", "profile": "full"}}),
-                true,
+                Some(QualificationRoute::AfterProduct),
             ),
             (
                 serde_json::json!({"inputs": {"metric": "time-series", "profile": "full"}}),
-                true,
+                Some(QualificationRoute::Direct),
             ),
             (
                 serde_json::json!({"inputs": {"metric": "all", "profile": "full"}}),
-                false,
+                None,
             ),
             (
                 serde_json::json!({"inputs": {"metric": "non-vector", "profile": "smoke"}}),
-                false,
+                None,
             ),
             (
                 serde_json::json!({"inputs": {"metric": "time-series", "profile": "smoke"}}),
-                false,
+                None,
             ),
             (
                 serde_json::json!({"inputs": {"metric": "vector", "profile": "full"}}),
-                false,
+                None,
             ),
-            (serde_json::json!({}), false),
+            (serde_json::json!({}), None),
         ];
 
         // Act
         let selected = cases
             .each_ref()
-            .map(|(event, _)| dispatch_selects_qualification(event));
+            .map(|(event, _)| qualification_dispatch(event));
 
         // Assert
         assert_eq!(selected, cases.map(|(_, expected)| expected));
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_retain_statement_progress_on_a_retention_deadline() {
+        // Arrange
+        let (directory, _cleanup) = evidence_directory();
+        let raw = directory.join("retention-deadline.json");
+        let progress = serde_json::json!({"attempted_batch": 3, "completed_batches": 2,
+                                         "last_observed_progress": {"pending_scanned_rows": 512}});
+
+        // Act
+        write_retention_deadline_artifact(&raw, &progress);
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(raw).expect("read failure receipt")).unwrap();
+
+        // Assert
+        assert_eq!(
+            receipt,
+            serde_json::json!({"status": "failed", "error": "DeadlineExceeded",
+                                              "final_oracle": null, "evidence": progress})
+        );
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_distinguish_measured_samples_in_the_deadline_receipt() {
+        // Arrange
+        let (directory, _cleanup) = evidence_directory();
+        let raw = directory.join("retention-deadline.json");
+        let samples = [
+            serde_json::json!({"elapsed_seconds": 1, "backlog_events": 1}),
+            serde_json::json!({"elapsed_seconds": 2, "backlog_events": 2}),
+            serde_json::json!({"elapsed_seconds": 3, "backlog_events": 3}),
+            serde_json::json!({"elapsed_seconds": 4, "backlog_events": 4}),
+        ];
+        let timeline = RetentionSamples {
+            samples: &samples,
+            window_sample_range: 1..2,
+            shutdown_sample_start: 3,
+        };
+
+        // Act
+        write_retention_deadline_artifact(&raw, &serde_json::json!({"sample_timeline": timeline}));
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(raw).expect("read failure receipt"))
+                .expect("parse failure receipt");
+
+        // Assert
+        assert_eq!(
+            receipt["evidence"]["sample_timeline"],
+            serde_json::json!({
+                "samples": samples,
+                "window_sample_range": {"start": 1, "end": 2},
+                "shutdown_sample_start": 3,
+            })
+        );
     }
 
     /// Refs #1350

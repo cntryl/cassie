@@ -14,7 +14,7 @@ mod qualification;
 mod workers;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,8 +67,23 @@ fn pinned_mixed_rate() -> Option<u64> {
         .and_then(|rate| rate.parse().ok())
 }
 
+fn selected_cardinalities() -> &'static [usize] {
+    if std::env::var("STRESS_PROFILE").is_ok_and(|profile| profile == "smoke")
+        || std::env::var_os("CASSIE_BENCH_PRODUCT_PROFILE").is_some()
+    {
+        &[16]
+    } else {
+        &CARDINALITIES
+    }
+}
+
 pub fn run() {
     let host = HostProfile::capture_and_require();
+    let qualification = qualification::selected_campaign();
+    if let Some((artifacts::QualificationRoute::Direct, directory)) = &qualification {
+        qualification::run(&host, directory);
+        return;
+    }
     let mut runner = stress_runner(&host, None);
     let mut completed_scenarios = 0;
     let mut expected_scenarios = 0;
@@ -76,14 +91,7 @@ pub fn run() {
     let only = std::env::var("CASSIE_BENCH_TS_MIXED_ONLY").ok();
     let mut open_timing = Vec::new();
 
-    let cardinalities: &[usize] = if std::env::var("STRESS_PROFILE")
-        .is_ok_and(|profile| profile == "smoke")
-        || std::env::var_os("CASSIE_BENCH_PRODUCT_PROFILE").is_some()
-    {
-        &[16]
-    } else {
-        &CARDINALITIES
-    };
+    let cardinalities = selected_cardinalities();
     for (event_count, scale) in scales() {
         for &device_count in cardinalities {
             // Smoke runs may select one combination as `<scale>:<devices>`;
@@ -117,7 +125,7 @@ pub fn run() {
                         "mixed profile requires a measured reader-only p95 baseline"
                     );
                 }
-                let report = run_scenario_spec(
+                let report = match run_scenario_spec(
                     &mut runner,
                     &host,
                     ScenarioInput {
@@ -129,7 +137,16 @@ pub fn run() {
                         reader_baseline_p95,
                         qualification_directory: None,
                     },
-                );
+                ) {
+                    Ok(report) => report,
+                    Err(path) => {
+                        let _run = runner.finish();
+                        panic!(
+                            "scheduled retention reached its request deadline; failed evidence: {}",
+                            path.display()
+                        );
+                    }
+                };
                 expected_scenarios += 1;
                 if let Some(report) = report {
                     completed_scenarios += 1;
@@ -158,7 +175,9 @@ pub fn run() {
         &failures,
         &open_timing,
     );
-    qualification::run_selected(&host);
+    if let Some((artifacts::QualificationRoute::AfterProduct, directory)) = qualification {
+        qualification::run(&host, &directory);
+    }
 }
 
 fn report_verdict(
@@ -248,7 +267,7 @@ fn run_scenario_spec(
     runner: &mut StressRunner,
     host: &HostProfile,
     input: ScenarioInput<'_>,
-) -> Option<workers::ScenarioReport> {
+) -> Result<Option<workers::ScenarioReport>, PathBuf> {
     let spec = scenario_spec(
         input.scale,
         input.event_count,
@@ -272,12 +291,35 @@ fn run_scenario_spec(
             input.sustainable_rate,
             input.reader_baseline_p95,
         );
-        record_scenario(context, &host, &fixture, input, &report);
+        let report = match report {
+            Ok(report) => {
+                record_scenario(context, &host, &fixture, input, &report);
+                Ok(report)
+            }
+            Err(evidence) => {
+                let path = evidence::write_retention_deadline(
+                    &host,
+                    &fixture,
+                    &evidence,
+                    input.qualification_directory,
+                );
+                context
+                    .metadata("raw_evidence_path", path.display())
+                    .metadata("retention_error", "DeadlineExceeded");
+                Err(path)
+            }
+        };
         fixture.cassie.shutdown();
+        let failed = report.is_err();
         *output_capture.lock().expect("campaign result mutex") = Some(report);
+        if failed {
+            Err("scheduled retention: DeadlineExceeded")
+        } else {
+            Ok(())
+        }
     });
-    let report = output.lock().expect("campaign result mutex").clone();
-    report
+    let report = output.lock().expect("campaign result mutex").take();
+    report.transpose()
 }
 
 fn record_scenario(

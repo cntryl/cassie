@@ -26,13 +26,16 @@ use oracle_controls::should_bound_window_counters;
 mod retention;
 #[path = "workers_runtime.rs"]
 mod runtime;
-use retention::{enforce_retention, retention_accounting, retention_pending};
+use retention::{enforce_retention, retention_accounting, retention_pending, RetentionDeadline};
+#[path = "workers_scenario.rs"]
+mod scenario;
 use runtime::{
     bracket_ingest_rate, current_fallback_scans, infer_limiting_resource, percentile_us,
     producer_loop, reconcile_paced_window, run_paced_window, start_maintenance, start_readers,
     start_sampler, value_text, verify_final_mixed_state, wait_for_duration, wait_for_writer_drain,
     writer_loop, FinalStateEvidence, MixedWindow, PacedWindow,
 };
+pub use scenario::run_scenario;
 #[path = "workers_mixed.rs"]
 mod mixed;
 use mixed::run_mixed_window;
@@ -282,7 +285,7 @@ struct ProbeResult {
 
 enum MaintenanceCommand {
     Refresh(mpsc::Sender<MaintenanceResult>),
-    Retention(mpsc::Sender<MaintenanceResult>),
+    Retention(mpsc::Sender<Result<MaintenanceResult, RetentionDeadline>>),
     Stop,
 }
 
@@ -438,7 +441,7 @@ impl MaintenanceWorker {
         receiver
     }
 
-    fn retention(&self) -> mpsc::Receiver<MaintenanceResult> {
+    fn retention(&self) -> mpsc::Receiver<Result<MaintenanceResult, RetentionDeadline>> {
         let (response, receiver) = mpsc::channel();
         self.sender
             .send(MaintenanceCommand::Retention(response))
@@ -506,38 +509,6 @@ impl EventCursor {
     }
 }
 
-pub fn run_scenario(
-    fixture: Fixture,
-    kind: RunKind,
-    duration: Duration,
-    sustainable_rate: Option<u64>,
-    reader_baseline_p95: Option<f64>,
-) -> (Fixture, ScenarioReport) {
-    if matches!(kind, RunKind::Mixed) {
-        assert!(
-            sustainable_rate.is_some_and(|rate| rate > 0),
-            "mixed profile requires a nonzero sustainable ingest-only bracket"
-        );
-    }
-    let mut run = ScenarioRun::start(&fixture, kind);
-    let mut outcome = run.execute(&fixture, kind, duration, sustainable_rate);
-    let elapsed = outcome.measured_elapsed;
-    run.stop();
-    reconcile_paced_window(&mut outcome, &run.shared);
-    let fallback_scans =
-        current_fallback_scans(&fixture.cassie).saturating_sub(run.fallback_scans_before);
-    let reopened = fixture.reopen();
-    let report = run.report(
-        &reopened,
-        kind,
-        elapsed,
-        reader_baseline_p95,
-        outcome,
-        fallback_scans,
-    );
-    (reopened, report)
-}
-
 /// Counters captured while opening or closing the measured window.
 #[derive(Default)]
 struct WindowCounters {
@@ -583,13 +554,17 @@ struct MeasuredWindow {
 }
 
 impl MeasuredWindow {
+    fn sample_range(&self) -> std::ops::Range<usize> {
+        self.before.sampler_ticks..self.after.sampler_ticks
+    }
+
     fn backlog(
         &self,
         kind: RunKind,
         samples: &[SecondSample],
     ) -> (WindowBacklog, std::ops::Range<usize>) {
         let backlog_events_at_window_end = self.after.backlog;
-        let window_sample_range = self.before.sampler_ticks..self.after.sampler_ticks;
+        let window_sample_range = self.sample_range();
         let window_samples = samples[window_sample_range.clone()]
             .iter()
             .map(|sample| sample.backlog_events)
@@ -632,6 +607,7 @@ struct ScenarioOutcome {
     correction_events_expected: u64,
     correction_events_acknowledged: u64,
     retention_applied: bool,
+    retention_deadline: Option<RetentionDeadline>,
     window: MeasuredWindow,
 }
 
@@ -762,13 +738,19 @@ impl ScenarioRun {
             correction_events_expected: result.correction_events_expected,
             correction_events_acknowledged: result.correction_events_acknowledged,
             retention_applied: result.retention_applied,
+            retention_deadline: result.retention_deadline,
             window: result.window,
             ..ScenarioOutcome::default()
         }
     }
 
-    fn stop(&mut self) {
-        self.shared.running.store(false, Ordering::Release);
+    fn stop(&mut self) -> usize {
+        let shutdown_sample_start = {
+            // Mark shutdown while holding the same lock used to append samples.
+            let samples = self.shared.samples.lock().expect("sample vector mutex");
+            self.shared.running.store(false, Ordering::Release);
+            samples.len()
+        };
         if let Some(readers) = self.readers.take() {
             readers.stop_and_join();
         }
@@ -781,6 +763,7 @@ impl ScenarioRun {
         if let Some(sampler) = self.sampler.take() {
             sampler.join().expect("sampling thread completed");
         }
+        shutdown_sample_start
     }
 
     fn report(

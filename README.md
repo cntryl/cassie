@@ -62,8 +62,14 @@ The Tier 1-6 ownership, timing, fixture, evidence, and full-suite acceptance rul
 Pushes to `main` trigger the `Containers` workflow to build `linux/amd64` and
 `linux/arm64` images and publish the rolling `:main` and `:latest` tags.
 
-The image build uses fat link-time optimization with one codegen unit.
-`cargo build --release` does not, so its timings do not describe the image.
+The image uses a release build with link-time optimization disabled and 16
+codegen units to reduce build time. To reproduce the previous settings, use
+fat link-time optimization and one codegen unit:
+
+```sh
+docker build --build-arg CARGO_PROFILE_RELEASE_LTO=fat \
+  --build-arg CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 -t cassie:fat-lto .
+```
 
 The `Release` workflow releases `ghcr.io/cntryl/cassie` from `main`. Its called
 `Containers` workflow publishes the immutable `:<semver>` manifest plus

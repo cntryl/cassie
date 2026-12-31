@@ -15,19 +15,23 @@ WORKDIR /usr/src/cassie
 
 FROM chef AS planner
 
-COPY . .
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ ./crates/
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 
-ENV CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+# Use the same release settings for dependencies and the server.
+ARG CARGO_PROFILE_RELEASE_LTO=off
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 
 COPY --from=planner /usr/src/cassie/recipe.json recipe.json
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	cargo chef cook --release --locked --recipe-path recipe.json
 
-COPY . .
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ ./crates/
 
 # Full commit hash of the source, reported as part of service.version.
 ARG CASSIE_BUILD_REVISION=""
@@ -38,11 +42,11 @@ ENV CASSIE_BUILD_REVISION=$CASSIE_BUILD_REVISION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	rm -f target/release/cassie target/release/deps/cassie* \
 	&& cargo build --release --locked --bin cassie \
-	&& strip target/release/cassie || true
+	&& (strip target/release/cassie || true)
 
 FROM node:26-bookworm-slim AS ui-builder
 
-RUN npm install --global npm@12.2.1
+RUN --mount=type=cache,target=/root/.npm npm install --global npm@12.2.1
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates \
@@ -51,7 +55,7 @@ RUN apt-get update \
 WORKDIR /usr/src/cassie/ui
 
 COPY ui/package.json ui/package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY ui/ ./
 RUN npm run build

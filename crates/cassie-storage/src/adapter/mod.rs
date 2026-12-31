@@ -219,6 +219,10 @@ pub fn set_projection_hash_maintenance_failure_point(enabled: bool) {
     PROJECTION_HASH_MAINTENANCE_FAILPOINT.set(enabled);
 }
 
+pub(crate) fn is_projection_hash_maintenance_failure_point_set() -> bool {
+    PROJECTION_HASH_MAINTENANCE_FAILPOINT.get()
+}
+
 pub(crate) fn check_projection_hash_maintenance_failure_point() -> Result<(), CassieError> {
     if PROJECTION_HASH_MAINTENANCE_FAILPOINT.replace(false) {
         return Err(CassieError::Execution(

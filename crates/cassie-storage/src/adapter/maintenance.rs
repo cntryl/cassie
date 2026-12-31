@@ -305,6 +305,23 @@ impl Midge {
         )
     }
 
+    /// Like `complete_projection_hash_maintenance`, for a confirmed native
+    /// buffered commit of rows of the relation `relation_id`.
+    pub(super) fn complete_acknowledged_hash_maintenance(
+        &self,
+        collection: &str,
+        target_generation: u64,
+        row_delta: i64,
+        relation_id: u64,
+    ) -> Result<(), CassieError> {
+        self.complete_projection_hash_maintenance_inner(
+            collection,
+            target_generation,
+            row_delta,
+            HashFinish::Acknowledged(Some(relation_id)),
+        )
+    }
+
     fn complete_projection_hash_maintenance_inner(
         &self,
         collection: &str,

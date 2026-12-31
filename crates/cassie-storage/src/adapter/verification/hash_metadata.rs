@@ -135,7 +135,7 @@ impl Midge {
         }
     }
 
-    fn populate_projection_hash_metadata(
+    pub(super) fn populate_projection_hash_metadata(
         metadata: &mut ProjectionMeta,
         rows: &[RowHashRecord],
         ranges: &[RangeHashRecord],

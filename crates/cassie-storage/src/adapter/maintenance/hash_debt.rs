@@ -77,7 +77,7 @@ pub(in crate::adapter) struct ObservedHashDebt {
 }
 
 impl ObservedHashDebt {
-    pub(super) fn read(
+    pub(in crate::adapter) fn read(
         tx: &AdapterTransaction,
         collection: &str,
         generation: u64,

@@ -484,6 +484,9 @@ fn publish_selected_groups(
         cassie.midge.write_options_buffered(),
     );
     source.stage_publication(&mut options, &updated, None, Some(index))?;
+    if cassie.rollups_for_source(&meta.source_collection).len() == 1 {
+        source.stage_debt_retirement(&mut options)?;
+    }
     let report = cassie
         .midge
         .apply_document_write_batch_with_options(&meta.output_collection, operations, &options)

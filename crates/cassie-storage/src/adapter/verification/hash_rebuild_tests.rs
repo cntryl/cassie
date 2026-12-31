@@ -2,7 +2,9 @@
 
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
+use super::super::hash_in_commit::{ROWS_READ_IN_TRANSACTION, TABLES_READ};
 use super::{Midge, RangeHashRecord, RowHashRecord};
+use crate::adapter::projections::ReplayBatchCommit;
 use crate::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
 use crate::catalog::{IndexKind, IndexMeta};
 use std::collections::BTreeMap;
@@ -223,4 +225,200 @@ fn should_record_column_debt_only_for_a_table_that_may_need_it() {
 
     // Assert
     assert_eq!([plain, indexed, outstanding], [false, true, true]);
+}
+
+/// The stored hashes without the times at which they were computed.
+fn stored_hashes(midge: &Midge, table: &str) -> String {
+    let mut rows = midge.list_row_hashes(table).unwrap();
+    let mut ranges = midge.list_range_hashes(table).unwrap();
+    let mut root = midge.root_hash(table).unwrap();
+    for row in &mut rows {
+        row.computed_ms = 0;
+    }
+    for range in &mut ranges {
+        range.computed_ms = 0;
+    }
+    if let Some(root) = &mut root {
+        root.computed_ms = 0;
+    }
+    format!("{rows:#?}\n{ranges:#?}\n{root:#?}")
+}
+
+/// Refs #1350
+#[test]
+fn should_publish_the_hashes_of_a_rebuild_with_every_write() {
+    // Arrange
+    let write = |id: usize, value: &str| DocumentWriteOp::Put {
+        id: format!("{id:03}"),
+        payload: serde_json::json!({"value": value}),
+    };
+    let delete = |id: usize| DocumentWriteOp::Delete {
+        id: format!("{id:03}"),
+    };
+    let (midge, table) = marked_table();
+    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    let batches = [
+        ("update", vec![write(7, "a")], 300),
+        ("same row", vec![write(7, "a"), write(7, "b")], 300),
+        (
+            "insert between",
+            vec![write(900, "a"), write(150, "a")],
+            301,
+        ),
+        ("missing delete", vec![delete(700)], 301),
+        ("insert and delete", vec![write(701, "a"), delete(701)], 301),
+        ("delete", vec![delete(0), delete(299)], 299),
+        ("fill", (0..512).map(|id| write(id, "a")).collect(), 513),
+        ("large", vec![write(600, "a")], 514),
+        ("shrink", vec![delete(600), delete(900)], 512),
+        ("small", vec![write(3, "z")], 512),
+        ("empty", (0..512).map(delete).collect(), 0),
+        ("again", vec![write(1, "a")], 1),
+    ];
+
+    for (name, batch, count) in batches {
+        // Act
+        midge
+            .apply_document_write_batch_with_options(&table, batch, &options)
+            .unwrap();
+        let published = stored_hashes(&midge, &table);
+        let metadata = midge.projection_metadata(&table).unwrap().unwrap().hashes;
+        let has_debt = midge.has_projection_hash_maintenance_debt(&table).unwrap();
+
+        // Assert
+        assert!(!has_debt, "{name}");
+        assert_eq!(metadata.rows.row_count, count, "{name}");
+        if count <= 512 {
+            let root = midge.rebuild_projection_hashes(&table).unwrap();
+            assert_eq!(published, stored_hashes(&midge, &table), "{name}");
+            assert_eq!(metadata.root.digest, Some(root.digest), "{name}");
+        } else {
+            assert!(midge.root_hash(&table).unwrap().is_none(), "{name}");
+        }
+    }
+}
+
+/// Refs #1350
+#[test]
+fn should_leave_hashes_to_recovery_when_an_earlier_marker_is_unreadable() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let key = Midge::maintenance_debt_key(&table, "projection_hash");
+    store(&midge, &table, key.clone(), b"unreadable".to_vec());
+
+    // Act
+    put(&midge, &table, 7, "new");
+
+    // Assert
+    let tx = midge.begin_data_readonly_tx_for(&table).unwrap();
+    assert_eq!(tx.get(&key).unwrap().as_deref(), Some(&b"unreadable"[..]));
+    assert!(midge.root_hash(&table).unwrap().is_none());
+}
+
+/// The transaction of a write keeps the other writers of its database out.
+/// Refs #1350
+#[test]
+fn should_hash_only_the_written_rows_in_their_transaction() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    let batch = vec![
+        DocumentWriteOp::Put {
+            id: "007".to_owned(),
+            payload: serde_json::json!({"value": "new"}),
+        },
+        DocumentWriteOp::Delete {
+            id: "008".to_owned(),
+        },
+    ];
+    ROWS_READ_IN_TRANSACTION.set(0);
+
+    // Act
+    midge
+        .apply_document_write_batch_with_options(&table, batch, &options)
+        .unwrap();
+
+    // Assert
+    assert_eq!(ROWS_READ_IN_TRANSACTION.get(), 2);
+    assert_eq!(midge.root_hash(&table).unwrap().unwrap().row_count, 299);
+}
+
+/// Refs #1350
+#[test]
+fn should_rebuild_the_hashes_when_the_published_row_count_is_wrong() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let mut metadata = midge.projection_metadata(&table).unwrap().unwrap();
+    metadata.hashes.rows.row_count = 7;
+    midge.put_projection_metadata(&metadata).unwrap();
+
+    // Act
+    put(&midge, &table, 300, "new");
+
+    // Assert
+    let root = midge.root_hash(&table).unwrap().unwrap();
+    let published = midge.projection_metadata(&table).unwrap().unwrap().hashes;
+    assert_eq!((root.row_count, published.rows.row_count), (301, 301));
+    assert!(!midge.has_projection_hash_maintenance_debt(&table).unwrap());
+}
+
+/// Refs #1350
+#[test]
+fn should_count_the_rows_of_an_unfinished_write_with_the_next_one() {
+    // Arrange
+    let (midge, table) = marked_table();
+    commit_row(&midge, &table, 300);
+
+    // Act
+    put(&midge, &table, 301, "new");
+
+    // Assert
+    let published = stored_hashes(&midge, &table);
+    let metadata = midge.projection_metadata(&table).unwrap().unwrap();
+    midge.rebuild_projection_hashes(&table).unwrap();
+    assert_eq!(metadata.hashes.rows.row_count, 302);
+    assert_eq!(published, stored_hashes(&midge, &table));
+}
+
+/// A projector sends a batch again after a lost acknowledgment.
+/// Refs #1350
+#[test]
+fn should_not_read_the_table_for_a_replay_without_new_events() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let mut metadata = midge.projection_metadata(&table).unwrap().unwrap();
+    let mut read = Vec::new();
+
+    for new_event_ids in [vec!["event-1".to_owned()], vec![]] {
+        let writes = new_event_ids.iter().map(|_| DocumentWriteOp::Put {
+            id: "007".to_owned(),
+            payload: serde_json::json!({"value": "new"}),
+        });
+        let replay = ReplayBatchCommit {
+            expected_metadata: Some(metadata.clone()),
+            metadata: metadata.clone(),
+            source_identity: "stream".to_owned(),
+            batch_id: "batch".to_owned(),
+            observed_events: Vec::new(),
+            new_event_ids: new_event_ids.clone(),
+        };
+        let options = DocumentWriteBatchOptions::for_replay(
+            midge.write_options_buffered(),
+            replay,
+            Vec::new(),
+            false,
+        );
+        TABLES_READ.set(0);
+
+        // Act
+        midge
+            .apply_document_write_batch_with_options(&table, writes.collect(), &options)
+            .unwrap();
+        read.push(TABLES_READ.get());
+        metadata = midge.projection_metadata(&table).unwrap().unwrap();
+    }
+
+    // Assert
+    assert_eq!(read, [1, 0]);
+    assert_eq!(metadata.hashes.root.row_count, 300);
 }

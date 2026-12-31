@@ -1,5 +1,6 @@
 use crate::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
+use crate::types::Value;
 use cassie_storage::adapter::{observe_native_commits, NativeCommitObservation};
 
 fn fixture() -> (Cassie, String) {
@@ -365,4 +366,108 @@ fn should_maintain_time_series_index_in_replay_commit_without_a_full_rebuild() {
         Some(0),
         "the in-transaction index must stay readable without a row fallback"
     );
+}
+
+/// Refs #1350.
+#[test]
+fn should_publish_a_rollup_with_its_hashes_in_two_commits() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE events (device TEXT NOT NULL, at TIMESTAMP NOT NULL, amount INT NOT NULL)",
+        "CREATE INDEX events_at ON events USING time_series (at) \
+         WITH (bucket_width = '1 day', partition_by = device)",
+        "INSERT INTO events VALUES ('a', '2026-01-01', 1), ('b', '2026-01-01', 2)",
+        "CREATE ROLLUP daily ON events USING time_bucket('1 day', at) GROUP BY device \
+         AGGREGATES COUNT(*) AS total, SUM(amount) AS amount_sum",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).unwrap();
+    }
+    let source = cassie.midge.canonical_collection_name("events");
+    let rollup = cassie.rollups_for_source(&source)[0]
+        .output_collection
+        .clone();
+    let mut replay = batch(&source);
+    replay.events[0].payload =
+        Some(serde_json::json!({"device": "a", "at": "2026-01-01T01:00:00Z", "amount": 5}));
+
+    // Act
+    let (result, writes) = observe_native_commits(|| cassie.replay_projection_batch(replay));
+
+    // Assert
+    assert_eq!(result.unwrap().applied_event_count, 1);
+    let rows = cassie
+        .execute_sql(
+            &session,
+            "SELECT time_bucket('1 day', at) AS bucket, device, COUNT(*) AS total, \
+             SUM(amount) AS amount_sum FROM events GROUP BY bucket, device ORDER BY bucket, device",
+            vec![],
+        )
+        .unwrap();
+    let totals = rows.rows().iter().map(|row| row[1..].to_vec());
+    assert_eq!(
+        totals.collect::<Vec<_>>(),
+        [("a", 2, 6), ("b", 1, 2)].map(|(device, total, sum)| {
+            vec![
+                Value::String(device.to_owned()),
+                Value::Int64(total),
+                Value::Int64(sum),
+            ]
+        })
+    );
+    assert_eq!(
+        cassie.metrics()["rollups"]["last_fallback_reason"].as_str(),
+        Some("")
+    );
+    let root = cassie.midge.root_hash(&rollup).unwrap().unwrap();
+    assert_eq!(root.row_count, 2);
+    assert!(!cassie
+        .midge
+        .has_projection_hash_maintenance_debt(&rollup)
+        .unwrap());
+    assert!(!cassie.midge.has_rollup_maintenance_debt(&source).unwrap());
+    // The rows and the rollup, each with its hashes.
+    assert_eq!(writes.succeeded, 2, "{writes:?}");
+}
+
+/// The refresh marker of a table goes only once all of its rollups are current.
+/// Refs #1350.
+#[test]
+fn should_refresh_every_rollup_before_the_marker_is_removed() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE events (device TEXT NOT NULL, at TIMESTAMP NOT NULL, amount INT NOT NULL)",
+        "CREATE INDEX events_at ON events USING time_series (at) \
+         WITH (bucket_width = '1 day', partition_by = device)",
+        "INSERT INTO events VALUES ('a', '2026-01-01', 1)",
+        "CREATE ROLLUP counts ON events USING time_bucket('1 day', at) GROUP BY device \
+         AGGREGATES COUNT(*) AS total",
+        "CREATE ROLLUP sums ON events USING time_bucket('1 day', at) GROUP BY device \
+         AGGREGATES COUNT(*) AS total, SUM(amount) AS amount_sum",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).unwrap();
+    }
+    let source = cassie.midge.canonical_collection_name("events");
+    let mut replay = batch(&source);
+    replay.events[0].payload =
+        Some(serde_json::json!({"device": "a", "at": "2026-01-01T01:00:00Z", "amount": 5}));
+
+    // Act
+    cassie.replay_projection_batch(replay).unwrap();
+
+    // Assert
+    let generation = cassie.midge.collection_generation(&source).unwrap();
+    let rollups = cassie.rollups_for_source(&source);
+    assert_eq!(rollups.len(), 2);
+    for rollup in rollups {
+        assert!(rollup.is_fresh(generation), "{}", rollup.name);
+        let rows = cassie.midge.scan_documents(&rollup.output_collection);
+        assert_eq!(rows.unwrap()[0].payload["total"], 2, "{}", rollup.name);
+    }
+    assert!(!cassie.midge.has_rollup_maintenance_debt(&source).unwrap());
 }

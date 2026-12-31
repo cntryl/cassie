@@ -451,7 +451,7 @@ impl Midge {
         let report_hash_only = options.requests_hash_only_post_commit()
             && self.native_memory_configuration().mode == "local"
             && !self.has_active_transactional_ddl_scope();
-        for (collection, context, prepared_collection) in prepared_writes {
+        for (collection, mut context, prepared_collection) in prepared_writes {
             let (report, vector_work) = self.apply_prepared_collection_writes(
                 tx,
                 collection,
@@ -460,6 +460,11 @@ impl Midge {
                 options,
             )?;
             if report.has_changes() {
+                if let Some(hashes) = context.committed_hashes.take() {
+                    applied
+                        .committed_hashes
+                        .insert(collection.to_owned(), hashes);
+                }
                 self.refresh_vector_index_states_in_tx(
                     tx,
                     &context.row_schema,

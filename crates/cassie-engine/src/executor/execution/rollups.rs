@@ -372,6 +372,7 @@ pub(super) fn try_execute_rollup_query(
     }
 
     let mut batches = scan::scan(cassie, None, &rollup.output_collection, controls)?;
+    show_bigint_sums(cassie, &rollup, user_functions, &mut batches);
     if !plan.order.is_empty() {
         let order = output_order::rollup_output_order(&rollup, plan);
         let eval = sort::EvalInput {
@@ -400,6 +401,42 @@ pub(super) fn try_execute_rollup_query(
     cassie.runtime.record_rollup_rewrite(rollup.name);
     check_timeout(controls)?;
     Ok(Some(rows))
+}
+
+/// A `SUM` of BIGINT is NUMERIC, and the rollup stores it as one. The aggregate
+/// itself answers with an integer while the sum fits one.
+fn show_bigint_sums(
+    cassie: &Cassie,
+    rollup: &RollupMeta,
+    user_functions: &HashMap<String, FunctionMeta>,
+    batches: &mut [Batch],
+) {
+    let Some(schema) = cassie.midge.collection_schema(&rollup.source_collection) else {
+        return;
+    };
+    let sums = rollup.aggregates.iter().filter(|aggregate| {
+        aggregate.function == "sum"
+            && matching::stored_aggregate(aggregate).is_some_and(|function| {
+                let argument = function.args.first();
+                argument.is_some_and(|argument| {
+                    crate::sql::binder::infer_expr_type(argument, &schema, user_functions, &[])
+                        == Some(DataType::BigInt)
+                })
+            })
+    });
+    let sums = sums.map(|sum| sum.alias.as_str()).collect::<Vec<_>>();
+    if sums.is_empty() {
+        return;
+    }
+    for (name, value) in batches.iter_mut().flatten().flat_map(BatchRow::entries_mut) {
+        if let Value::Typed(sum) = value {
+            if sums.contains(&&**name) {
+                if let Ok(sum) = sum.text().parse() {
+                    *value = Value::Int64(sum);
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn mark_source_rollups_stale(cassie: &Cassie, source: &str) -> Result<(), QueryError> {

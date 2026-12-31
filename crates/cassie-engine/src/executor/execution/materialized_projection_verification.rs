@@ -9,7 +9,7 @@ use cassie_maintenance::projections::verification::{
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
-use cassie_storage::adapter::IntegrityCheckReport;
+use cassie_storage::adapter::{IntegrityCheckReport, QueryStorageRequest};
 
 pub(crate) fn projection_verification_column_definitions() -> [(&'static str, DataType); 10] {
     [
@@ -53,7 +53,7 @@ pub(in crate::executor::execution) fn verify_projection(
         controls,
     )?;
     let output = result.finish()?;
-    publish_verification(cassie, verification)?;
+    publish_verification(cassie, verification, controls)?;
     Ok(output)
 }
 
@@ -64,13 +64,13 @@ pub(in crate::executor::execution) fn verify_projection_state(
 ) -> Result<catalog::ProjectionVerificationState, QueryError> {
     let verification = prepare_verification(cassie, statement)?;
     check_timeout(controls)?;
-    publish_verification(cassie, verification)
+    publish_verification(cassie, verification, controls)
 }
 
 struct Verification {
     target: VerificationTarget,
     report: IntegrityCheckReport,
-    projection: catalog::ProjectionMeta,
+    integrity: catalog::ProjectionIntegrityReportMeta,
 }
 
 fn prepare_verification(
@@ -99,54 +99,84 @@ fn prepare_verification(
         completed_ms,
         last_error: report.last_error.clone(),
     };
-    let mut projection = cassie
-        .catalog
-        .get_projection_metadata(&target.metadata_key)
-        .or_else(|| {
-            cassie
-                .catalog
-                .get_materialized_projection(&target.metadata_key)
-        })
-        .unwrap_or_else(|| catalog::ProjectionMeta::new(&target.metadata_key, 1));
-    projection.integrity = persisted;
-    if let Some(version_id) = target.version_id.as_deref() {
-        if let Some(version) = projection
-            .versions
-            .iter_mut()
-            .find(|version| version.version_id == version_id)
-        {
-            version.verification.state = report.state.clone();
-            version.verification.completed_ms = completed_ms;
-            version.verification.mismatch_count = report
-                .mismatch_count
-                .saturating_add(report.missing_count)
-                .saturating_add(report.stale_count);
-            version.verification.unverifiable_ranges =
-                report.missing_count.saturating_add(report.stale_count);
-            version
-                .verification
-                .failure_reason
-                .clone_from(&report.last_error);
-        }
-    }
     Ok(Verification {
         target,
         report,
-        projection,
+        integrity: persisted,
     })
 }
 
+/// Adds the report to the metadata as it is stored now. The copy of the catalog
+/// can be older, and would take back the row count of a later write.
 fn publish_verification(
     cassie: &Cassie,
     verification: Verification,
+    controls: &QueryExecutionControls,
 ) -> Result<catalog::ProjectionVerificationState, QueryError> {
-    let state = verification.report.state;
-    persist_projection_metadata(cassie, verification.projection)?;
+    let Verification {
+        target,
+        report,
+        integrity,
+    } = verification;
+    let key = cassie.midge.canonical_collection_name(&target.metadata_key);
+    cassie.midge.with_transaction_write_gates(
+        std::slice::from_ref(&key),
+        false,
+        &controls.storage_request(),
+        || {
+            let stored = cassie
+                .midge
+                .projection_metadata(&key)
+                .map_err(QueryError::from)?;
+            let mut projection = stored
+                .or_else(|| cassie.catalog.get_projection_metadata(&target.metadata_key))
+                .or_else(|| {
+                    cassie
+                        .catalog
+                        .get_materialized_projection(&target.metadata_key)
+                })
+                .unwrap_or_else(|| catalog::ProjectionMeta::new(&target.metadata_key, 1));
+            add_report(
+                &mut projection,
+                target.version_id.as_deref(),
+                &report,
+                integrity,
+            );
+            persist_projection_metadata(cassie, projection)
+        },
+    )?;
     cassie.runtime.record_projection_integrity_verification(
-        verification.target.metadata_key,
-        state != catalog::ProjectionVerificationState::Verified,
+        target.metadata_key,
+        report.state != catalog::ProjectionVerificationState::Verified,
     );
-    Ok(state)
+    Ok(report.state)
+}
+
+fn add_report(
+    projection: &mut catalog::ProjectionMeta,
+    version_id: Option<&str>,
+    report: &IntegrityCheckReport,
+    integrity: catalog::ProjectionIntegrityReportMeta,
+) {
+    let completed_ms = integrity.completed_ms;
+    projection.integrity = integrity;
+    let version = version_id.and_then(|version_id| {
+        projection
+            .versions
+            .iter_mut()
+            .find(|version| version.version_id == version_id)
+    });
+    if let Some(version) = version {
+        let verification = &mut version.verification;
+        verification.state = report.state.clone();
+        verification.completed_ms = completed_ms;
+        verification.mismatch_count = report
+            .mismatch_count
+            .saturating_add(report.missing_count)
+            .saturating_add(report.stale_count);
+        verification.unverifiable_ranges = report.missing_count.saturating_add(report.stale_count);
+        verification.failure_reason.clone_from(&report.last_error);
+    }
 }
 
 fn resolve_verification_target(

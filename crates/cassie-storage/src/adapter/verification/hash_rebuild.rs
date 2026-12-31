@@ -138,6 +138,37 @@ impl Midge {
         &self,
         collection: &str,
     ) -> Result<RootHashRecord, CassieError> {
+        let name = self.canonical_collection_name(collection);
+        let write_gate = self.collection_write_gate(&name);
+        let _write_guard = write_gate.lock();
+        // The rebuild counts all rows, so the change that a marker states would
+        // be counted twice if the marker outlived it.
+        let finish = {
+            let tx = self.begin_data_readonly_tx_for(&name)?;
+            let generation = Self::load_collection_generation_from_tx(&tx, &name)?;
+            ObservedHashDebt::read(&tx, &name, generation)?
+                .filter(|debt| debt.owned_bytes().is_some())
+                .zip(Self::load_row_schema_from_tx(&tx, &name)?)
+                .map(|(debt, schema)| BufferedHashFinish {
+                    relation: schema.relation_id,
+                    coalesce: true,
+                    debt: Some(debt),
+                })
+        };
+        let (root, cleanup) = self.rebuild_projection_hashes_with_finish(&name, finish.as_ref())?;
+        if let (HashDebtCleanup::Separate, Some(debt)) =
+            (cleanup, finish.and_then(|finish| finish.debt))
+        {
+            self.clear_counted_hash_debt(&name, &debt)?;
+        }
+        Ok(root)
+    }
+
+    /// Rebuilds the hashes for a caller that settles the marker itself.
+    pub(in crate::adapter) fn rebuild_hashes_beside_marker(
+        &self,
+        collection: &str,
+    ) -> Result<RootHashRecord, CassieError> {
         self.rebuild_projection_hashes_with_finish(collection, None)
             .map(|(root, _)| root)
             .map_err(CassieError::from)

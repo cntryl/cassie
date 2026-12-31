@@ -112,8 +112,7 @@ impl GroupChanges {
             |field| {
                 !self
                     .not_null
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(field))
+                    .contains(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
             },
         )
     }

@@ -131,7 +131,7 @@ impl ObservedHashDebt {
             .is_some_and(|marker| !marker.overlapping)
     }
 
-    pub(super) fn owned_bytes(&self) -> Option<&[u8]> {
+    pub(in crate::adapter) fn owned_bytes(&self) -> Option<&[u8]> {
         self.marker.as_ref().map(|_| self.raw.as_slice())
     }
 

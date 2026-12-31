@@ -73,10 +73,12 @@ impl Cassie {
                 .map(|aggregate| aggregate.expression.as_str());
             for column in cassie_maintenance::rollups::incremental::aggregate_columns(aggregates) {
                 let stored = schema.as_ref().and_then(|schema| {
-                    schema
-                        .fields
-                        .iter()
-                        .find(|field| field.name.eq_ignore_ascii_case(&column))
+                    schema.fields.iter().find(|field| {
+                        crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                            &column,
+                            &field.name,
+                        )
+                    })
                 });
                 fields.extend(stored.map(|field| field.name.clone()));
             }

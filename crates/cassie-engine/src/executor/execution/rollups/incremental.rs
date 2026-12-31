@@ -6,6 +6,7 @@ use std::mem::size_of;
 use crate::catalog::{IndexKind, RollupMeta, RollupState};
 use crate::runtime::RollupGroupSnapshot;
 use crate::sql::ast::Expr;
+use crate::sql::ColumnIdentifierPath;
 use crate::types::{temporal::parse_timestamp_utc, DataType};
 use cassie_maintenance::rollups::group_payload;
 use cassie_maintenance::rollups::incremental::{
@@ -131,17 +132,18 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
         _ => return None,
     }
     let schema = cassie.midge.collection_schema(&meta.source_collection)?;
-    let timestamp = schema
-        .fields
-        .iter()
-        .find(|field| field.name.eq_ignore_ascii_case(&meta.timestamp_field))?;
+    // The rollup names its columns as SQL references do, and the index as the
+    // schema does.
+    let named = |reference: &str| {
+        schema
+            .fields
+            .iter()
+            .find(|field| ColumnIdentifierPath::reference_matches_stored(reference, &field.name))
+    };
+    let timestamp = named(&meta.timestamp_field)?;
     // NOT NULL is a catalog constraint; the stored field schema stays nullable.
     let not_null = cassie.catalog.not_null_fields(&meta.source_collection);
-    let is_not_null = |name: &str| {
-        not_null
-            .iter()
-            .any(|field| field.eq_ignore_ascii_case(name))
-    };
+    let is_not_null = |name: &str| not_null.contains(&ColumnIdentifierPath::stored_field_key(name));
     if !is_not_null(&timestamp.name)
         || !matches!(
             &timestamp.data_type,
@@ -149,22 +151,25 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
                 | DataType::Extended(crate::types::extended::ExtendedType::TimestampTz { .. })
         )
         || !meta.group_keys.iter().all(|group_key| {
-            schema.fields.iter().any(|field| {
-                field.name.eq_ignore_ascii_case(group_key)
-                    && is_not_null(&field.name)
-                    && field.data_type == DataType::Text
-            })
+            named(group_key)
+                .is_some_and(|field| is_not_null(&field.name) && field.data_type == DataType::Text)
         })
     {
         return None;
     }
+    // The option of the index does not keep the quotes of a name.
+    let is_partitioned_by = |option: &str, group_key: &str| {
+        let exact = schema.fields.iter().find(|field| field.name == option);
+        exact.or_else(|| named(option)).map(|field| &field.name)
+            == named(group_key).map(|field| &field.name)
+    };
     cassie
         .catalog
         .list_indexes(&meta.source_collection)
         .into_iter()
         .find(|index| {
             index.kind == IndexKind::TimeSeries
-                && index.field.eq_ignore_ascii_case(&meta.timestamp_field)
+                && index.field == timestamp.name
                 && index.options.get("bucket_width").is_some_and(|width| {
                     width.trim().eq_ignore_ascii_case(meta.bucket_width.trim())
                 })
@@ -174,7 +179,7 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
                         && partition
                             .split(',')
                             .zip(&meta.group_keys)
-                            .all(|(actual, expected)| actual.trim().eq_ignore_ascii_case(expected))
+                            .all(|(actual, expected)| is_partitioned_by(actual.trim(), expected))
                 })
         })
 }
@@ -211,7 +216,7 @@ fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<Aggreg
         ) && bucket_seconds(meta) != Some(maintenance::DAILY_BUCKET_SECONDS)
             || matches!(&aggregate.kind, AggregateKind::Sum(column)
             if schema.fields.iter().any(|field| {
-                field.name.eq_ignore_ascii_case(column) && field.data_type == DataType::BigInt
+                field.name == *column && field.data_type == DataType::BigInt
             }))
     }) {
         return None;

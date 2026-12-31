@@ -84,7 +84,12 @@ impl<'a> DocumentBatchReader<'a> {
         &mut self,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<DocumentRef>, CassieError> {
-        if self.fetched.is_empty() && !self.reads_single_rows() {
+        if self.ahead.give_back(Some(controls)) {
+            for (id, _) in self.fetched.drain(..).rev() {
+                self.queued.push_front(id);
+            }
+        }
+        if self.fetched.is_empty() && !self.column_store {
             self.fetch(controls)?;
         }
         if self.fetched.is_empty() {
@@ -113,12 +118,13 @@ impl<'a> DocumentBatchReader<'a> {
         }))
     }
 
-    fn reads_single_rows(&self) -> bool {
-        self.column_store || self.ahead.reads_single_rows(self.queued.len())
-    }
-
+    /// Reads the next rows ahead, or none when the next row is read on its own.
     fn fetch(&mut self, controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
-        let rows = self.ahead.window().min(self.queued.len());
+        let queued = self.queued.len();
+        let rows = self.ahead.rows(Some(controls), queued);
+        if queued < 2 || (rows == 1 && self.ahead.knows_row_size()) {
+            return Ok(());
+        }
         let mut ahead = std::mem::replace(&mut self.ahead, ReadAhead::new());
         let size = |raw: &Option<Bytes>| raw.as_ref().map_or(0, Bytes::len);
         let raw = ahead.read(Some(controls), rows, size, || self.read_rows(rows));

@@ -209,3 +209,47 @@ fn should_hide_truncated_rows_from_a_batch() {
     let hidden = (0..20).filter(|row| rows[*row].is_none());
     assert_eq!(hidden.collect::<Vec<_>>(), (5..10).collect::<Vec<_>>());
 }
+
+/// Reads every row while the caller reserves memory for it, and returns the
+/// first budget from `least` up that refused the caller.
+fn first_refusal(midge: &Arc<Midge>, least: usize, per_row: usize, keep: bool) -> Option<usize> {
+    let ids = (0..ROWS).map(id).collect::<Vec<_>>();
+    (least..least + 200_000).step_by(499).find(|budget| {
+        let request = TestRequest::with_budget(*budget);
+        let mut reader = queued(midge, &ids);
+        let mut kept = Vec::new();
+        ids.iter().any(|_| {
+            let _row = read_all(&mut reader, 1, &request.context());
+            let reservation = request.context().reserve_query_memory(per_row);
+            let refused = reservation.is_err();
+            if keep {
+                kept.extend(reservation);
+            }
+            refused
+        })
+    })
+}
+
+#[test]
+fn should_leave_the_memory_that_the_caller_needs_for_each_row() {
+    // Arrange
+    let midge = fixture(1_000);
+
+    // Act
+    let refused = first_refusal(&midge, 3_000, 3_000, false);
+
+    // Assert
+    assert_eq!(refused, None);
+}
+
+#[test]
+fn should_give_memory_back_to_a_caller_that_keeps_rows() {
+    // Arrange
+    let midge = fixture(1_000);
+
+    // Act
+    let refused = first_refusal(&midge, 1_500 * ROWS, 1_500, true);
+
+    // Assert
+    assert_eq!(refused, None);
+}

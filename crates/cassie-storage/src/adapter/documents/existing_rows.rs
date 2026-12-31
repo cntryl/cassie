@@ -7,7 +7,8 @@ use bytes::Bytes;
 
 use super::read_ahead::ReadAhead;
 use super::{CassieError, DocumentWriteBatchContext, ExistingDocumentState, Midge, PreparedWrite};
-use crate::adapter::{AdapterTransaction, NativePublicationControlScope};
+use crate::adapter::statement_read::NativeRequestControls;
+use crate::adapter::{AdapterTransaction, NativePublicationControlScope, StorageRequestContext};
 
 /// The values under the current and the old-format key of a row.
 type StoredRow = [Option<Bytes>; 2];
@@ -27,13 +28,16 @@ fn count_lookup_call() {
 /// A storage call reads the rows of several writes, but never of two writes to
 /// the same row: the second has to see what the first one staged.
 pub(super) struct ExistingRows {
+    controls: Option<StorageRequestContext<'static>>,
     ahead: ReadAhead,
     fetched: VecDeque<StoredRow>,
 }
 
 impl ExistingRows {
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
+        let request = NativePublicationControlScope::current_request_controls();
         Self {
+            controls: request.as_ref().map(NativeRequestControls::context),
             ahead: ReadAhead::new(),
             fetched: VecDeque::new(),
         }
@@ -51,13 +55,17 @@ impl ExistingRows {
         if context.uses_column_store {
             return existing_column_row(tx, collection, context, id);
         }
+        if self.ahead.give_back(self.controls.as_ref()) {
+            self.fetched.clear();
+        }
         // Rows are read one at a time until one was found: new rows have
         // nothing to read ahead.
-        if self.fetched.is_empty()
-            && self.ahead.window() > 1
-            && !self.ahead.reads_single_rows(rest.len() + 1)
-        {
-            self.fetch(tx, collection, context, id, rest)?;
+        if self.fetched.is_empty() {
+            let rows = self.ahead.rows(self.controls.as_ref(), rest.len() + 1);
+            if rows > 1 {
+                let ids = std::iter::once(id).chain(rest.iter().map(|write| write.id));
+                self.fetch(tx, collection, context, ids.take(rows))?;
+            }
         }
         let row = if let Some(row) = self.fetched.pop_front() {
             self.ahead.release(stored_bytes(&row));
@@ -76,20 +84,15 @@ impl ExistingRows {
         existing_row_state(tx, context, &row)
     }
 
-    fn fetch<A>(
+    fn fetch<'w, A>(
         &mut self,
         tx: &AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
-        id: &str,
-        rest: &[PreparedWrite<'_>],
+        ids: impl Iterator<Item = &'w str>,
     ) -> Result<(), CassieError> {
         let mut seen = HashSet::new();
-        let ids = std::iter::once(id)
-            .chain(rest.iter().map(|write| write.id))
-            .take(self.ahead.window())
-            .take_while(|id| seen.insert(*id))
-            .collect::<Vec<_>>();
+        let ids = ids.take_while(|id| seen.insert(*id)).collect::<Vec<_>>();
         let relation = context.row_schema.relation_id;
         let read = || {
             let current = ids.iter().map(|id| Midge::row_key(relation, id));
@@ -102,11 +105,8 @@ impl ExistingRows {
             let rows = current.into_iter().zip(legacy);
             Ok(rows.map(|(current, legacy)| [current, legacy]).collect())
         };
-        let request = NativePublicationControlScope::current_request_controls();
-        let controls = request.as_ref().map(|request| request.context());
-        let rows = self
-            .ahead
-            .read(controls.as_ref(), ids.len(), stored_bytes, read)?;
+        let controls = self.controls.as_ref();
+        let rows = self.ahead.read(controls, ids.len(), stored_bytes, read)?;
         self.fetched.extend(rows);
         Ok(())
     }

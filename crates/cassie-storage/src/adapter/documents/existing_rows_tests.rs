@@ -1,6 +1,10 @@
+use super::super::read_ahead::SINGLE_ROWS;
 use super::super::{DocumentWriteBatchOptions, DocumentWriteBatchReport, DocumentWriteOp};
 use super::{Midge, LOOKUP_CALLS};
-use crate::catalog::FieldConstraint;
+use crate::adapter::request_test_support::TestRequest;
+use crate::adapter::{IndexMeta, NativePublicationControlScope, StorageFamily, StorageValueHooks};
+use crate::catalog::{FieldConstraint, IndexKind};
+use cassie_core::types::Value;
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
 const TABLE: &str = "postgres.public.replaced";
@@ -17,9 +21,22 @@ fn put(id: String, value: &str) -> DocumentWriteOp {
     }
 }
 
+/// Evaluates every index expression to the JSONB document in `value`.
+fn json_text_hooks() -> StorageValueHooks {
+    let mut hooks = StorageValueHooks::default().with_scalar_expression_jsonb_type(|_, _| Ok(true));
+    hooks.evaluate_scalar_expression = |_, _, row| {
+        let text = row.payload["value"].as_str().unwrap_or("null");
+        Ok(Value::String(text.to_owned()))
+    };
+    hooks
+}
+
 /// Rows `row-000` to `row-063`, each with its id as its value.
 fn fixture() -> Midge {
     let midge = Midge::new_in_memory("postgres").expect("memory store");
+    midge
+        .install_value_hooks(json_text_hooks())
+        .expect("value hooks");
     midge.ensure_families_ready().expect("families");
     midge.create_namespace("postgres.public").expect("schema");
     let fields = vec![FieldSchema {
@@ -133,4 +150,76 @@ fn should_show_a_write_what_an_earlier_write_of_its_batch_left() {
             some("first"),
         ]
     );
+}
+
+#[test]
+fn should_find_replaced_rows_under_the_old_key() {
+    // Arrange
+    let midge = fixture();
+    let relation = midge.row_schema(TABLE).expect("schema").relation_id;
+    for row in [5, 6] {
+        let key = Midge::row_key(relation, &id(row));
+        let family = StorageFamily::Data;
+        let raw = midge.raw_get(family, &key).expect("read").expect("row");
+        midge
+            .raw_put(family, &Midge::doc_key(TABLE, &id(row)), &raw)
+            .expect("old key");
+        midge.raw_delete(family, &key).expect("remove the new key");
+    }
+
+    // Act
+    let report = write(&midge, (0..ROWS).map(|row| put(id(row), "new")).collect());
+
+    // Assert
+    let expected = (0..ROWS).map(|row| Some(id(row))).collect::<Vec<_>>();
+    assert_eq!(replaced(&report), expected);
+    for row in [5, 6] {
+        let old = midge.raw_get(StorageFamily::Data, &Midge::doc_key(TABLE, &id(row)));
+        assert_eq!(old.expect("read"), None);
+    }
+}
+
+#[test]
+fn should_not_fail_a_write_that_fits_without_reading_ahead() {
+    // Arrange
+    let midge = fixture();
+    let mut index = IndexMeta {
+        definition_semantics_version: 0,
+        collection: TABLE.to_owned(),
+        name: "replaced_document".to_owned(),
+        field: String::new(),
+        fields: Vec::new(),
+        expressions: vec!["value".to_owned()],
+        include_fields: Vec::new(),
+        predicate: None,
+        kind: IndexKind::Scalar,
+        unique: false,
+        options: std::collections::BTreeMap::new(),
+    };
+    index.use_exact_jsonb_keys();
+    index.definition_semantics_version = index.current_definition_version();
+    let document = |row: usize| format!(r#"{{"k":"{row:02000}"}}"#);
+    let batch = || (0..ROWS).map(|row| put(id(row), &document(row)));
+    write(&midge, batch().collect());
+    midge.put_index(&index).expect("expression index");
+
+    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    let fits = |kib: usize| {
+        let request = TestRequest::with_budget(kib * 1_024);
+        let _scope = NativePublicationControlScope::enter(Some(&request.context()));
+        midge
+            .apply_document_write_batch_with_options(TABLE, batch().collect(), &options)
+            .is_ok()
+    };
+    let budgets = 100..300;
+    SINGLE_ROWS.set(true);
+    let expected = budgets.clone().map(fits).collect::<Vec<_>>();
+    SINGLE_ROWS.set(false);
+
+    // Act
+    let actual = budgets.map(fits).collect::<Vec<_>>();
+
+    // Assert
+    assert!(expected.contains(&true) && expected.contains(&false));
+    assert_eq!(actual, expected);
 }

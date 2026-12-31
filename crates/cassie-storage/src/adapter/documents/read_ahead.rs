@@ -12,45 +12,66 @@ const BATCH_GROWTH: usize = 8;
 /// The stored bytes that one storage call may be expected to return.
 const BATCH_BYTES: usize = 4 * 1024 * 1024;
 
+/// A batch may use one part in this many of the query memory budget.
+const BUDGET_SHARE: usize = 16;
+
+#[cfg(test)]
+thread_local! {
+    /// Makes reads on this thread take one row each.
+    pub(super) static SINGLE_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Reading ahead is optional, and the operator that consumes the rows needs the
+/// budget more. A batch takes a small part of it, and none while the request
+/// uses more than half.
 pub(super) struct ReadAhead {
     window: usize,
-    /// Set when query memory did not admit a batch.
-    one_at_a_time: bool,
     largest_row: usize,
     /// Covers the stored bytes of the rows read ahead.
     memory: Option<RequestMemoryReservation>,
 }
 
+type Controls<'a, 'c> = Option<&'a StorageRequestContext<'c>>;
+
 impl ReadAhead {
     pub(super) const fn new() -> Self {
         Self {
             window: 1,
-            one_at_a_time: false,
             largest_row: 0,
             memory: None,
         }
     }
 
-    /// Whether the next of `queued` rows is read on its own.
-    pub(super) const fn reads_single_rows(&self, queued: usize) -> bool {
-        self.one_at_a_time || queued == 1 || (self.window == 1 && self.largest_row > 0)
+    /// Whether a stored row was found, so that its size is known.
+    pub(super) const fn knows_row_size(&self) -> bool {
+        self.largest_row > 0
     }
 
-    /// The rows that the next storage call may read.
-    pub(super) const fn window(&self) -> usize {
-        self.window
+    /// How many of `queued` rows the next storage call may read. It is one
+    /// until the size of a row is known.
+    pub(super) fn rows(&self, controls: Controls<'_, '_>, queued: usize) -> usize {
+        #[cfg(test)]
+        if SINGLE_ROWS.get() {
+            return 1;
+        }
+        let room = controls.map_or(BATCH_BYTES, |controls| {
+            let budget = controls.query_memory_budget_bytes();
+            (budget / 2)
+                .saturating_sub(controls.current_query_memory_bytes())
+                .min(budget / BUDGET_SHARE)
+                .min(BATCH_BYTES)
+        });
+        let fitting = room.checked_div(self.largest_row).unwrap_or(1);
+        self.window.min(fitting).min(queued).max(1)
     }
 
     /// Reads `rows` rows with `read`. Query memory covers the size expected
     /// from the largest row so far, and then the size of the rows. Returns no
     /// row when it does not admit the first, and one row when it does not admit
-    /// the second; rows are read one at a time from then on.
-    ///
-    /// The window grows as far as [`BATCH_BYTES`] allows. Until a row was
-    /// found, a call reads one row, to learn its size.
+    /// the second.
     pub(super) fn read<T>(
         &mut self,
-        controls: Option<&StorageRequestContext<'_>>,
+        controls: Controls<'_, '_>,
         rows: usize,
         size: impl Fn(&T) -> usize,
         read: impl FnOnce() -> Result<Vec<T>, CassieError>,
@@ -70,13 +91,11 @@ impl ReadAhead {
         Ok(found)
     }
 
-    /// Grows the window as far as rows of `bytes` bytes allow.
+    /// Lets the next call read more rows once a row of `bytes` bytes was found.
     pub(super) fn learn(&mut self, bytes: usize) {
         self.largest_row = self.largest_row.max(bytes);
-        if let Some(fitting) = BATCH_BYTES.checked_div(self.largest_row) {
-            self.window = (self.window * BATCH_GROWTH)
-                .min(fitting)
-                .clamp(1, DOCUMENT_BATCH_ROWS);
+        if self.knows_row_size() {
+            self.window = (self.window * BATCH_GROWTH).min(DOCUMENT_BATCH_ROWS);
         }
     }
 
@@ -87,12 +106,28 @@ impl ReadAhead {
         }
     }
 
-    fn reserve(&mut self, controls: Option<&StorageRequestContext<'_>>, bytes: usize) -> bool {
-        self.memory = None;
-        if let Some(controls) = controls {
-            self.memory = controls.reserve_optional_query_memory(bytes);
-            self.one_at_a_time |= self.memory.is_none();
+    /// Whether the request came to need the memory of the rows read ahead. If
+    /// so, it is released, and the caller has to drop those rows.
+    pub(super) fn give_back(&mut self, controls: Controls<'_, '_>) -> bool {
+        let gives_back = self
+            .memory
+            .as_ref()
+            .is_some_and(|memory| memory.bytes() > 0)
+            && controls.is_some_and(|controls| {
+                controls.current_query_memory_bytes() > controls.query_memory_budget_bytes() / 2
+            });
+        if gives_back {
+            self.memory = None;
         }
-        !self.one_at_a_time
+        gives_back
+    }
+
+    fn reserve(&mut self, controls: Controls<'_, '_>, bytes: usize) -> bool {
+        self.memory = None;
+        let Some(controls) = controls else {
+            return true;
+        };
+        self.memory = controls.reserve_optional_query_memory(bytes);
+        self.memory.is_some()
     }
 }

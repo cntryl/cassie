@@ -543,6 +543,13 @@ impl Midge {
         while let Some(prepared) = rows.next() {
             let existing =
                 existing_rows.next(tx, collection, context, prepared.id, rows.as_slice())?;
+            if !options.rollup_change_fields.is_empty() {
+                report.rollup_changes.record(
+                    existing.payload.as_ref(),
+                    prepared.payload,
+                    &options.rollup_change_fields,
+                );
+            }
             Self::apply_prepared_document_write(
                 tx,
                 collection,
@@ -550,7 +557,6 @@ impl Midge {
                 prepared,
                 &existing,
                 normalized_vector_collection,
-                &options.rollup_change_fields,
                 &mut report,
             )
             .map_err(|error| options.name_replayed_event(write, error))?;
@@ -566,16 +572,8 @@ impl Midge {
         prepared: PreparedWrite<'_>,
         existing: &ExistingDocumentState,
         normalized_vector_collection: Option<&str>,
-        rollup_change_fields: &[String],
         report: &mut DocumentWriteBatchReport,
     ) -> Result<(), CassieError> {
-        if !rollup_change_fields.is_empty() {
-            report.rollup_changes.record(
-                existing.payload.as_ref(),
-                prepared.payload,
-                rollup_change_fields,
-            );
-        }
         if prepared.payload.is_some() {
             return Self::apply_prepared_put(
                 tx,

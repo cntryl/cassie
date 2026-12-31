@@ -15,6 +15,9 @@ use super::{
 #[path = "weighted_graph_disk_checks.rs"]
 mod checks;
 
+#[path = "weighted_graph_disk_dispatch.rs"]
+mod dispatch;
+
 #[path = "weighted_graph_disk_pair.rs"]
 mod pair;
 
@@ -59,6 +62,27 @@ fn open(path: &Path) -> Fixture {
 
 pub(super) fn run() {
     run_inner(None);
+}
+
+pub(super) fn run_hosted_if_selected() {
+    if !cfg!(all(target_os = "linux", target_arch = "aarch64"))
+        || std::env::var("BENCH_OWNER").as_deref() != Ok("tier3_system_graph")
+    {
+        return;
+    }
+    let event = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+    let workflow = std::env::var("GITHUB_WORKFLOW").unwrap_or_default();
+    let profile = std::env::var("BENCH_PROFILE").unwrap_or_default();
+    let selected = dispatch::selects(&event, &workflow, &profile, || {
+        let path = std::env::var_os("GITHUB_EVENT_PATH").expect("workflow dispatch payload path");
+        std::fs::read(path).expect("read workflow dispatch payload")
+    })
+    .expect("decode workflow dispatch payload");
+    if selected {
+        let output =
+            PathBuf::from(std::env::var_os("STRESS_OUTPUT_DIR").expect("hosted artifact path"));
+        pair::run_hosted(&output.join("weighted-disk-1355"));
+    }
 }
 
 pub(super) fn run_product(profile: &str, output_dir: &Path) {

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{DocumentWriteBatchOptions, DocumentWriteBatchReport};
 use crate::adapter::vector_indexes::VectorBatchWork;
+use crate::adapter::verification::CommittedHashes;
 use crate::adapter::{
     collect_scan, CassieError, DataReadTransaction, FieldConstraint, IndexKind, IndexMeta, Midge,
     Query, RowSchema, Schema, TransactionMode,
@@ -21,6 +22,8 @@ pub(super) struct DocumentWriteBatchContext<A = ()> {
     pub(super) fulltext_indexes: Vec<IndexMeta>,
     pub(super) has_column_index: bool,
     pub(super) needs_existing_payload: bool,
+    /// Set when the commit of the rows can publish current hashes.
+    pub(super) committed_hashes: Option<CommittedHashes>,
 }
 
 impl<A> DocumentWriteBatchContext<A> {
@@ -44,6 +47,9 @@ impl Midge {
             context.schema = schema.clone();
             context.row_schema = row_schema.clone();
             context.unique_constraints = crate::catalog::single_column_keys(constraints);
+        }
+        if options.publishes_hashes() && !self.has_staged_transactional_ddl_scope() {
+            context.committed_hashes = self.committed_hashes(collection);
         }
         Ok(context)
     }
@@ -143,6 +149,7 @@ impl Midge {
             fulltext_indexes,
             has_column_index: indexes.iter().any(|index| index.kind == IndexKind::Column),
             needs_existing_payload,
+            committed_hashes: None,
         })
     }
 }
@@ -156,6 +163,8 @@ pub(super) struct PreparedDocumentWriteBatches {
     pub(super) fulltext_indexes_by_collection: BTreeMap<String, Vec<IndexMeta>>,
     /// The changed collections that have a column index.
     pub(super) column_indexed: BTreeSet<String>,
+    /// The hashes before this write, of the tables whose hashes it publishes.
+    pub(super) committed_hashes: BTreeMap<String, CommittedHashes>,
 }
 
 pub(super) struct ExistingDocumentState {

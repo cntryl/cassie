@@ -6,6 +6,7 @@ use super::{DocumentWriteBatchOptions, DocumentWriteBatchReport, PreparedDocumen
 use crate::adapter::fulltext_retrieval::{FulltextCommitChanges, FulltextWriteTally};
 use crate::adapter::maintenance::check_fulltext_maintenance_failure_point;
 use crate::adapter::vector_indexes::{VectorBatchWork, VectorFieldWrites};
+use crate::adapter::verification::CommittedHashes;
 use crate::adapter::StorageRetryKind;
 
 impl Midge {
@@ -109,11 +110,13 @@ impl Midge {
             vector,
             fulltext_indexes_by_collection,
             column_indexed,
+            mut committed_hashes,
         } = prepared;
         let mut generations = BTreeMap::new();
         let mut fulltext_tallies = Vec::<FulltextWriteTally>::new();
         let mut deferred_fulltext_rebuilds = Vec::new();
         for (collection, hash_only_candidate) in &changed_collections {
+            let report = reports.get(collection);
             let generation = Self::increment_collection_generation_in_tx(&mut tx, collection)?;
             self.stamp_vector_generations_in_tx(
                 &mut tx,
@@ -125,10 +128,8 @@ impl Midge {
                 &mut tx,
                 collection,
                 generation,
-                reports.get(collection).map(|report| report.row_delta),
-                reports
-                    .get(collection)
-                    .map(|report| report.changed_ids.as_slice()),
+                report.map(|report| report.row_delta),
+                report.map(|report| report.changed_ids.as_slice()),
                 (column_indexed.contains(collection), options.commit),
             )?;
             let hash_only_post_commit = trusted_hash_only_debt
@@ -148,11 +149,16 @@ impl Midge {
                     collection,
                     indexes,
                     generation,
-                    reports.get(collection),
+                    report,
                     &mut deferred_fulltext_rebuilds,
                 )?);
             }
-            self.stage_written_hashes(options, &mut tx, collection, generation)?;
+            self.stage_written_hashes(
+                options,
+                &mut tx,
+                (collection, generation, report),
+                committed_hashes.remove(collection),
+            )?;
             generations.insert(collection.clone(), (generation, hash_only_post_commit));
         }
         let epoch = if changed_collections.is_empty() {
@@ -204,22 +210,26 @@ impl Midge {
     }
 
     /// Without this, one more commit after the one of the rows publishes the
-    /// hashes. SQL statements leave them to the work after their commit.
+    /// hashes.
     fn stage_written_hashes(
         &self,
         options: &DocumentWriteBatchOptions,
         tx: &mut crate::adapter::AdapterTransaction,
-        collection: &str,
-        generation: u64,
+        (collection, generation, report): (&str, u64, Option<&DocumentWriteBatchReport>),
+        committed: Option<CommittedHashes>,
     ) -> Result<(), CassieError> {
-        let is_replay = options.replay.is_some();
-        if (is_replay || options.refresh_after_commit)
-            && tx.publishes_natively()
-            && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered
-        {
-            self.stage_hashes_with_rows(tx, collection, generation, is_replay)?;
+        if !options.publishes_hashes() || !tx.publishes_natively() {
+            return Ok(());
         }
-        Ok(())
+        let changed_ids = report.map_or(&[][..], |report| report.changed_ids.as_slice());
+        let owns_metadata = options.replay.is_some();
+        self.stage_hashes_with_rows(
+            tx,
+            (collection, generation),
+            changed_ids,
+            committed,
+            owns_metadata,
+        )
     }
 
     fn commit_prepared_document_writes(

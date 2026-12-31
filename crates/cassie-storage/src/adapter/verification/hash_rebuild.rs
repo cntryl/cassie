@@ -68,10 +68,8 @@ impl ComputedHashes {
         generation: u64,
         documents: Vec<DocumentRef>,
     ) -> Self {
-        let mut live_ids = BTreeSet::new();
         let mut rows = Vec::with_capacity(documents.len());
         for document in documents {
-            live_ids.insert(document.id.clone());
             rows.push(compute_row_hash_record(
                 collection,
                 collection,
@@ -82,6 +80,17 @@ impl ComputedHashes {
             ));
         }
         rows.sort_by_key(|record| record.row_id.clone());
+        Self::from_rows(collection, row_schema, generation, rows)
+    }
+
+    /// `rows` are in the order of their ids.
+    pub(super) fn from_rows(
+        collection: &str,
+        row_schema: &RowSchema,
+        generation: u64,
+        rows: Vec<RowHashRecord>,
+    ) -> Self {
+        let live_ids = rows.iter().map(|row| row.row_id.clone()).collect();
         let ranges = build_range_hash_records(collection, None, row_schema.schema_version, &rows);
         let root = build_root_hash_record(
             collection,
@@ -101,7 +110,7 @@ impl ComputedHashes {
 }
 
 /// Whether both records state the same hash, whenever each was computed.
-fn is_same_row_hash(stored: &RowHashRecord, computed: &RowHashRecord) -> bool {
+pub(super) fn is_same_row_hash(stored: &RowHashRecord, computed: &RowHashRecord) -> bool {
     *stored
         == RowHashRecord {
             computed_ms: stored.computed_ms,
@@ -404,7 +413,7 @@ impl Midge {
 
     /// The range hashes that storage does not hold yet. Keys of ranges that
     /// no longer exist are added to `obsolete_keys`.
-    fn changed_range_hashes<'a>(
+    pub(super) fn changed_range_hashes<'a>(
         &self,
         collection: &str,
         ranges: &'a [RangeHashRecord],

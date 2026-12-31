@@ -824,10 +824,12 @@ The versions of a transaction's staged rows share every row that they have in co
   threads, which costs the writer milliseconds when all cores are busy. A replay batch
   and a direct document write therefore publish the hashes of the table in the commit
   of the rows: current hashes up to 512 rows, and above that the stale state with the row
-  count. The pending marker stays for the work after the commit when an earlier marker
-  exists or the hashes cannot be prepared. A rollup that is the only one of its source
-  removes the refresh marker of the source in its own commit. A batch on a table with one
-  rollup makes two commits.
+  count. The existing rows are read and hashed before the write takes the lock that
+  keeps the other writers of the database out; under it only the written rows are. The
+  pending marker stays for the work after the commit when an earlier marker exists or
+  the hashes cannot be prepared. A rollup that is the only one of its source removes the
+  refresh marker of the source in its own commit. A batch on a table with one rollup
+  makes two commits.
 - **Time-series counts (#2079).** A read checks the number of rows of the buckets that
   it needs. With a partition these are the buckets of that partition in the time range.
   Without one, the read goes from partition to partition and leaves out the buckets

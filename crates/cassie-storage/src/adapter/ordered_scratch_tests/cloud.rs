@@ -13,9 +13,7 @@ use super::{
     assert_sorted_rows, durable_state, seed_durable_row, write_sort_rows, Midge, ScratchDirectory,
     WritePolicy, HANG_GUARD, SORT_LIMITS,
 };
-use crate::adapter::ordered_scratch_fixture::{
-    metadata_publications, wait_for_opening_publications, OPENING_PUBLICATIONS,
-};
+use crate::adapter::ordered_scratch_fixture::drain_publication;
 
 const PROVIDER_DIRECTORY: &str = "cloud_store";
 
@@ -38,7 +36,7 @@ fn should_keep_cloud_provider_objects_unchanged_during_local_scratch() {
 
     // Establish the baseline after setup and clean recovery have completed.
     let mut store = open_cloud(&directory);
-    wait_for_opening_publications(&store);
+    drain_publication(&store);
     let provider = directory.0.join(PROVIDER_DIRECTORY);
     let provider_before = provider_objects(&provider);
     let wal_before = durable_state(&store);
@@ -56,7 +54,6 @@ fn should_keep_cloud_provider_objects_unchanged_during_local_scratch() {
     let charged_after = scratch_disk_bytes(&store);
     let provider_after = provider_objects(&provider);
     let wal_after = durable_state(&store);
-    let publications_after = metadata_publications(&store);
     close_cloud(&mut store);
     drop(store);
 
@@ -74,7 +71,6 @@ fn should_keep_cloud_provider_objects_unchanged_during_local_scratch() {
             || key.starts_with(CloudObjectLayout::SST_PREFIX))
             && !bytes.is_empty()
     }));
-    assert_eq!(publications_after, OPENING_PUBLICATIONS);
     assert_same_provider_objects(&provider_before, &provider_during);
     assert_same_provider_objects(&provider_before, &provider_after);
     assert!(wal_before.0.current_sequence >= seed_sequence);

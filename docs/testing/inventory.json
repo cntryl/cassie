@@ -459432,8 +459432,8 @@
       }
     },
     {
-      "id": "tests/storage_indexes/storage/midge_release_051.rs::should_create_format_nine_given_a_fresh_store_when_cassie_starts",
-      "name": "should_create_format_nine_given_a_fresh_store_when_cassie_starts",
+      "id": "tests/storage_indexes/storage/midge_release_051.rs::should_create_format_twelve_given_a_fresh_store_when_cassie_starts",
+      "name": "should_create_format_twelve_given_a_fresh_store_when_cassie_starts",
       "current_file": "tests/storage_indexes/storage/midge_release_051.rs",
       "line": 24,
       "end_line": 33,
@@ -459444,7 +459444,7 @@
       "instances": [
         {
           "suite": "storage_indexes",
-          "name": "midge_release_051::should_create_format_nine_given_a_fresh_store_when_cassie_starts"
+          "name": "midge_release_051::should_create_format_twelve_given_a_fresh_store_when_cassie_starts"
         }
       ],
       "attributes": [
@@ -459463,8 +459463,8 @@
       }
     },
     {
-      "id": "tests/storage_indexes/storage/midge_release_051.rs::should_reject_format_eight_given_a_preserved_marker_when_cassie_opens",
-      "name": "should_reject_format_eight_given_a_preserved_marker_when_cassie_opens",
+      "id": "tests/storage_indexes/storage/midge_release_051.rs::should_reject_older_formats_given_a_preserved_marker_when_cassie_opens",
+      "name": "should_reject_older_formats_given_a_preserved_marker_when_cassie_opens",
       "current_file": "tests/storage_indexes/storage/midge_release_051.rs",
       "line": 36,
       "end_line": 57,
@@ -459475,7 +459475,7 @@
       "instances": [
         {
           "suite": "storage_indexes",
-          "name": "midge_release_051::should_reject_format_eight_given_a_preserved_marker_when_cassie_opens"
+          "name": "midge_release_051::should_reject_older_formats_given_a_preserved_marker_when_cassie_opens"
         }
       ],
       "attributes": [

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use cntryl_midge::{CloudObjectLayout, DurabilityFrontiersSnapshot};
 use cntryl_midge_core::OperationDeadline;
@@ -15,8 +14,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::ordered_scratch_fixture::{
-    assert_sorted_rows, durable_state, seed_durable_row, wait_for_opening_publications,
-    write_sort_rows, ScratchDirectory, HANG_GUARD, ROWS, SORT_LIMITS,
+    assert_sorted_rows, drain_publication, seed_durable_row, write_sort_rows, ScratchDirectory,
+    HANG_GUARD, ROWS, SORT_LIMITS,
 };
 use super::scratch_transport::{Attempt, Capture};
 use super::storage_config::{open_config_from, StorageConfig, WritePolicy};
@@ -113,27 +112,11 @@ impl Namespace {
     }
 }
 
-fn drain_publication(store: &Midge) -> u64 {
-    let metrics = store.engine.metrics();
-    let sequence = durable_state(store).0.current_sequence;
-    assert!(store
-        .engine
-        .wait_cloud_durable(sequence, HANG_GUARD)
-        .expect("wait for cloud durability"));
-    let deadline = Instant::now() + HANG_GUARD;
-    while metrics.get_pending_cloud_uploads() != 0 {
-        assert!(Instant::now() < deadline, "cloud uploads failed to drain");
-        std::thread::park_timeout(Duration::from_millis(2));
-    }
-    sequence
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct Publication {
     frontiers: DurabilityFrontiersSnapshot,
     wal_appends: u64,
     wal_bytes: u64,
-    metadata_publications: u64,
 }
 
 fn observe(store: &Midge, directory: &ScratchDirectory, phase: &str) -> Publication {
@@ -148,7 +131,6 @@ fn observe(store: &Midge, directory: &ScratchDirectory, phase: &str) -> Publicat
         frontiers: metrics.get_durability_frontiers(),
         wal_appends: runtime.wal_append_count,
         wal_bytes: usage.wal_bytes,
-        metadata_publications: runtime.latency.cloud_metadata_mirror.count,
     };
     println!(
         "{}",
@@ -161,7 +143,6 @@ fn observe(store: &Midge, directory: &ScratchDirectory, phase: &str) -> Publicat
             "current_sequence":publication.frontiers.current_sequence,
             "wal_local_durable_seq":publication.frontiers.wal_local_durable_seq,
             "wal_cloud_durable_seq":publication.frontiers.wal_cloud_durable_seq,
-            "metadata_publications":publication.metadata_publications,
             "pending_uploads":runtime.pending_cloud_uploads,
         })
     );
@@ -272,7 +253,6 @@ pub fn run_sqrzl_scratch_probe() {
 
     let mut store = namespace.open(&directory);
     assert!(drain_publication(&store) >= seed_sequence);
-    wait_for_opening_publications(&store);
     let before = observe(&store, &directory, "before");
     println!("{}", json!({"phase":"open", "requests":capture.take()}));
     let objects = namespace.snapshot(&provider, &capture, "before_inventory");

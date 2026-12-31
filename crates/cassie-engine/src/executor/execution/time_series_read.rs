@@ -562,7 +562,24 @@ fn set_partition_value(
                 .filter(|value| *value != 0.0)
                 .and_then(serde_json::Number::from_f64)
                 .map(|number| number.to_string()),
-            _ => Some(value),
+            Some(DataType::SmallInt | DataType::Int | DataType::BigInt) => {
+                value.parse::<i64>().ok().map(|value| value.to_string())
+            }
+            Some(
+                DataType::Text
+                | DataType::Char { .. }
+                | DataType::Varchar { .. }
+                | DataType::Boolean
+                | DataType::Uuid
+                | DataType::Bytea
+                | DataType::Date
+                | DataType::Time
+                | DataType::Timestamp,
+            ) => Some(value),
+            // Equal values of the other types can be stored with several
+            // spellings, such as the NUMERIC values 1 and 1.0. Membership keys
+            // keep the stored spelling, so no single partition holds them all.
+            _ => None,
         };
     }
 }
@@ -593,9 +610,27 @@ fn partition_literal(expr: &Expr, params: &[Value], column: Option<&DataType>) -
         Expr::IntegerLiteral(value) => Some(value.to_string()),
         Expr::BoolLiteral(value) => Some(value.to_string()),
         Expr::Null => Some("null".to_string()),
-        Expr::Param(index) => value_text(params.get(*index)?),
+        Expr::Param(index) => match params.get(*index)? {
+            Value::Typed(value) if !shares_spelling(value, column?) => None,
+            value => value_text(value),
+        },
         _ => None,
     }
+}
+
+/// Whether a parameter spells a value as the column stores it. The client may
+/// declare a parameter with another type than the column has.
+fn shares_spelling(value: &TypedValue, column: &DataType) -> bool {
+    matches!(
+        (value, column),
+        (TypedValue::Date(_), DataType::Date)
+            | (TypedValue::Time(_), DataType::Time)
+            | (TypedValue::Timestamp(_), DataType::Timestamp)
+            | (
+                TypedValue::Numeric(_),
+                DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
+            )
+    )
 }
 
 /// The constant under a cast that leaves it as it is. `EXECUTE` casts each

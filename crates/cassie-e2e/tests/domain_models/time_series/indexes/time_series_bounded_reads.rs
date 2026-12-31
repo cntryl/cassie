@@ -11,6 +11,7 @@ use cassie_storage::adapter::StorageFamily;
 use serde_json::{json, Value as JsonValue};
 
 use super::support_sql as support;
+use super::support_sql_script::{sql, Database};
 
 /// Rows per table, fifteen minutes apart, so that an hour bucket holds four.
 const ROWS: usize = 48;
@@ -422,7 +423,7 @@ fn should_keep_every_match_given_a_cast_that_changes_the_partition_value() {
     // Act
     let found = [
         format!("SELECT v FROM texts WHERE device = CAST('d1x' AS VARCHAR(2)) AND {since}"),
-        format!("SELECT v FROM padded WHERE device = CAST('d1' AS CHAR(4)) AND {since}"),
+        format!("SELECT v FROM padded WHERE device = CAST('d1  ' AS CHAR(4)) AND {since}"),
         format!("SELECT v FROM ints WHERE device = CAST(1.6 AS INT) AND {since}"),
         format!("SELECT v FROM ints WHERE device = CAST('02' AS INT) AND {since}"),
     ]
@@ -430,4 +431,28 @@ fn should_keep_every_match_given_a_cast_that_changes_the_partition_value() {
 
     // Assert
     assert_eq!(found, [vec![1], vec![1], vec![1], vec![1]]);
+    assert_eq!(counter(&cassie, "bucket_native_hits"), 4);
+}
+
+/// Refs #1350. A `CHAR` parameter compares without its trailing blanks.
+#[test]
+fn should_keep_every_match_given_a_padded_character_parameter() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE indexed (device TEXT, v BIGINT, at TIMESTAMP)",
+        "INSERT INTO indexed VALUES ('a', 1, '2026-01-01 01:00:00'), \
+         ('a   ', 2, '2026-01-01 01:00:00')",
+        "CREATE INDEX indexed_at ON indexed USING time_series (at) \
+         WITH (bucket_width = '1 hour', partition_by = device)",
+    ]);
+    let script = ["device = $1", "$1 = device", "device = $1::text"].map(|filter| {
+        let query = format!("SELECT v FROM indexed WHERE {filter} AND at >= '2026-01-01 01:00:00'");
+        sql(&query).declare(&[1042]).bind(&["a   "]).returns(&["1"])
+    });
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
 }

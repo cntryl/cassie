@@ -580,8 +580,13 @@ fn partition_column_type<'a>(
 
 fn partition_literal(expr: &Expr, params: &[Value], column: Option<&DataType>) -> Option<String> {
     match expr {
+        // A cast from CHAR drops the trailing blanks of its operand.
         Expr::Cast {
-            expr, data_type, ..
+            expr,
+            data_type,
+            source_type:
+                None | Some(DataType::Text | DataType::SmallInt | DataType::Int | DataType::BigInt),
+            ..
         } => unchanged_by_cast(expr, params, data_type, column?),
         Expr::StringLiteral(value) => Some(value.clone()),
         Expr::NumberLiteral(value) => Some(value.to_string()),

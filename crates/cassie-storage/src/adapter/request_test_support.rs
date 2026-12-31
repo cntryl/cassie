@@ -41,6 +41,13 @@ impl TestRequest {
         }
     }
 
+    /// A request with `budget` that also draws on a pool of `pool` bytes.
+    pub(super) fn with_pool(budget: usize, pool: usize) -> Self {
+        let mut owner = Self::with_budget(budget);
+        owner.memory = RequestMemory::with_shared_budget(budget, &RequestMemory::new(pool));
+        owner
+    }
+
     pub(super) fn with_cancellation(cancellation: RequestCancellation) -> Self {
         Self::with_budget(DEFAULT_BUDGET).using_cancellation(cancellation)
     }

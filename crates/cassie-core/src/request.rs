@@ -426,6 +426,25 @@ impl RequestMemory {
         true
     }
 
+    /// The bytes that work which can do without them may still take: at most one
+    /// part in `share` of the budget, and only from its first half. The request
+    /// and its shared ancestors each set this limit, and the smallest counts.
+    /// `None` when one of them uses more than half of its budget.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn optional_room(&self, share: usize) -> Option<usize> {
+        let mut room = usize::MAX;
+        let mut tracker = Some(self.0.as_ref());
+        while let Some(current) = tracker {
+            observe_memory_operation!(current, StatusLoad);
+            let used = current.used.load(Ordering::Acquire);
+            let unused_half = (current.budget / 2).checked_sub(used)?;
+            room = room.min(unused_half).min(current.budget / share.max(1));
+            tracker = current.shared.as_deref();
+        }
+        Some(room)
+    }
+
     /// Creates a standalone lease, used when a bounded owner outlives its request controls.
     ///
     /// # Errors

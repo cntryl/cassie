@@ -820,3 +820,23 @@ fn should_keep_the_tracker_alive_through_an_empty_sibling() {
     drop(sibling);
     assert!(tracker.upgrade().is_none());
 }
+
+#[test]
+fn should_limit_optional_room_by_the_shared_pool() {
+    // Arrange
+    let pool = RequestMemory::new(1_600);
+    let request = RequestMemory::with_shared_budget(16_000, &pool);
+
+    // Act
+    let unused = request.optional_room(16);
+    let mut other = pool.reserve(750).expect("other request");
+    let nearly_half = request.optional_room(16);
+    other.shrink_to(0);
+    let _more_than_half = pool.reserve(801).expect("other request");
+    let over_half = request.optional_room(16);
+
+    // Assert
+    assert_eq!(unused, Some(100));
+    assert_eq!(nearly_half, Some(50));
+    assert_eq!(over_half, None);
+}

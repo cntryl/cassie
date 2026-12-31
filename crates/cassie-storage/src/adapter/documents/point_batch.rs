@@ -4,17 +4,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use cassie_core::request::RequestMemoryReservation;
 
+use super::read_ahead::ReadAhead;
 use super::{CassieError, DocumentRef, Midge, RowSchema};
 use crate::adapter::{DataReadTransaction, StorageRequestContext};
-
-/// The most rows one storage call reads.
-pub const DOCUMENT_BATCH_ROWS: usize = 128;
-/// How many times more rows a storage call may read than the one before it.
-const BATCH_GROWTH: usize = 8;
-/// The stored bytes that one storage call may be expected to return.
-const BATCH_BYTES: usize = 4 * 1024 * 1024;
 
 #[cfg(any(test, feature = "storage-test-hooks"))]
 thread_local! {
@@ -42,14 +35,9 @@ pub struct DocumentBatchReader<'a> {
     row_schema: RowSchema,
     column_store: bool,
     tx: DataReadTransaction,
-    window: usize,
-    /// Set when query memory did not admit a batch.
-    one_at_a_time: bool,
-    largest_row: usize,
+    ahead: ReadAhead,
     queued: VecDeque<&'a str>,
     fetched: VecDeque<(&'a str, Option<Bytes>)>,
-    /// Covers the stored bytes of `fetched`.
-    memory: Option<RequestMemoryReservation>,
 }
 
 impl Midge {
@@ -72,12 +60,9 @@ impl Midge {
             row_schema,
             column_store,
             tx,
-            window: 1,
-            one_at_a_time: false,
-            largest_row: 0,
+            ahead: ReadAhead::new(),
             queued: VecDeque::new(),
             fetched: VecDeque::new(),
-            memory: None,
         })
     }
 }
@@ -99,7 +84,12 @@ impl<'a> DocumentBatchReader<'a> {
         &mut self,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<DocumentRef>, CassieError> {
-        if self.fetched.is_empty() && !self.reads_single_rows() {
+        if self.ahead.give_back(Some(controls)) {
+            for (id, _) in self.fetched.drain(..).rev() {
+                self.queued.push_front(id);
+            }
+        }
+        if self.fetched.is_empty() && !self.column_store {
             self.fetch(controls)?;
         }
         if self.fetched.is_empty() {
@@ -116,9 +106,7 @@ impl<'a> DocumentBatchReader<'a> {
         let Some(raw) = raw else {
             return Ok(None);
         };
-        if let Some(memory) = &mut self.memory {
-            memory.shrink_to(memory.bytes() - raw.len());
-        }
+        self.ahead.release(raw.len());
         let payload = crate::adapter::decode_row_with_hooks(
             &self.row_schema,
             &raw,
@@ -130,45 +118,19 @@ impl<'a> DocumentBatchReader<'a> {
         }))
     }
 
-    fn reads_single_rows(&self) -> bool {
-        self.column_store
-            || self.one_at_a_time
-            || self.queued.len() == 1
-            || (self.window == 1 && self.largest_row > 0)
-    }
-
-    /// Reads the next rows, as many as the largest row so far lets
-    /// [`BATCH_BYTES`] and query memory hold. Until a row was found, a call
-    /// reads one row, to learn its size.
+    /// Reads the next rows ahead, or none when the next row is read on its own.
     fn fetch(&mut self, controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
-        let rows = self.window.min(self.queued.len());
-        let expected = rows.saturating_mul(self.largest_row);
-        let Some(mut memory) = controls.reserve_optional_query_memory(expected) else {
-            self.one_at_a_time = true;
+        let queued = self.queued.len();
+        let rows = self.ahead.rows(Some(controls), queued);
+        if queued < 2 || (rows == 1 && self.ahead.knows_row_size()) {
             return Ok(());
-        };
-        let mut raw = self.read_rows(rows)?;
-        let sizes = raw.iter().flatten().map(Bytes::len);
-        let bytes = sizes.clone().sum();
-        self.largest_row = sizes.max().unwrap_or(0).max(self.largest_row);
-        if bytes <= expected {
-            memory.shrink_to(bytes);
-            self.memory = Some(memory);
-        } else {
-            drop(memory);
-            self.memory = controls.reserve_optional_query_memory(bytes);
-            if self.memory.is_none() {
-                self.one_at_a_time = true;
-                raw.truncate(1);
-            }
         }
-        let rows = raw.len();
-        self.fetched.extend(self.queued.drain(..rows).zip(raw));
-        if let Some(fitting) = BATCH_BYTES.checked_div(self.largest_row) {
-            self.window = (self.window * BATCH_GROWTH)
-                .min(fitting)
-                .clamp(1, DOCUMENT_BATCH_ROWS);
-        }
+        let mut ahead = std::mem::replace(&mut self.ahead, ReadAhead::new());
+        let size = |raw: &Option<Bytes>| raw.as_ref().map_or(0, Bytes::len);
+        let raw = ahead.read(Some(controls), rows, size, || self.read_rows(rows));
+        self.ahead = ahead;
+        let raw = raw?;
+        self.fetched.extend(self.queued.drain(..raw.len()).zip(raw));
         Ok(())
     }
 

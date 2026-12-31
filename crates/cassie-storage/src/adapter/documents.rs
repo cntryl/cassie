@@ -10,6 +10,9 @@ mod commit;
 #[path = "documents/context.rs"]
 mod context;
 use context::{DocumentWriteBatchContext, ExistingDocumentState, PreparedDocumentWriteBatches};
+#[path = "documents/existing_rows.rs"]
+mod existing_rows;
+use existing_rows::ExistingRows;
 #[path = "documents/options.rs"]
 mod options;
 #[path = "documents/ordered_scan.rs"]
@@ -18,6 +21,8 @@ mod ordered_scan;
 mod point_batch;
 #[path = "documents/read.rs"]
 mod read;
+#[path = "documents/read_ahead.rs"]
+mod read_ahead;
 #[path = "documents/replay.rs"]
 mod replay;
 #[path = "documents/report.rs"]
@@ -34,7 +39,8 @@ pub use ordered_scan::OrderedRowScanRequest;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 #[doc(hidden)]
 pub use point_batch::take_row_read_calls_for_test;
-pub use point_batch::{DocumentBatchReader, DOCUMENT_BATCH_ROWS};
+pub use point_batch::DocumentBatchReader;
+pub use read_ahead::DOCUMENT_BATCH_ROWS;
 use report::stamp_copy_family;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 
@@ -531,17 +537,30 @@ impl Midge {
             context,
             &prepared_collection.rows,
         )?;
-        for (write, prepared) in prepared_collection.rows.into_iter().enumerate() {
+        let mut existing_rows = ExistingRows::new();
+        let mut rows = prepared_collection.rows.into_iter();
+        let mut write = 0;
+        while let Some(prepared) = rows.next() {
+            let existing =
+                existing_rows.next(tx, collection, context, prepared.id, rows.as_slice())?;
+            if !options.rollup_change_fields.is_empty() {
+                report.rollup_changes.record(
+                    existing.payload.as_ref(),
+                    prepared.payload,
+                    &options.rollup_change_fields,
+                );
+            }
             Self::apply_prepared_document_write(
                 tx,
                 collection,
                 context,
                 prepared,
+                &existing,
                 normalized_vector_collection,
-                &options.rollup_change_fields,
                 &mut report,
             )
             .map_err(|error| options.name_replayed_event(write, error))?;
+            write += 1;
         }
         Ok((report, vector_work))
     }
@@ -551,19 +570,10 @@ impl Midge {
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
         prepared: PreparedWrite<'_>,
+        existing: &ExistingDocumentState,
         normalized_vector_collection: Option<&str>,
-        rollup_change_fields: &[String],
         report: &mut DocumentWriteBatchReport,
     ) -> Result<(), CassieError> {
-        let existing =
-            Self::existing_document_state_for_prepared_write(tx, collection, context, prepared.id)?;
-        if !rollup_change_fields.is_empty() {
-            report.rollup_changes.record(
-                existing.payload.as_ref(),
-                prepared.payload,
-                rollup_change_fields,
-            );
-        }
         if prepared.payload.is_some() {
             return Self::apply_prepared_put(
                 tx,
@@ -571,83 +581,11 @@ impl Midge {
                 context,
                 prepared,
                 normalized_vector_collection,
-                &existing,
+                existing,
                 report,
             );
         }
-        Self::apply_prepared_delete(tx, collection, context, &prepared, &existing, report)
-    }
-
-    fn existing_document_state_for_prepared_write<A>(
-        tx: &crate::adapter::AdapterTransaction,
-        collection: &str,
-        context: &DocumentWriteBatchContext<A>,
-        id: &str,
-    ) -> Result<ExistingDocumentState, CassieError> {
-        let legacy_key = Self::doc_key(collection, id);
-        if context.uses_column_store {
-            let foreign = if tx
-                .get(&Self::row_key(context.row_schema.relation_id, id))
-                .map_err(CassieError::from)?
-                .is_some()
-            {
-                Some("row blob")
-            } else if tx.get(&legacy_key).map_err(CassieError::from)?.is_some() {
-                Some("legacy document")
-            } else {
-                None
-            };
-            if let Some(kind) = foreign {
-                return Err(super::column_store::validation::corrupt_row(
-                    collection,
-                    id,
-                    &format!("{kind} key exists for a column-authoritative row"),
-                ));
-            }
-            let payload = if context.needs_existing_payload {
-                Self::load_column_store_document_from_tx(tx, collection, id, &context.row_schema)?
-            } else {
-                None
-            };
-            let row_exists = if context.needs_existing_payload {
-                payload.is_some()
-            } else {
-                tx.get(&Self::column_store_row_key(
-                    context.row_schema.relation_id,
-                    id,
-                ))
-                .map_err(CassieError::from)?
-                .is_some()
-            };
-            let legacy_exists = tx.get(&legacy_key).map_err(CassieError::from)?.is_some();
-            return Ok(ExistingDocumentState {
-                payload,
-                row_exists,
-                legacy_exists,
-            });
-        }
-
-        let row_raw = tx
-            .get(&Self::row_key(context.row_schema.relation_id, id))
-            .map_err(CassieError::from)?;
-        let legacy_raw = tx.get(&legacy_key).map_err(CassieError::from)?;
-        let payload = if context.needs_existing_payload {
-            match (row_raw.as_ref(), legacy_raw.as_ref()) {
-                (Some(raw), _) | (None, Some(raw)) => Some(super::decode_row_with_hooks(
-                    &context.row_schema,
-                    raw,
-                    tx.value_hooks(),
-                )?),
-                (None, None) => None,
-            }
-        } else {
-            None
-        };
-        Ok(ExistingDocumentState {
-            payload,
-            row_exists: row_raw.is_some(),
-            legacy_exists: legacy_raw.is_some(),
-        })
+        Self::apply_prepared_delete(tx, collection, context, &prepared, existing, report)
     }
 
     fn apply_prepared_put<A>(

@@ -27,12 +27,40 @@ impl PendingHashDebt {
         Self::decode(raw, collection).filter(|marker| marker.debt.target_generation == generation)
     }
 
+    /// Whether earlier rows are missing in the published count, by a number
+    /// that the marker does not state.
+    fn is_uncounted(&self) -> bool {
+        self.overlapping && self.pending_row_delta.is_none()
+    }
+
     fn encode(&self) -> Result<Vec<u8>, CassieError> {
         serde_json::to_vec(self).map_err(|error| CassieError::Parse(error.to_string()))
     }
 }
 
+/// A marker that replaces the one of an unfinished write.
+pub(super) fn encode_uncounted(collection: &str, generation: u64) -> Result<Vec<u8>, CassieError> {
+    PendingHashDebt {
+        debt: MaintenanceDebt::new(collection, PROJECTION_HASH_ARTIFACT, generation),
+        pending_row_delta: None,
+        overlapping: true,
+    }
+    .encode()
+}
+
 impl Midge {
+    pub(super) fn has_uncounted_hash_rows(
+        &self,
+        collection: &str,
+        generation: u64,
+    ) -> Result<bool, CassieError> {
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        let debt = ObservedHashDebt::read(&tx, collection, generation)?;
+        Ok(debt
+            .and_then(|debt| debt.marker)
+            .is_some_and(|marker| marker.is_uncounted()))
+    }
+
     pub(super) fn record_buffered_hash_debt(
         tx: &mut AdapterTransaction,
         collection: &str,

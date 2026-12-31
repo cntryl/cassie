@@ -330,3 +330,58 @@ fn should_reject_a_malformed_deleted_key_before_conversion_publication() {
         .expect("malformed deleted key remains after rejection")
         .is_some());
 }
+
+/// A row can omit a field that a column table stores as NULL, and the hash of
+/// a row tells the two apart.
+#[test]
+fn should_refresh_the_row_hashes_of_a_converted_table() {
+    // Arrange
+    let digests = |midge: &Midge| {
+        let rows = midge.list_row_hashes("conversion_admission").unwrap();
+        rows.into_iter()
+            .map(|row| (row.row_id, row.digest))
+            .collect::<Vec<_>>()
+    };
+    let mut results = Vec::new();
+
+    for (source, target) in [
+        (
+            CollectionStorageMode::RowStore,
+            CollectionStorageMode::ColumnStore,
+        ),
+        (
+            CollectionStorageMode::ColumnStore,
+            CollectionStorageMode::RowStore,
+        ),
+    ] {
+        let fixture = Fixture::new(source, true);
+        let midge = &fixture.midge;
+        midge
+            .put_document(
+                "conversion_admission",
+                Some("d".to_owned()),
+                serde_json::json!({}),
+            )
+            .unwrap();
+
+        // Act
+        midge
+            .convert_collection_storage_mode("conversion_admission", target, &mut |_| Ok(()))
+            .unwrap();
+
+        let stored = digests(midge);
+        let pending = midge
+            .has_projection_hash_maintenance_debt("conversion_admission")
+            .unwrap();
+        midge
+            .rebuild_projection_hashes("conversion_admission")
+            .unwrap();
+        results.push((stored, digests(midge), pending));
+    }
+
+    // Assert
+    for (stored, rebuilt, pending) in results {
+        assert_eq!(stored, rebuilt);
+        assert!(!pending);
+    }
+}

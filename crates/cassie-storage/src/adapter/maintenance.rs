@@ -155,11 +155,20 @@ impl Midge {
         }
         let trusted_hash_debt =
             Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
+        Self::remove_root_hash_in_tx(tx, collection)?;
+        Ok(skip_column_debt && trusted_hash_debt)
+    }
+
+    /// The work that publishes the next hashes requires that no root is stored.
+    fn remove_root_hash_in_tx(
+        tx: &mut AdapterTransaction,
+        collection: &str,
+    ) -> Result<(), CassieError> {
         let root = Self::root_hash_key(collection);
         if tx.get(&root).map_err(CassieError::from)?.is_some() {
             tx.delete(root).map_err(CassieError::from)?;
         }
-        Ok(skip_column_debt && trusted_hash_debt)
+        Ok(())
     }
 
     pub(super) fn record_projection_hash_maintenance_debt_in_tx(
@@ -167,12 +176,10 @@ impl Midge {
         collection: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
-        Self::record_maintenance_debt_in_tx(
-            tx,
-            collection,
-            PROJECTION_HASH_ARTIFACT,
-            target_generation,
-        )
+        let (key, value) =
+            Self::projection_hash_maintenance_debt_write(tx, collection, target_generation)?;
+        tx.put(key, value, None).map_err(CassieError::from)?;
+        Self::remove_root_hash_in_tx(tx, collection)
     }
 
     pub(super) fn column_batch_maintenance_debt_write(
@@ -182,11 +189,23 @@ impl Midge {
         Self::maintenance_debt_write(collection, COLUMN_BATCH_ARTIFACT, target_generation)
     }
 
+    /// `tx` shows whether an earlier write still has a marker. Its rows are not
+    /// in the published count, so the new marker asks for the rows to be counted.
     pub(super) fn projection_hash_maintenance_debt_write(
+        tx: &AdapterTransaction,
         collection: &str,
         target_generation: u64,
     ) -> Result<(Vec<u8>, Vec<u8>), CassieError> {
-        Self::maintenance_debt_write(collection, PROJECTION_HASH_ARTIFACT, target_generation)
+        let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
+        if tx.get(&key).map_err(CassieError::from)?.is_none() {
+            return Self::maintenance_debt_write(
+                collection,
+                PROJECTION_HASH_ARTIFACT,
+                target_generation,
+            );
+        }
+        let marker = hash_debt::encode_uncounted(collection, target_generation)?;
+        Ok((key, marker))
     }
 
     pub(super) fn record_rollup_maintenance_debt_in_tx(
@@ -378,6 +397,11 @@ impl Midge {
         let refresh = check_projection_hash_maintenance_failure_point()
             .map_err(HashRefreshError::from)
             .and_then(|()| {
+                if finish.is_none()
+                    && self.has_uncounted_hash_rows(collection, target_generation)?
+                {
+                    return self.refresh_projection_hashes_of_counted_rows(collection);
+                }
                 self.refresh_projection_hashes_after_write_inner(
                     collection,
                     row_delta,

@@ -79,7 +79,7 @@ impl Midge {
     /// Returns `None` without writing when the table already has that
     /// authority. Derived indexes (scalar, full-text, vector, time-series,
     /// graph) are keyed by field values, which conversion preserves, so they
-    /// stay valid inside the same transaction. A column accelerator
+    /// stay valid inside the same transaction. The row hashes are refreshed. A column accelerator
     /// (`USING column`) is a derived layout the caller must reject first.
     ///
     /// # Errors
@@ -132,8 +132,14 @@ impl Midge {
             return Err(error);
         }
         charge(0)?;
+        // A row can omit a field that a column table stores as NULL, and the
+        // hash of a row tells the two apart.
+        let generation = Self::load_collection_generation_from_tx(&tx, &name)?;
+        Self::record_projection_hash_maintenance_debt_in_tx(&mut tx, &name, generation)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
+        // The marker keeps a failed refresh visible to recovery.
+        let _ = self.complete_projection_hash_maintenance(&name, generation, 0);
         Ok(Some(ConversionReport { rows }))
     }
 

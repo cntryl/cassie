@@ -111,16 +111,18 @@ impl Midge {
         options.data_database = Some(database);
         options.normalized_vector_collection = Some(collection.clone());
         if let Some(target_generation) = target_generation {
-            let column_batch_debt =
-                Self::column_batch_maintenance_debt_write(&collection, target_generation)?;
-            let projection_hash_debt =
-                Self::projection_hash_maintenance_debt_write(&collection, target_generation)?;
-            options
-                .additional_data_writes
-                .push((column_batch_debt.0, Some(column_batch_debt.1)));
-            options
-                .additional_data_writes
-                .push((projection_hash_debt.0, Some(projection_hash_debt.1)));
+            for (key, marker) in [
+                Self::column_batch_maintenance_debt_write(&collection, target_generation)?,
+                Self::projection_hash_maintenance_debt_write(
+                    &read_tx,
+                    &collection,
+                    target_generation,
+                )?,
+            ] {
+                options.additional_data_writes.push((key, Some(marker)));
+            }
+            let root = Self::root_hash_key(&collection);
+            options.additional_data_writes.push((root, None));
         }
         self.apply_document_write_batches_with_transactional_ddl_and_schema(
             &writes,

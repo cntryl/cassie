@@ -45,12 +45,15 @@ fn fixture_with_storage(midge: Midge) -> (Arc<Midge>, String, u64, u64) {
     (midge, collection, relation, generation)
 }
 
+/// Leaves the root in place, as versions did that did not remove it with a
+/// schema change.
 fn write_hash_debt(midge: &Midge, collection: &str, generation: u64) {
     let mut tx = midge
         .begin_data_rw_tx_for(collection)
         .expect("data transaction");
-    Midge::record_projection_hash_maintenance_debt_in_tx(&mut tx, collection, generation)
-        .expect("stage hash debt");
+    let (key, marker) = Midge::projection_hash_maintenance_debt_write(&tx, collection, generation)
+        .expect("encode hash debt");
+    tx.put(key, marker, None).expect("stage hash debt");
     tx.commit(midge.write_options_buffered())
         .expect("publish hash debt");
 }

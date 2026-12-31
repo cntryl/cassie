@@ -121,6 +121,8 @@ impl Midge {
             ] {
                 options.additional_data_writes.push((key, Some(marker)));
             }
+            let root = Self::root_hash_key(&collection);
+            options.additional_data_writes.push((root, None));
         }
         self.apply_document_write_batches_with_transactional_ddl_and_schema(
             &writes,

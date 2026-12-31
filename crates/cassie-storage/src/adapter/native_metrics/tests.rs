@@ -445,8 +445,11 @@ fn should_distinguish_the_combined_hash_commit_from_legacy_publication() {
     let mut debt = midge
         .begin_data_rw_tx_for(&collection)
         .expect("open debt writer");
-    Midge::record_projection_hash_maintenance_debt_in_tx(&mut debt, &collection, generation)
-        .expect("stage owned debt");
+    // The root stays, as in versions that did not remove it with the marker.
+    let (key, marker) =
+        Midge::projection_hash_maintenance_debt_write(&debt, &collection, generation)
+            .expect("encode owned debt");
+    debt.put(key, marker, None).expect("stage owned debt");
     debt.commit(midge.write_options_buffered())
         .expect("publish owned debt");
     let (combined_result, combined) = super::observe_pgwire_worker(|| {

@@ -155,11 +155,20 @@ impl Midge {
         }
         let trusted_hash_debt =
             Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
+        Self::remove_root_hash_in_tx(tx, collection)?;
+        Ok(skip_column_debt && trusted_hash_debt)
+    }
+
+    /// The work that publishes the next hashes requires that no root is stored.
+    fn remove_root_hash_in_tx(
+        tx: &mut AdapterTransaction,
+        collection: &str,
+    ) -> Result<(), CassieError> {
         let root = Self::root_hash_key(collection);
         if tx.get(&root).map_err(CassieError::from)?.is_some() {
             tx.delete(root).map_err(CassieError::from)?;
         }
-        Ok(skip_column_debt && trusted_hash_debt)
+        Ok(())
     }
 
     pub(super) fn record_projection_hash_maintenance_debt_in_tx(
@@ -169,7 +178,8 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let (key, value) =
             Self::projection_hash_maintenance_debt_write(tx, collection, target_generation)?;
-        tx.put(key, value, None).map_err(CassieError::from)
+        tx.put(key, value, None).map_err(CassieError::from)?;
+        Self::remove_root_hash_in_tx(tx, collection)
     }
 
     pub(super) fn column_batch_maintenance_debt_write(

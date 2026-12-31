@@ -199,3 +199,100 @@ fn should_count_the_rows_of_a_failed_refresh_after_a_transaction() {
         .collect();
     assert_eq!(counts, expected);
 }
+
+/// Creates a table of 537 rows whose root hash is stored.
+fn create_table_with_root(cassie: &Cassie, session: &CassieSession) -> String {
+    for sql in [
+        "CREATE TABLE named (id INT, extra TEXT)",
+        "INSERT INTO named SELECT g, 'x' FROM generate_series(1, 537) AS s(g)",
+    ] {
+        cassie.execute_sql(session, sql, vec![]).unwrap();
+    }
+    let collection = cassie.midge.canonical_collection_name("named");
+    cassie.midge.rebuild_projection_hashes(&collection).unwrap();
+    collection
+}
+
+/// The root of a large table does not hold for its next schema.
+#[test]
+fn should_remove_the_root_of_a_large_table_with_a_schema_change() {
+    // Arrange
+    let mut results = Vec::new();
+
+    for change in [
+        "ADD COLUMN y TEXT",
+        "ADD COLUMN y TEXT DEFAULT 'q'",
+        "DROP COLUMN extra",
+        "RENAME COLUMN extra TO other",
+        "SET ACCESS METHOD columnar",
+    ] {
+        for transaction in [false, true] {
+            let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+            cassie.startup().unwrap();
+            let session = cassie.create_session("writer", None);
+            let collection = create_table_with_root(&cassie, &session);
+            let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).map(drop);
+
+            // Act
+            if transaction {
+                run("BEGIN").unwrap();
+            }
+            let changed = run(&format!("ALTER TABLE named {change}"));
+            if transaction {
+                run("COMMIT").unwrap();
+            }
+
+            let midge = &cassie.midge;
+            results.push((
+                (change, transaction),
+                changed.map_err(|error| error.to_string()),
+                midge
+                    .has_projection_hash_maintenance_debt(&collection)
+                    .unwrap(),
+                midge
+                    .stored_hash_root_for_test(&collection)
+                    .unwrap()
+                    .is_some(),
+            ));
+        }
+    }
+
+    // Assert
+    for (case, changed, pending, has_root) in results {
+        assert_eq!(
+            (changed, pending, has_root),
+            (Ok(()), false, false),
+            "{case:?}"
+        );
+    }
+}
+
+/// An older version could leave a schema change that no restart finished.
+#[test]
+fn should_start_again_after_a_column_was_dropped_from_a_large_table() {
+    // Arrange
+    let path = LocalDataDir::new();
+    let open = || {
+        Cassie::new_local_with_data_dir_and_config(&path.0, CassieRuntimeConfig::default()).unwrap()
+    };
+    let cassie = open();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("writer", None);
+    let collection = create_table_with_root(&cassie, &session);
+
+    // Act
+    let dropped = cassie
+        .execute_sql(&session, "ALTER TABLE named DROP COLUMN extra", vec![])
+        .map(drop)
+        .map_err(|error| error.to_string());
+    drop((session, cassie));
+    let cassie = open();
+    let started = cassie.startup().map_err(|error| error.to_string());
+
+    // Assert
+    assert_eq!((dropped, started), (Ok(()), Ok(())));
+    assert!(!cassie
+        .midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}

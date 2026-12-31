@@ -63,7 +63,7 @@ pub(super) fn try_execute_time_series_read(
     if plan
         .filter
         .as_ref()
-        .is_some_and(|filter| equates_invalid_text(filter, params, schema.as_ref()))
+        .is_some_and(|filter| compares_invalid_text(filter, params, schema.as_ref()))
     {
         cassie
             .runtime
@@ -708,45 +708,44 @@ fn partition_literal(expr: &Expr, params: &[Value], column: Option<&DataType>) -
 /// Whether the filter compares a column with a text parameter that is no value
 /// of it. The filter reports that for the rows it sees, so the index must not
 /// leave any of them out.
-fn equates_invalid_text(
+fn compares_invalid_text(
     filter: &Expr,
     params: &[Value],
     schema: Option<&CollectionSchema>,
 ) -> bool {
-    match filter {
-        Expr::Binary {
-            left,
-            op: BinaryOp::And,
-            right,
-        } => {
-            equates_invalid_text(left, params, schema)
-                || equates_invalid_text(right, params, schema)
-        }
-        Expr::Binary {
-            left,
-            op: BinaryOp::Eq,
-            right,
-        } => match (left.as_ref(), right.as_ref()) {
-            (Expr::Column(column), Expr::Param(index))
-            | (Expr::Param(index), Expr::Column(column)) => {
-                matches!(params.get(*index), Some(Value::String(text))
-                    if !is_temporal_value(text, partition_column_type(column, schema)))
-            }
-            _ => false,
-        },
-        _ => false,
-    }
+    filter.any_descendant_or_self(&mut |expr| {
+        let Expr::Binary { left, op, right } = expr else {
+            return false;
+        };
+        let ((Expr::Column(column), Expr::Param(index))
+        | (Expr::Param(index), Expr::Column(column))) = (left.as_ref(), right.as_ref())
+        else {
+            return false;
+        };
+        let is_comparison = matches!(
+            op,
+            BinaryOp::Eq
+                | BinaryOp::NotEq
+                | BinaryOp::IsDistinctFrom
+                | BinaryOp::IsNotDistinctFrom
+                | BinaryOp::Lt
+                | BinaryOp::Lte
+                | BinaryOp::Gt
+                | BinaryOp::Gte
+        );
+        is_comparison
+            && matches!(params.get(*index), Some(Value::String(text))
+                if partition_column_type(column, schema)
+                    .is_some_and(|data_type| !is_temporal_value(text, data_type)))
+    })
 }
 
-/// Whether `text` is a value of a DATE, TIME or TIMESTAMP column. Any text is
-/// one for the other types here.
-fn is_temporal_value(text: &str, column: Option<&DataType>) -> bool {
-    match column {
-        Some(DataType::Date) => crate::types::temporal::parse_date(text).is_ok(),
-        Some(DataType::Time) => crate::types::temporal::parse_time(text).is_ok(),
-        Some(DataType::Timestamp) => crate::types::temporal::parse_timestamp(text).is_ok(),
-        _ => true,
-    }
+/// Whether `text` is a value of a date or time column. Any text is one for the
+/// other types here.
+fn is_temporal_value(text: &str, column: &DataType) -> bool {
+    use crate::types::stored_text::{follows_session, stored_text};
+
+    !follows_session(column) || stored_text(text, column).is_some()
 }
 
 /// Whether a parameter spells a value as the column stores it. The client may

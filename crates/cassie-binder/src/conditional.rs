@@ -195,7 +195,14 @@ pub fn coerce_function<A>(
     if result == DataType::Null {
         return;
     }
-    if let DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real) = &result {
+    let converts_integers = match &result {
+        DataType::Extended(ExtendedType::Numeric(_)) => true,
+        // `NULLIF` returns its first argument and only compares the second, which
+        // a conversion to `real` would round.
+        DataType::Extended(ExtendedType::Real) => !function.name.eq_ignore_ascii_case("nullif"),
+        _ => false,
+    };
+    if converts_integers {
         coerce_integer_arguments(function, &types, &result);
     }
     for (argument, data_type) in function.args.iter_mut().zip(types) {

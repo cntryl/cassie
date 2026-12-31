@@ -592,13 +592,17 @@ fn transition(
     memory.absorb(candidate);
     // Measuring everything a collection holds for each of its values would
     // make it quadratic.
-    memory.shrink_to(
-        if matches!(accumulator, AggregateAccumulator::Collection { .. }) {
-            change.applied_to(held)
-        } else {
-            accumulator.retained_heap_bytes()?
-        },
-    );
+    let retained = if matches!(accumulator, AggregateAccumulator::Collection { .. }) {
+        change.applied_to(held)
+    } else {
+        accumulator.retained_heap_bytes()?
+    };
+    // An exact running total can outgrow the value that it takes in.
+    if let Some(growth) = retained.checked_sub(memory.bytes()) {
+        memory.try_grow(growth)?;
+    } else {
+        memory.shrink_to(retained);
+    }
     controls.aggregate_input_retained()?;
     Ok(())
 }

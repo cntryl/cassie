@@ -150,3 +150,89 @@ fn should_sum_a_whole_number_beside_a_real_column_as_real() {
         assert_eq!(table[1][0], Value::String("0".to_owned()), "{sql}");
     }
 }
+
+/// The rows and the column types of `statement` after `setup`.
+fn values_after(setup: &[&str], statement: &str) -> (Vec<Vec<Value>>, Vec<i32>) {
+    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    let run = |sql: &str| {
+        let result = cassie.execute_sql(&session, sql, vec![]);
+        result.unwrap_or_else(|error| panic!("{sql}: {error}"))
+    };
+    for sql in setup {
+        run(sql);
+    }
+    let result = run(statement);
+    let types = result.columns().iter().map(|column| column.type_oid);
+    (
+        result.rows().to_vec(),
+        types.map(|oid| i32::try_from(oid).unwrap()).collect(),
+    )
+}
+
+#[test]
+fn should_keep_a_real_that_nullif_compares_with_another_integer() {
+    // Arrange
+    let query = "SELECT NULLIF(16777216::real, 16777217) IS NULL, \
+                 NULLIF(16777216::real, 16777216) IS NULL";
+
+    // Act
+    let (rows, _) = values_after(&[], query);
+
+    // Assert
+    assert_eq!(rows, [[Value::Bool(false), Value::Bool(true)]]);
+}
+
+#[test]
+fn should_take_the_deviation_of_distinct_whole_numbers() {
+    // Arrange
+    let types = ["SMALLINT", "INT", "BIGINT", "NUMERIC"];
+    let deviation = |data_type: &str, function: &str, rows: &str| {
+        let table = format!("CREATE TABLE w (n {data_type})");
+        let insert = format!("INSERT INTO w VALUES {rows}");
+        values_after(&[&table, &insert], &format!("SELECT {function} FROM w")).0
+    };
+
+    // Act
+    let answers = types.map(|data_type| {
+        ["STDDEV", "VAR_POP"].map(|name| {
+            [
+                deviation(
+                    data_type,
+                    &format!("{name}(DISTINCT n)"),
+                    "(1), (2), (2), (5)",
+                ),
+                deviation(data_type, &format!("{name}(n)"), "(1), (2), (5)"),
+            ]
+        })
+    });
+
+    // Assert
+    for (data_type, answers) in types.iter().zip(&answers) {
+        for [distinct, plain] in answers {
+            assert_eq!(distinct, plain, "{data_type}");
+        }
+    }
+}
+
+#[test]
+fn should_describe_a_rollup_column_by_its_type_after_an_automatic_refresh() {
+    // Arrange
+    const QUERY: &str = "SELECT total FROM __cassie_rollup_daily";
+    let setup = [
+        "CREATE TABLE sales (id INT PRIMARY KEY, at TIMESTAMP, g TEXT, amount INT)",
+        "INSERT INTO sales VALUES (1, '2026-01-01', 'a', 5)",
+        ROLLUP,
+        "ALTER TABLE sales ALTER COLUMN amount TYPE BIGINT",
+        QUERY,
+        "INSERT INTO sales VALUES (2, '2026-01-01', 'a', 6)",
+    ];
+
+    // Act
+    let (rows, types) = values_after(&setup, QUERY);
+
+    // Assert
+    assert_eq!(rows, [[Value::String("11".to_owned())]]);
+    assert_eq!(types, [1700]);
+}

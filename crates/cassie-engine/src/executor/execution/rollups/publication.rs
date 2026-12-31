@@ -79,6 +79,7 @@ fn publish_rollup_rows_gated(
     // Compare the stored definition before changing its derived types. An
     // ALTER COLUMN can change the aggregate result without changing its SQL.
     // CREATE has already published its fenced Building definition.
+    let mut is_retyped = false;
     if let Some(user_functions) = refresh_functions {
         let schema = cassie
             .midge
@@ -87,7 +88,9 @@ fn publish_rollup_rows_gated(
         for aggregate in &mut meta.aggregates {
             let function = matching::stored_aggregate(aggregate)
                 .ok_or_else(|| QueryError::General("invalid rollup aggregate".into()))?;
-            aggregate.data_type = aggregate_data_type(&schema, &function, user_functions);
+            let data_type = aggregate_data_type(&schema, &function, user_functions);
+            is_retyped |= aggregate.data_type != data_type;
+            aggregate.data_type = data_type;
         }
         meta.state = RollupState::Building;
         controls.check_interruption()?;
@@ -126,6 +129,10 @@ fn publish_rollup_rows_gated(
     meta.refresh_cursor.lag_rows = 0;
     replace_rollup_rows(cassie, &meta, &building, source, rows, controls)?;
     cassie.catalog.register_rollup(meta.clone());
+    if is_retyped {
+        // A refresh after a write is no statement that would do this itself.
+        cassie.invalidate_plan_cache();
+    }
     cassie.runtime.record_rollup_refresh(meta.name);
     Ok(())
 }

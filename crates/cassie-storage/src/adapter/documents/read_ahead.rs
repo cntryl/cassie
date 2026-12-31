@@ -22,8 +22,8 @@ thread_local! {
 }
 
 /// Reading ahead is optional, and the operator that consumes the rows needs the
-/// budget more. A batch takes a small part of it, and none while the request
-/// uses more than half.
+/// budget more. A batch takes a small part of it, and none while more than half
+/// is in use. This holds for the request and for the pools it draws on.
 pub(super) struct ReadAhead {
     window: usize,
     largest_row: usize,
@@ -54,21 +54,17 @@ impl ReadAhead {
         if SINGLE_ROWS.get() {
             return 1;
         }
-        let room = controls.map_or(BATCH_BYTES, |controls| {
-            let budget = controls.query_memory_budget_bytes();
-            (budget / 2)
-                .saturating_sub(controls.current_query_memory_bytes())
-                .min(budget / BUDGET_SHARE)
-                .min(BATCH_BYTES)
-        });
-        let fitting = room.checked_div(self.largest_row).unwrap_or(1);
+        let fitting = Self::room(controls)
+            .checked_div(self.largest_row)
+            .unwrap_or(1);
         self.window.min(fitting).min(queued).max(1)
     }
 
     /// Reads `rows` rows with `read`. Query memory covers the size expected
     /// from the largest row so far, and then the size of the rows. Returns no
-    /// row when it does not admit the first, and one row when it does not admit
-    /// the second.
+    /// row when it does not admit the first. Rows that are larger than expected
+    /// have to keep to the limits as well: otherwise one row is returned, which
+    /// is not charged, like a row that is read on its own.
     pub(super) fn read<T>(
         &mut self,
         controls: Controls<'_, '_>,
@@ -85,8 +81,11 @@ impl ReadAhead {
         self.learn(found.iter().map(size).max().unwrap_or(0));
         if bytes <= expected {
             self.release(expected - bytes);
-        } else if !self.reserve(controls, bytes) {
-            found.truncate(1);
+        } else {
+            self.memory = None;
+            if bytes > Self::room(controls) || !self.reserve(controls, bytes) {
+                found.truncate(1);
+            }
         }
         Ok(found)
     }
@@ -106,6 +105,14 @@ impl ReadAhead {
         }
     }
 
+    /// The stored bytes that a batch may hold.
+    fn room(controls: Controls<'_, '_>) -> usize {
+        controls.map_or(BATCH_BYTES, |controls| {
+            let room = controls.optional_query_memory_room(BUDGET_SHARE);
+            room.unwrap_or(0).min(BATCH_BYTES)
+        })
+    }
+
     /// Whether the request came to need the memory of the rows read ahead. If
     /// so, it is released, and the caller has to drop those rows.
     pub(super) fn give_back(&mut self, controls: Controls<'_, '_>) -> bool {
@@ -114,7 +121,7 @@ impl ReadAhead {
             .as_ref()
             .is_some_and(|memory| memory.bytes() > 0)
             && controls.is_some_and(|controls| {
-                controls.current_query_memory_bytes() > controls.query_memory_budget_bytes() / 2
+                controls.optional_query_memory_room(BUDGET_SHARE).is_none()
             });
         if gives_back {
             self.memory = None;

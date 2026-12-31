@@ -179,9 +179,9 @@ fn should_find_replaced_rows_under_the_old_key() {
     }
 }
 
-#[test]
-fn should_not_fail_a_write_that_fits_without_reading_ahead() {
-    // Arrange
+/// A batch of small documents over large stored ones, of which the first `small`
+/// are small too, on a table with a JSONB expression index.
+fn document_fixture(small: usize) -> (Midge, impl Fn() -> Vec<DocumentWriteOp>) {
     let midge = fixture();
     let mut index = IndexMeta {
         definition_semantics_version: 0,
@@ -193,31 +193,81 @@ fn should_not_fail_a_write_that_fits_without_reading_ahead() {
         include_fields: Vec::new(),
         predicate: None,
         kind: IndexKind::Scalar,
-        unique: false,
+        unique: true,
         options: std::collections::BTreeMap::new(),
     };
     index.use_exact_jsonb_keys();
     index.definition_semantics_version = index.current_definition_version();
     let document = |row: usize| format!(r#"{{"k":"{row:02000}"}}"#);
-    let batch = || (0..ROWS).map(|row| put(id(row), &document(row)));
-    write(&midge, batch().collect());
-    midge.put_index(&index).expect("expression index");
-
-    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
-    let fits = |kib: usize| {
-        let request = TestRequest::with_budget(kib * 1_024);
-        let _scope = NativePublicationControlScope::enter(Some(&request.context()));
-        midge
-            .apply_document_write_batch_with_options(TABLE, batch().collect(), &options)
-            .is_ok()
+    let batch = move || {
+        (0..ROWS)
+            .map(|row| put(id(row), &row.to_string()))
+            .collect()
     };
-    let budgets = 100..300;
-    SINGLE_ROWS.set(true);
-    let expected = budgets.clone().map(fits).collect::<Vec<_>>();
-    SINGLE_ROWS.set(false);
+    let stored = (0..ROWS).map(|row| {
+        let value = if row < small {
+            (row + ROWS).to_string()
+        } else {
+            document(row)
+        };
+        put(id(row), &value)
+    });
+    write(&midge, stored.collect());
+    midge.put_index(&index).expect("expression index");
+    (midge, batch)
+}
+
+/// Whether the batch fits each request, first with single lookups and then
+/// with lookups that read ahead. No request keeps what it wrote.
+fn fits(small: usize, requests: impl Fn(usize) -> TestRequest) -> [Vec<bool>; 2] {
+    [true, false].map(|single| {
+        let fits = (4..100).map(|kib| {
+            let (midge, batch) = document_fixture(small);
+            let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+            let request = requests(kib * 1_024);
+            let _scope = NativePublicationControlScope::enter(Some(&request.context()));
+            SINGLE_ROWS.set(single);
+            let written = midge.apply_document_write_batch_with_options(TABLE, batch(), &options);
+            SINGLE_ROWS.set(false);
+            written.is_ok()
+        });
+        fits.collect()
+    })
+}
+
+#[test]
+fn should_not_fail_a_write_that_fits_without_reading_ahead() {
+    // Arrange
+    let request = TestRequest::with_budget;
 
     // Act
-    let actual = budgets.map(fits).collect::<Vec<_>>();
+    let [expected, actual] = fits(0, request);
+
+    // Assert
+    assert!(expected.contains(&true) && expected.contains(&false));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_not_fail_a_write_whose_rows_grow() {
+    // Arrange
+    let request = TestRequest::with_budget;
+
+    // Act
+    let [expected, actual] = fits(1, request);
+
+    // Assert
+    assert!(expected.contains(&true) && expected.contains(&false));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_not_fail_a_write_that_fits_a_shared_pool() {
+    // Arrange
+    let request = |pool| TestRequest::with_pool(4 * 1_024 * 1_024, pool);
+
+    // Act
+    let [expected, actual] = fits(0, request);
 
     // Assert
     assert!(expected.contains(&true) && expected.contains(&false));

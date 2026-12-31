@@ -231,6 +231,13 @@ impl<'a> StorageRequestContext<'a> {
         self.reserve(bytes)
     }
 
+    /// The bytes that the caller may take for work that it can do without, or
+    /// `None` when the request or a pool it draws on uses more than half of its
+    /// budget. See [`RequestMemory::optional_room`].
+    pub(super) fn optional_query_memory_room(&self, share: usize) -> Option<usize> {
+        self.memory.optional_room(share)
+    }
+
     /// Reserves memory that the caller can do without. It evicts no other
     /// owner, and a refusal is not reported as one.
     pub(super) fn reserve_optional_query_memory(

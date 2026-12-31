@@ -21,6 +21,55 @@ pub(super) fn pause_after_implicit_origin_publication() {
     }
 }
 
+/// Refs #1630
+#[test]
+fn should_decline_copy_probe_observation_while_transaction_lock_is_held() {
+    // Arrange
+    let session = CassieSession::new("root".to_owned(), None);
+    let frontend = session.clone();
+    let held = session.transaction.lock();
+    let (sender, receiver) = mpsc::channel();
+
+    // Act
+    let worker =
+        std::thread::spawn(move || sender.send(frontend.try_transaction_status_for_copy_probe()));
+    let observed = receiver.recv_timeout(HANG_GUARD);
+    drop(held);
+    worker
+        .join()
+        .expect("frontend returned")
+        .expect("send observation");
+
+    // Assert
+    assert_eq!(
+        observed.expect("probe does not wait on transaction state"),
+        None
+    );
+}
+
+/// Refs #1630
+#[test]
+fn should_decline_copy_probe_observation_for_implicit_or_sealed_transactions() {
+    // Arrange
+    let session = CassieSession::new("root".to_owned(), None);
+    session
+        .begin_implicit_transaction()
+        .expect("implicit begin");
+
+    // Act
+    let implicit = session.try_transaction_status_for_copy_probe();
+    {
+        let mut state = session.transaction.lock();
+        state.implicit = false;
+        state.sealed_for_commit = true;
+    }
+    let sealed = session.try_transaction_status_for_copy_probe();
+
+    // Assert
+    assert_eq!(implicit, None);
+    assert_eq!(sealed, None);
+}
+
 #[test]
 fn should_publish_implicit_origin_with_transaction_generation() {
     // Arrange

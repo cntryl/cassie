@@ -47,6 +47,15 @@ impl CassieSession {
         self.transaction.lock().implicit
     }
 
+    /// Observe idle or explicit transaction state for the optional pgwire
+    /// COPY probe, without waiting for a transaction owner or a sealed commit.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn try_transaction_status_for_copy_probe(&self) -> Option<super::SessionTransactionStatus> {
+        let transaction = self.transaction.try_lock()?;
+        (!transaction.implicit && !transaction.sealed_for_commit).then_some(transaction.status)
+    }
+
     /// Lets the open implicit transaction hold several statements, so that no
     /// schema statement in it publishes by itself.
     #[doc(hidden)]

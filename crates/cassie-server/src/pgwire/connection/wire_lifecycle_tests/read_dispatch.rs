@@ -1,7 +1,8 @@
 //! Worker counts at the simple-query boundary, with the real connection task.
 
-use super::{assert_idle, assert_row, run_test, Pause, WireHarness, WorkerBoundary};
+use super::{assert_idle, assert_row, run_test, Client, Pause, WireHarness, WorkerBoundary};
 use crate::app::Cassie;
+use crate::types::Value;
 use std::cell::Cell;
 
 thread_local! {
@@ -43,6 +44,159 @@ fn starts(cassie: &Cassie) -> (u64, u64) {
     let counters = cassie.runtime().snapshot().pgwire.blocking_started_total;
     let count = |name: &str| counters.get(name).copied().unwrap_or_default();
     (count("pgwire_copy_parse"), count("pgwire_simple_query"))
+}
+
+async fn assert_clean_transaction_dispatch(
+    cassie: &Cassie,
+    client: &mut Client,
+    sql: &[u8],
+    command: &[u8],
+    ready: u8,
+    expected_copy_workers: u64,
+) {
+    let _clean = CleanOnce::arm(cassie);
+    let (copy, query) = starts(cassie);
+    client.simple(sql).await;
+    let frames = client.through_ready().await;
+    assert_transaction_reply(&frames, command, ready);
+    assert_eq!(starts(cassie), (copy + expected_copy_workers, query + 1));
+}
+
+fn assert_transaction_reply(frames: &[(u8, Vec<u8>)], command: &[u8], ready: u8) {
+    assert!(frames.iter().all(|(tag, _)| *tag != b'E'), "{frames:?}");
+    let commands: Vec<_> = frames
+        .iter()
+        .filter_map(|(tag, body)| (*tag == b'C').then_some(body.as_slice()))
+        .collect();
+    assert_eq!(commands, [command]);
+    let (tag, status) = frames.last().expect("ReadyForQuery");
+    assert_eq!(*tag, b'Z');
+    assert_eq!(status.as_slice(), &[ready]);
+}
+
+/// Refs #1630
+#[test]
+fn should_skip_clean_copy_probe_for_successful_transaction_controls() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(1).await;
+        let cassie = &harness.cassie;
+        let commands = [
+            (b"BEGIN\0".as_slice(), b"COMMIT\0".as_slice(), 7),
+            (
+                b"sTaRt TrAnSaCtIoN\0".as_slice(),
+                b"END WORK\0".as_slice(),
+                9,
+            ),
+        ];
+
+        for (begin, commit, value) in commands {
+            // Act
+            assert_clean_transaction_dispatch(cassie, &mut client, begin, b"BEGIN\0", b'T', 0)
+                .await;
+            assert_clean_transaction_dispatch(
+                cassie,
+                &mut client,
+                b"SeT LoCaL statement_timeout = '10s'\0",
+                b"SET\0",
+                b'T',
+                0,
+            )
+            .await;
+            let insert = format!("INSERT INTO wire_commit_rows VALUES ({value})\0");
+            assert_clean_transaction_dispatch(
+                cassie,
+                &mut client,
+                insert.as_bytes(),
+                b"INSERT 0 1\0",
+                b'T',
+                1,
+            )
+            .await;
+            let read = format!("SELECT id FROM wire_commit_rows WHERE id = {value}");
+            let outside_before_commit = harness.query(&read).expect("staged row is private");
+            assert_clean_transaction_dispatch(cassie, &mut client, commit, b"COMMIT\0", b'I', 0)
+                .await;
+            let outside_after_commit = harness.query(&read).expect("read committed row");
+
+            // Assert
+            assert_eq!(outside_before_commit.rows(), &[] as &[Vec<Value>]);
+            assert_eq!(outside_after_commit.rows(), &[vec![Value::Int64(value)]]);
+        }
+        harness.stop().await;
+    });
+}
+
+/// Refs #1630
+#[test]
+fn should_keep_copy_probe_for_commit_of_a_failed_transaction() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(1).await;
+        let cassie = &harness.cassie;
+        client.simple(b"BEGIN\0").await;
+        assert_transaction_reply(&client.through_ready().await, b"BEGIN\0", b'T');
+        client
+            .simple(b"SELECT * FROM absent_copy_probe_relation\0")
+            .await;
+        let failed = client.through_ready().await;
+        assert!(failed.iter().any(|(tag, _)| *tag == b'E'));
+        assert_eq!(
+            failed.last().expect("failed ReadyForQuery").1.as_slice(),
+            b"E"
+        );
+
+        // Act
+        let _clean = CleanOnce::arm(cassie);
+        let (copy, query) = starts(cassie);
+        client.simple(b"COMMIT\0").await;
+        let rolled_back = client.through_ready().await;
+
+        // Assert
+        assert_transaction_reply(&rolled_back, b"ROLLBACK\0", b'I');
+        assert_eq!(starts(cassie), (copy + 1, query + 1));
+        harness.stop().await;
+    });
+}
+
+/// Refs #1630
+#[test]
+fn should_finish_deferred_cleanup_before_the_explicit_commit_worker() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(1).await;
+        let cassie = &harness.cassie;
+        client.simple(b"BEGIN\0").await;
+        assert_transaction_reply(&client.through_ready().await, b"BEGIN\0", b'T');
+        let held = cassie.begin_schema_epoch_guard_for_diagnostics();
+        cassie
+            .midge
+            .defer_drop_view(
+                "public.retired_before_commit",
+                cassie.runtime().schema_epoch(),
+            )
+            .unwrap();
+        cassie.run_deferred_schema_cleanup().unwrap();
+        let blocked = cassie.midge.pending_schema_cleanups().unwrap();
+        let mut pause = Pause::install(cassie, "pgwire_simple_query", WorkerBoundary::Before);
+        let (copy, query) = starts(cassie);
+
+        // Act
+        drop(held);
+        client.simple(b"COMMIT\0").await;
+        pause.wait().await;
+        let pending = cassie.midge.pending_schema_cleanups().unwrap();
+        let after = starts(cassie);
+        pause.release();
+        let committed = client.through_ready().await;
+
+        // Assert
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(pending, []);
+        assert_eq!(after, (copy + 1, query + 1));
+        assert_transaction_reply(&committed, b"COMMIT\0", b'I');
+        harness.stop().await;
+    });
 }
 
 /// Refs #2096

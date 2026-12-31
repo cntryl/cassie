@@ -14,6 +14,9 @@ pub(crate) mod commit_window_pause;
 mod controlled;
 mod payload_keys;
 mod replay_rows;
+mod session_rows;
+#[cfg(test)]
+mod session_rows_tests;
 #[path = "documents/validation.rs"]
 mod validation;
 
@@ -426,11 +429,21 @@ impl Cassie {
 
         let mut document = self.midge.get_document(collection, id)?;
         if let Some(row) = document.as_mut() {
-            if session.is_some_and(|session| session.transaction_catalog_snapshot().is_some()) {
-                self.restore_retained_defaults(collection, row)?;
-            }
+            self.restore_retained_defaults_for(session, collection, row)?;
         }
         Ok(document)
+    }
+
+    fn restore_retained_defaults_for(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+        row: &mut DocumentRef,
+    ) -> Result<(), CassieError> {
+        if session.is_some_and(|session| session.transaction_catalog_snapshot().is_some()) {
+            self.restore_retained_defaults(collection, row)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn scan_projected_documents_batched_for_session_with_filter_and_timings(

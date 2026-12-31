@@ -417,6 +417,7 @@ outside the timer.
     `ORDER BY`;
   - `json_extract_1_field` and `json_extract_10_fields`: one and ten text
     fields from the 4 KB JSONB document of each row;
+  - `index_rows`: an index range, then the row of every entry;
   - `point_lookup`: one primary-key row.
 
   The row shapes count rows of work per statement, so the cost per row

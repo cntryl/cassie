@@ -238,6 +238,20 @@ impl AdapterTransaction {
         self.inner().get(key)
     }
 
+    /// Reads `keys` as [`Self::get`] reads each of them, in the same order.
+    ///
+    /// # Errors
+    /// Returns the native read error of any key.
+    pub(super) fn batch_get(
+        &self,
+        keys: &[&[u8]],
+    ) -> Result<Vec<Option<bytes::Bytes>>, cntryl_midge::MidgeError> {
+        if let Some(view) = &self.truncated {
+            return keys.iter().map(|key| view.get(key)).collect();
+        }
+        self.inner().batch_get(keys)
+    }
+
     ///
     /// # Errors
     /// Returns an error if the native range tombstone cannot be staged.

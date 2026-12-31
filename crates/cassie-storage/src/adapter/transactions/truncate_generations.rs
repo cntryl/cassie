@@ -57,6 +57,17 @@ impl StorageOverlay {
             .iter()
             .map(|(collection, generation)| (collection.as_str(), *generation))
     }
+
+    /// Stages the deletion of a key range as `TRUNCATE` stages it.
+    #[cfg(test)]
+    pub(in crate::adapter) fn stage_truncated_range_for_test(
+        &mut self,
+        start: Vec<u8>,
+        end: Vec<u8>,
+    ) {
+        self.truncated_ranges.insert((start.clone(), end.clone()));
+        self.stage_ranges([(start, end)]);
+    }
 }
 
 #[cfg(test)]

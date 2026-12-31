@@ -14,6 +14,8 @@ use context::{DocumentWriteBatchContext, ExistingDocumentState, PreparedDocument
 mod options;
 #[path = "documents/ordered_scan.rs"]
 mod ordered_scan;
+#[path = "documents/point_batch.rs"]
+mod point_batch;
 #[path = "documents/read.rs"]
 mod read;
 #[path = "documents/replay.rs"]
@@ -29,6 +31,10 @@ mod copy_retry;
 pub mod copy_retry_test_hooks;
 pub use options::DocumentWriteBatchOptions;
 pub use ordered_scan::OrderedRowScanRequest;
+#[cfg(any(test, feature = "storage-test-hooks"))]
+#[doc(hidden)]
+pub use point_batch::take_row_read_calls_for_test;
+pub use point_batch::{DocumentBatchReader, DOCUMENT_BATCH_ROWS};
 use report::stamp_copy_family;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 
@@ -109,6 +115,7 @@ impl Midge {
         row_schema: &RowSchema,
         column_store: bool,
     ) -> Result<Option<DocumentRef>, CassieError> {
+        point_batch::count_row_read_call();
         if column_store {
             let Some(payload) =
                 Self::load_column_store_document_from_tx(tx, collection, id, row_schema)?

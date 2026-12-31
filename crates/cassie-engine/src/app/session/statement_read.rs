@@ -638,6 +638,16 @@ impl CassieSession {
         }
         self.document_change(collection, id)
     }
+
+    /// Whether [`Self::read_document_change`] returns a change for `id`.
+    pub(crate) fn reads_document_change(&self, collection: &str, id: &str) -> bool {
+        if let Some(snapshot) = captured_snapshot(self, collection) {
+            return snapshot.ordered_changes().contains_key(id);
+        }
+        let transaction = self.transaction.lock();
+        let writes = transaction.writes.get(collection);
+        writes.is_some_and(|writes| writes.contains_key(id))
+    }
 }
 
 fn statement_overlay_base_bytes() -> Result<usize, CassieError> {

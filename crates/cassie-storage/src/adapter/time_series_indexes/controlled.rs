@@ -149,7 +149,10 @@ impl Midge {
             partitions: &partitions,
             lower_bucket_seconds: bounds.0,
             upper_bucket_seconds: bounds.1,
-            max_entries: max_entries.filter(|_| reads_one_partition(&integrity, &partitions)),
+            max_entries: max_entries.filter(|max| {
+                reads_one_partition(&integrity, &partitions)
+                    && is_short_read(&integrity, *max, partition_key, bounds)
+            }),
         };
         let decoded = load_controlled_hits(self, tx, &request, controls)?;
         let counts_match = if decoded.is_complete {
@@ -578,6 +581,25 @@ fn reads_one_partition(integrity: &ControlledIntegrity, partitions: &[Option<&st
         }
         _ => false,
     }
+}
+
+/// Whether `max_entries` is at most a quarter of the entries within the bounds.
+/// A longer read costs too much when the whole range has to be read after it.
+fn is_short_read(
+    integrity: &ControlledIntegrity,
+    max_entries: usize,
+    partition_key: Option<&str>,
+    bounds: BucketBounds,
+) -> bool {
+    let entries = integrity
+        .expected_counts
+        .iter()
+        .filter(|(bucket, _)| {
+            partition_key.is_none_or(|partition| partition == bucket.partition)
+                && is_within(bucket, bounds)
+        })
+        .fold(0_u64, |total, (_, count)| total.saturating_add(*count));
+    u64::try_from(max_entries).is_ok_and(|max| max.saturating_mul(4) <= entries)
 }
 
 type CountVisitor<'a> = &'a mut dyn FnMut(&[u8], &[u8]) -> Result<(), CassieError>;

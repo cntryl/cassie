@@ -9,7 +9,8 @@ use super::support_sql as support;
 const ROWS: usize = 3_000;
 
 /// `events` has the index, `plain` has the same rows without one. Six rows
-/// share each second, and their ids fall while the time rises.
+/// share each second, and their ids fall while the time rises. The second
+/// device has one of the first five rows.
 fn fixture() -> (Cassie, CassieSession) {
     let cassie = support::new_in_memory_cassie().expect("cassie");
     cassie.startup().expect("startup");
@@ -20,7 +21,7 @@ fn fixture() -> (Cassie, CassieSession) {
              NULL, amount INT)"
         );
         let fill = format!(
-            "INSERT INTO {table} SELECT {ROWS} - n, CASE WHEN n % 10 = 9 THEN 'd2' ELSE 'd1' \
+            "INSERT INTO {table} SELECT {ROWS} - n, CASE WHEN n % 10 = 3 THEN 'd2' ELSE 'd1' \
              END, TIMESTAMP '2026-01-14 00:00:00' + (n / 6) * INTERVAL '1 second', n % 50 FROM \
              generate_series(0, {}) AS s(n)",
             ROWS - 1
@@ -160,13 +161,43 @@ fn should_read_the_whole_range_when_the_page_is_not_in_time_order() {
         "SELECT id, amount AS at FROM t WHERE device = 'd1' AND at >= '2026-01-14' ORDER BY at, id \
          LIMIT 5",
         "SELECT id FROM t WHERE at >= '2026-01-14' ORDER BY at, id LIMIT 5",
+        // The index takes no bound from a date, so one scan reads both partitions, one after the other.
+        "SELECT id FROM t WHERE at >= DATE '2026-01-14' ORDER BY at, id LIMIT 5",
     ];
 
     // Act
     let observed = read(&pages);
 
     // Assert
-    for (page, equal, _) in observed {
+    for (page, equal, fetches) in observed {
         assert!(equal, "{page}");
+        // The shadowed name keeps the query off the index.
+        assert!(
+            fetches == 0 || fetches >= 2_700,
+            "{fetches} rows fetched for {page}"
+        );
+    }
+}
+
+/// The short reads cost little next to the range that they do not decide.
+#[test]
+fn should_bound_the_rows_fetched_for_a_page_that_never_fills() {
+    // Arrange
+    let pages = [
+        "SELECT id FROM t WHERE device = 'd1' AND at >= '2026-01-14' AND amount < 0 ORDER BY at, \
+         id LIMIT 10",
+        "SELECT id FROM t WHERE device = 'd1' AND at >= '2026-01-14' AND amount < 0 ORDER BY at, \
+         id LIMIT 300",
+        "SELECT id FROM t WHERE device = 'd2' AND at >= '2026-01-14' AND amount < 0 ORDER BY at, \
+         id LIMIT 10",
+    ];
+
+    // Act
+    let observed = read(&pages);
+
+    // Assert
+    for ((page, equal, fetches), rows) in observed.into_iter().zip([2_700, 2_700, 300]) {
+        assert!(equal, "{page}");
+        assert!(fetches <= rows * 4 / 3, "{fetches} rows fetched for {page}");
     }
 }

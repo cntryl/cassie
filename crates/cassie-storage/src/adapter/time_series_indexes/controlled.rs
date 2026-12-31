@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
+use std::ops::ControlFlow;
 
 use cntryl_midge::Query;
 
@@ -16,12 +17,18 @@ mod rollup_snapshot;
 pub use rollup_snapshot::RollupSourceRead;
 
 pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 128;
+/// How many times its length a short read may grow to end a group of equal
+/// timestamps.
+const LONGEST_GROUP_FACTOR: usize = 2;
 
 #[derive(Debug)]
 #[doc(hidden)]
 pub struct ControlledTimeSeriesIndexScanReport {
     pub hits: Vec<TimeSeriesIndexScanHit>,
     pub entries_scanned: usize,
+    /// Whether the read reached the end of the bounds. The counts of the buckets
+    /// are compared only then.
+    pub is_complete: bool,
     /// Buckets outside the bounds, as far as the read met them.
     pub buckets_left_out: usize,
     pub generation: u64,
@@ -65,10 +72,12 @@ struct ControlledIndexRequest<'a> {
     partitions: &'a [Option<&'a str>],
     lower_bucket_seconds: Option<i64>,
     upper_bucket_seconds: Option<i64>,
+    max_entries: Option<usize>,
 }
 
 struct ControlledHits {
     hits: Vec<TimeSeriesIndexScanHit>,
+    is_complete: bool,
     observed_counts: BTreeMap<BucketIdentity, u64>,
     memory: QueryMemoryReservation,
 }
@@ -79,6 +88,9 @@ pub(super) enum ControlledIntegrityOutcome {
 }
 
 impl Midge {
+    /// The entries of an index within the bounds, in time order for one
+    /// partition. With `max_entries` a read of one partition may stop after that
+    /// many, at the end of a group of equal timestamps.
     ///
     /// # Errors
     /// Returns request-control, range validation, or index read errors.
@@ -88,6 +100,7 @@ impl Midge {
         partition_key: Option<&str>,
         lower_bucket_seconds: Option<i64>,
         upper_bucket_seconds: Option<i64>,
+        max_entries: Option<usize>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<ControlledTimeSeriesIndexScanOutcome, CassieError> {
         let index = self.resolved_time_series_index(index)?;
@@ -103,6 +116,7 @@ impl Midge {
             &index,
             partition_key,
             (lower_bucket_seconds, upper_bucket_seconds),
+            max_entries,
             controls,
         )
     }
@@ -113,6 +127,7 @@ impl Midge {
         index: &IndexMeta,
         partition_key: Option<&str>,
         bounds: BucketBounds,
+        max_entries: Option<usize>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<ControlledTimeSeriesIndexScanOutcome, CassieError> {
         let (relation_id, index_id) = Self::time_series_storage_ids(index)?;
@@ -137,9 +152,23 @@ impl Midge {
             partitions: &partitions,
             lower_bucket_seconds: bounds.0,
             upper_bucket_seconds: bounds.1,
+            max_entries: max_entries.filter(|max| {
+                reads_one_partition(&integrity, &partitions)
+                    && is_short_read(&integrity, *max, partition_key, bounds)
+            }),
         };
         let decoded = load_controlled_hits(self, tx, &request, controls)?;
-        if !requested_counts_match(&integrity, &decoded.observed_counts, partition_key, bounds) {
+        let counts_match = if decoded.is_complete {
+            requested_counts_match(&integrity, &decoded.observed_counts, partition_key, bounds)
+        } else {
+            decoded.observed_counts.iter().all(|(bucket, observed)| {
+                integrity
+                    .expected_counts
+                    .get(bucket)
+                    .is_none_or(|expected| observed <= expected)
+            })
+        };
+        if !counts_match {
             return Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(
                 INCOMPLETE_BUCKET_MEMBERSHIP,
             ));
@@ -163,6 +192,7 @@ impl Midge {
             ControlledTimeSeriesIndexScanReport {
                 hits: decoded.hits,
                 entries_scanned,
+                is_complete: decoded.is_complete,
                 buckets_left_out: integrity.buckets_left_out,
                 generation: integrity.generation,
                 memory: vec![integrity.memory, decoded.memory],
@@ -542,6 +572,39 @@ fn partitions_to_read<'a>(
     partitions
 }
 
+/// Whether the entries of `partitions` are in time order.
+fn reads_one_partition(integrity: &ControlledIntegrity, partitions: &[Option<&str>]) -> bool {
+    match partitions {
+        [Some(_)] => true,
+        // Every partition of the index, in one scan.
+        [None] => {
+            let mut buckets = integrity.expected_counts.keys();
+            let first = buckets.next().map(|bucket| &bucket.partition);
+            buckets.all(|bucket| Some(&bucket.partition) == first)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `max_entries` is at most a quarter of the entries within the bounds.
+/// A longer read costs too much when the whole range has to be read after it.
+fn is_short_read(
+    integrity: &ControlledIntegrity,
+    max_entries: usize,
+    partition_key: Option<&str>,
+    bounds: BucketBounds,
+) -> bool {
+    let entries = integrity
+        .expected_counts
+        .iter()
+        .filter(|(bucket, _)| {
+            partition_key.is_none_or(|partition| partition == bucket.partition)
+                && is_within(bucket, bounds)
+        })
+        .fold(0_u64, |total, (_, count)| total.saturating_add(*count));
+    u64::try_from(max_entries).is_ok_and(|max| max.saturating_mul(4) <= entries)
+}
+
 type CountVisitor<'a> = &'a mut dyn FnMut(&[u8], &[u8]) -> Result<(), CassieError>;
 
 /// Visits the count records of the buckets that `selected` names by partition
@@ -581,8 +644,9 @@ fn read_bucket_counts(
                 query(next.unwrap_or_else(|| start.clone()), end.clone())
                     .limit(CONTROLLED_PAGE_ENTRIES)
             },
-            visit,
+            |key, value| visit(key, value).map(ControlFlow::Continue),
         )
+        .map(|_| ())
     };
     // `infinity` is in the bucket of the last second.
     let end_of = |partition: &str| {
@@ -664,9 +728,10 @@ fn load_controlled_hits(
     let mut memory = controls.reserve_query_memory(0)?;
     let mut seen_ids = BTreeSet::new();
     let mut observed_counts = BTreeMap::<BucketIdentity, u64>::new();
-    let mut hits = Vec::new();
+    let mut hits = Vec::<TimeSeriesIndexScanHit>::new();
+    let mut is_complete = true;
     for partition in request.partitions {
-        controlled_scan_pages(
+        let scanned = controlled_scan_pages(
             midge,
             tx,
             controls,
@@ -688,6 +753,14 @@ fn load_controlled_hits(
                 let hit = decoded.hits.into_iter().next().ok_or_else(|| {
                     CassieError::Parse("missing decoded time-series hit".to_string())
                 })?;
+                // Past a long group of equal timestamps the read goes on to the end
+                // of the range, so that a caller never repeats most of it.
+                if request.max_entries.is_some_and(|max| {
+                    (max..=max.saturating_mul(LONGEST_GROUP_FACTOR)).contains(&hits.len())
+                }) && hits.last().is_some_and(|last| last.instant != hit.instant)
+                {
+                    return Ok(ControlFlow::Break(()));
+                }
                 if !seen_ids.insert(hit.id.clone()) {
                     return Err(CassieError::Parse(
                         "duplicate time-series membership id".to_string(),
@@ -703,12 +776,14 @@ fn load_controlled_hits(
                     ))
                 })?;
                 hits.push(hit);
-                Ok(())
+                Ok(ControlFlow::Continue(()))
             },
         )?;
+        is_complete &= scanned.is_continue();
     }
     Ok(ControlledHits {
         hits,
+        is_complete,
         observed_counts,
         memory,
     })
@@ -733,13 +808,14 @@ fn controlled_hit_query(
     query
 }
 
+/// Visits the entries page by page until they end or `visit` breaks off.
 fn controlled_scan_pages(
     midge: &Midge,
     tx: &crate::adapter::AdapterTransaction,
     controls: &StorageRequestContext<'_>,
     mut query_for_page: impl FnMut(Option<Vec<u8>>) -> Query,
-    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), CassieError>,
-) -> Result<(), CassieError> {
+    mut visit: impl FnMut(&[u8], &[u8]) -> Result<ControlFlow<()>, CassieError>,
+) -> Result<ControlFlow<()>, CassieError> {
     let mut next_key = None;
     loop {
         check_controls(controls)?;
@@ -753,10 +829,12 @@ fn controlled_scan_pages(
             check_controlled_entry(midge, controls)?;
             entries = entries.saturating_add(1);
             last_key = Some(key.to_vec());
-            visit(&key, &value)?;
+            if visit(&key, &value)?.is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
         }
         if entries < CONTROLLED_PAGE_ENTRIES {
-            return Ok(());
+            return Ok(ControlFlow::Continue(()));
         }
         let mut start = last_key.ok_or_else(|| {
             CassieError::Execution("controlled time-series page lost its cursor".to_string())

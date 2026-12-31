@@ -184,6 +184,22 @@ impl RollupSourceRead<'_> {
         Ok(())
     }
 
+    /// Removes the observed debt in the publication itself, which fences it. Only
+    /// for a source whose single rollup this publication makes current.
+    /// # Errors
+    /// Returns an error if the observed debt cannot be read.
+    pub fn stage_debt_retirement(
+        &self,
+        options: &mut DocumentWriteBatchOptions,
+    ) -> Result<(), CassieError> {
+        let (key, value) =
+            self.value(Midge::maintenance_debt_key(&self.source, ROLLUP_ARTIFACT))?;
+        if value.is_some() {
+            options.additional_data_writes.push((key, None));
+        }
+        Ok(())
+    }
+
     /// Publishes the Building definition before replacing any output.
     /// # Errors
     /// Returns an error if the pinned source or previous definition changed.
@@ -205,6 +221,15 @@ impl RollupSourceRead<'_> {
     pub fn clear_debt(&self) -> Result<(), CassieError> {
         let debt_key = Midge::maintenance_debt_key(&self.source, ROLLUP_ARTIFACT);
         if self.value(debt_key.clone())?.1.is_none() {
+            return Ok(());
+        }
+        let is_retired = self
+            .midge
+            .begin_raw_database_adapter_tx(&self.database, TransactionMode::ReadOnly)?
+            .get(&debt_key)
+            .map_err(CassieError::from)?
+            .is_none();
+        if is_retired {
             return Ok(());
         }
         let mut tx = self.begin_asserted_source_write()?;

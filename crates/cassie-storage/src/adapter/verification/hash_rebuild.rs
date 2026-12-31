@@ -20,7 +20,7 @@ use super::{
     PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
 };
 
-const EAGER_HASH_REBUILD_ROW_LIMIT: u16 = 512;
+pub(super) const EAGER_HASH_REBUILD_ROW_LIMIT: u16 = 512;
 
 pub(in crate::adapter) struct BufferedHashFinish {
     pub(in crate::adapter) relation: u64,
@@ -54,15 +54,15 @@ impl From<HashRefreshError> for CassieError {
     }
 }
 
-struct ComputedHashes {
+pub(super) struct ComputedHashes {
     live_ids: BTreeSet<String>,
-    rows: Vec<RowHashRecord>,
-    ranges: Vec<RangeHashRecord>,
-    root: RootHashRecord,
+    pub(super) rows: Vec<RowHashRecord>,
+    pub(super) ranges: Vec<RangeHashRecord>,
+    pub(super) root: RootHashRecord,
 }
 
 impl ComputedHashes {
-    fn from_documents(
+    pub(super) fn from_documents(
         collection: &str,
         row_schema: &RowSchema,
         generation: u64,
@@ -277,7 +277,7 @@ impl Midge {
         )
     }
 
-    fn deferred_hash_rows_fit(
+    pub(super) fn deferred_hash_rows_fit(
         tx: &AdapterTransaction,
         collection: &str,
         row_schema: &RowSchema,
@@ -346,7 +346,7 @@ impl Midge {
         Ok(())
     }
 
-    fn hash_changes<'a>(
+    pub(super) fn hash_changes<'a>(
         &self,
         collection: &str,
         hashes: &'a ComputedHashes,

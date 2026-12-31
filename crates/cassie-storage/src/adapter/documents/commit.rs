@@ -152,6 +152,7 @@ impl Midge {
                     &mut deferred_fulltext_rebuilds,
                 )?);
             }
+            self.stage_written_hashes(options, &mut tx, collection, generation)?;
             generations.insert(collection.clone(), (generation, hash_only_post_commit));
         }
         let epoch = if changed_collections.is_empty() {
@@ -202,6 +203,25 @@ impl Midge {
         Ok(reports)
     }
 
+    /// Without this, one more commit after the one of the rows publishes the
+    /// hashes. SQL statements leave them to the work after their commit.
+    fn stage_written_hashes(
+        &self,
+        options: &DocumentWriteBatchOptions,
+        tx: &mut crate::adapter::AdapterTransaction,
+        collection: &str,
+        generation: u64,
+    ) -> Result<(), CassieError> {
+        let is_replay = options.replay.is_some();
+        if (is_replay || options.refresh_after_commit)
+            && tx.publishes_natively()
+            && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered
+        {
+            self.stage_hashes_with_rows(tx, collection, generation, is_replay)?;
+        }
+        Ok(())
+    }
+
     fn commit_prepared_document_writes(
         mut tx: crate::adapter::AdapterTransaction,
         options: &DocumentWriteBatchOptions,
@@ -243,7 +263,17 @@ impl Midge {
             generation,
             Some(report.changed_ids.as_slice()),
         );
-        let _ = self.complete_projection_hash_maintenance(collection, generation, report.row_delta);
+        let _ = if report.native_buffered_commit {
+            // The commit has removed the root, so one more can publish all hashes.
+            self.complete_acknowledged_hash_maintenance(
+                collection,
+                generation,
+                report.row_delta,
+                report.relation_id,
+            )
+        } else {
+            self.complete_projection_hash_maintenance(collection, generation, report.row_delta)
+        };
     }
 }
 

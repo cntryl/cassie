@@ -224,3 +224,91 @@ fn should_record_column_debt_only_for_a_table_that_may_need_it() {
     // Assert
     assert_eq!([plain, indexed, outstanding], [false, true, true]);
 }
+
+/// The stored hashes without the times at which they were computed.
+fn stored_hashes(midge: &Midge, table: &str) -> String {
+    let mut rows = midge.list_row_hashes(table).unwrap();
+    let mut ranges = midge.list_range_hashes(table).unwrap();
+    let mut root = midge.root_hash(table).unwrap();
+    for row in &mut rows {
+        row.computed_ms = 0;
+    }
+    for range in &mut ranges {
+        range.computed_ms = 0;
+    }
+    if let Some(root) = &mut root {
+        root.computed_ms = 0;
+    }
+    format!("{rows:#?}\n{ranges:#?}\n{root:#?}")
+}
+
+/// Refs #1350
+#[test]
+fn should_publish_the_hashes_of_a_rebuild_with_every_write() {
+    // Arrange
+    let write = |id: usize, value: &str| DocumentWriteOp::Put {
+        id: format!("{id:03}"),
+        payload: serde_json::json!({"value": value}),
+    };
+    let delete = |id: usize| DocumentWriteOp::Delete {
+        id: format!("{id:03}"),
+    };
+    let (midge, table) = marked_table();
+    let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    let batches = [
+        ("update", vec![write(7, "a")], 300),
+        ("same row", vec![write(7, "a"), write(7, "b")], 300),
+        (
+            "insert between",
+            vec![write(900, "a"), write(150, "a")],
+            301,
+        ),
+        ("missing delete", vec![delete(700)], 301),
+        ("insert and delete", vec![write(701, "a"), delete(701)], 301),
+        ("delete", vec![delete(0), delete(299)], 299),
+        ("fill", (0..512).map(|id| write(id, "a")).collect(), 513),
+        ("large", vec![write(600, "a")], 514),
+        ("shrink", vec![delete(600), delete(900)], 512),
+        ("small", vec![write(3, "z")], 512),
+        ("empty", (0..512).map(delete).collect(), 0),
+        ("again", vec![write(1, "a")], 1),
+    ];
+
+    for (name, batch, count) in batches {
+        // Act
+        midge
+            .apply_document_write_batch_with_options(&table, batch, &options)
+            .unwrap();
+        let published = stored_hashes(&midge, &table);
+        let metadata = midge.projection_metadata(&table).unwrap().unwrap().hashes;
+        let has_debt = midge.has_projection_hash_maintenance_debt(&table).unwrap();
+
+        // Assert
+        assert!(!has_debt, "{name}");
+        assert_eq!(metadata.rows.row_count, count, "{name}");
+        if count <= 512 {
+            let root = midge.rebuild_projection_hashes(&table).unwrap();
+            assert_eq!(published, stored_hashes(&midge, &table), "{name}");
+            assert_eq!(metadata.root.digest, Some(root.digest), "{name}");
+        } else {
+            assert!(midge.root_hash(&table).unwrap().is_none(), "{name}");
+        }
+    }
+}
+
+/// Refs #1350
+#[test]
+fn should_leave_hashes_to_recovery_when_an_earlier_marker_is_unreadable() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let key = Midge::maintenance_debt_key(&table, "projection_hash");
+    store(&midge, &table, key.clone(), b"unreadable".to_vec());
+
+    // Act
+    put(&midge, &table, 7, "new");
+
+    // Assert
+    let tx = midge.begin_data_readonly_tx_for(&table).unwrap();
+    assert_eq!(tx.get(&key).unwrap().as_deref(), Some(&b"unreadable"[..]));
+    assert!(midge.root_hash(&table).unwrap().is_none());
+}

@@ -9,6 +9,8 @@ use super::{
 
 #[path = "verification/encoding.rs"]
 mod encoding;
+#[path = "verification/hash_in_commit.rs"]
+mod hash_in_commit;
 #[path = "verification/hash_metadata.rs"]
 mod hash_metadata;
 #[path = "verification/hash_rebuild.rs"]

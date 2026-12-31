@@ -8,6 +8,10 @@ mod heap_lanes;
 #[path = "support/cursor_pair.rs"]
 mod cursor_pair;
 
+#[cfg(target_os = "linux")]
+#[path = "support/sqrzl_hosted.rs"]
+mod sqrzl_hosted;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -78,6 +82,8 @@ fn main() {
     runner.finish();
     #[cfg(target_os = "linux")]
     cursor_pair::run_if_selected();
+    #[cfg(target_os = "linux")]
+    sqrzl_hosted::run_if_selected();
 }
 
 fn measure_heap_lanes(runner: &mut stress::CassieStressRunner) {

@@ -13,6 +13,24 @@ independent. The example does not run during Cargo tests, including all-feature
 tests. An explicit invocation fails if the endpoint is unavailable or the
 evidence is incomplete.
 
+## Hosted Linux ARM64
+
+Dispatch **Bench Tiers 1–3** from `main` with `tier=tier2`,
+`profile=full`, and `owner=tier2_subsystem_storage`. The storage owner runs
+the explicit example after its ordinary measurements. The probe uses the
+Linux ARM64 manifest of the pinned image and a disposable provider bound to
+an ephemeral loopback port.
+
+The `networked-scratch-1674` artifact directory contains the exact source
+revision, image identities, command outcome, and the example's allowlisted
+JSON lines. Inventory entries retain the original content digests and use
+SHA-256 digests of their keys to correlate records across observations.
+Verification requires a successful process exit and the complete sequence
+of records through `verified`. A partial run retains the safely decoded
+prefix and its failure stage.
+
+## Standalone probe
+
 Start the emulator using the locally installed image.
 
 ```sh

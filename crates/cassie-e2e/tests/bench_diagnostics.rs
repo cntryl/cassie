@@ -27,6 +27,8 @@ mod replay_mode;
 mod replay_read_ownership;
 #[path = "bench_diagnostics/scaling_fixtures.rs"]
 mod scaling_fixtures;
+#[path = "../../cassie-storage/benches/support/sqrzl_hosted/contract.rs"]
+mod storage_sqrzl_contract;
 use scaling_fixtures::workloads;
 #[path = "bench_diagnostics/relations/semantics.rs"]
 mod semantics;

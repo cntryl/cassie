@@ -21,7 +21,7 @@ impl Drop for Store {
 }
 
 #[test]
-fn should_create_format_nine_given_a_fresh_store_when_cassie_starts() {
+fn should_create_format_twelve_given_a_fresh_store_when_cassie_starts() {
     // Arrange
     let store = Store::new("midge051-fresh");
     // Act
@@ -29,31 +29,41 @@ fn should_create_format_nine_given_a_fresh_store_when_cassie_starts() {
     cassie.startup().expect("startup");
     let marker = std::fs::read(store.0.join("FORMAT")).expect("format marker");
     // Assert
-    assert_eq!(marker, b"midge-format-version=9\n");
+    assert_eq!(marker, b"midge-format-version=12\n");
 }
 
+/// Midge 0.11 wrote FORMAT 9. An older store is refused and left as it is.
 #[test]
-fn should_reject_format_eight_given_a_preserved_marker_when_cassie_opens() {
-    // Arrange
-    let store = Store::new("midge051-format-eight");
-    let marker = b"midge-format-version=8\n";
-    std::fs::write(store.0.join("FORMAT"), marker).expect("old format fixture");
-    std::fs::write(store.0.join("operator-backup"), b"preserve").expect("sentinel");
-    // Act
-    let result = Cassie::new_with_data_dir(&store.0);
-    // Assert
-    let error = result
-        .err()
-        .expect("FORMAT 8 stores require logical migration");
-    assert!(error.to_string().contains("format"), "{error}");
-    assert_eq!(
-        std::fs::read(store.0.join("FORMAT")).expect("marker"),
-        marker
-    );
-    assert_eq!(
-        std::fs::read(store.0.join("operator-backup")).expect("sentinel"),
-        b"preserve"
-    );
+fn should_reject_older_formats_given_a_preserved_marker_when_cassie_opens() {
+    for marker in ["midge-format-version=8\n", "midge-format-version=9\n"] {
+        // Arrange
+        let store = Store::new("midge051-older-format");
+        std::fs::write(store.0.join("FORMAT"), marker).expect("old format fixture");
+        std::fs::write(store.0.join("operator-backup"), b"preserve").expect("sentinel");
+
+        // Act
+        let result = Cassie::new_with_data_dir(&store.0);
+
+        // Assert
+        let error = result.err().expect("an older store is refused").to_string();
+        assert!(error.contains("FORMAT 12"), "{error}");
+        let mut files = std::fs::read_dir(&store.0)
+            .expect("store")
+            .map(|entry| {
+                let path = entry.expect("entry").path();
+                let name = path.file_name().expect("name").to_owned();
+                (name, std::fs::read(path).expect("file"))
+            })
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                ("FORMAT".into(), marker.as_bytes().to_vec()),
+                ("operator-backup".into(), b"preserve".to_vec())
+            ]
+        );
+    }
 }
 
 #[test]
@@ -88,7 +98,7 @@ fn should_recover_sql_state_given_a_fresh_store_when_cassie_restarts() {
         result
     };
     // Act
-    let restarted = Cassie::new_with_data_dir(&store.0).expect("reopen FORMAT 9");
+    let restarted = Cassie::new_with_data_dir(&store.0).expect("reopen FORMAT 12");
     restarted.startup().expect("rehydrate metadata");
     let session = restarted.create_session("tester", None);
     let after = restarted

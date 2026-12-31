@@ -67,7 +67,7 @@ power-loss and real-provider durability remain under
 | REC-05 | Database-image framing probes reject bad magic/version/count/hash, truncated or reordered frames, missing header, extra footer bytes and invalid lengths. Rejected prefixes never publish. Abort flushes uniquely owned disposable staging before Midge safe-drop and retains session ownership if cleanup errors. A database published while upload is staged must survive a rejected restore. Creation finalization also reads target absence in its publication transaction, so a creator journaled before a successful restore cannot overwrite that restore. |
 | REC-06 | `snapshot_restore` exercises nested paths, symlink aliases, invalid manifests and partial-copy cleanup while preserving the source. |
 | REC-07 | Projection replay witnesses exercise duplicate/concurrent/out-of-order events, batch duplicate IDs and monotonic checkpoints. Replay and checkpoint ownership remain in `app/replay.rs`. |
-| REC-08 | `storage_config.rs` selects one of two commit policies: `Buffered` on local and memory storage and `CloudAsync` on cloud storage. An acknowledged write is visible but not yet durable: a process or machine crash can lose the last acknowledged commits, on local storage those that were not yet written to disk, on cloud storage those that were not yet uploaded. A lost commit is lost as a whole, and the commits before it stay. Requests for synchronous durability, and a cloud configuration that asks for it, are refused. Local restart witnesses qualify adapter-visible integration. Midge WAL, lease and manifest internals remain external. |
+| REC-08 | `storage_config.rs` selects one of two commit policies: `Buffered` on local and memory storage and `CloudAsync` on cloud storage. An acknowledged write is visible but not yet durable: on local storage a process or machine crash can lose the last commits that were not yet written to disk; on cloud storage a commit is on the local cache's disk when it is acknowledged, and losing that cache loses the commits that were not yet uploaded. A lost commit is lost as a whole, and the commits before it stay. Requests for synchronous durability, and a cloud configuration that asks for it, are refused. Local restart witnesses qualify adapter-visible integration. Midge WAL, lease and manifest internals remain external. |
 
 The mixed-generation streaming defect was reproduced with 300 rows and one
 atomic update: the old implementation restored 256 old and 44 new values despite
@@ -93,9 +93,33 @@ promoted by this finite local record. Failed-cleanup retry retention is a source
 law; successful prefix cleanup and repeated abort have executable witnesses,
 but no fabricated runtime fault-injection proof is claimed.
 
+## Midge 0.12.0 fresh-store boundary (2026-12-31)
+
+Cassie uses `cntryl-midge` 0.12.0, which stores database FORMAT 12 with SST V12.
+It refuses every older store with a compatibility error and leaves its files as
+they are. There is no in-place upgrade and no rollback. This is intentional.
+
+Before starting this version:
+
+1. Keep the old directory or cloud prefix, and its matching old binary.
+2. Select a new empty `CASSIE_STORAGE_PATH`, or a new cloud prefix.
+3. On cloud storage, enable object versioning on the bucket or container. Tables
+   are selected by object version. Without versioning a new database fails to
+   start. Provider version history can keep the bytes of deleted objects, so set
+   a retention rule for old versions that suits the deployment.
+4. Rebuild projections from the event stream, or export with the old binary and
+   import into the new store. Do not copy files between the stores.
+
+Recovery after a crash also changed. Midge 0.11 replayed every record that had
+reached the operating system, so a killed process usually lost nothing. Midge
+0.12.0 recovers exactly what its last sync covered. On local storage a killed
+process now loses the acknowledged commits after that sync, as a power loss
+always did. Transactions stay whole, and a projector continues from the recovered
+checkpoint. A clean shutdown loses nothing.
+
 ## Midge 0.5.1 fresh-store boundary (2026-10-30)
 
-The locked `cntryl-midge` dependency is 0.5.1. Midge 0.5.0 introduced
+The locked `cntryl-midge` dependency was 0.5.1. Midge 0.5.0 introduced
 database FORMAT 9 and SST V5; 0.5.1 retains those formats. Its cloud layout
 uses metadata layout v2, WAL publication catalog v3, lease v4 and
 initialization sentinel v3. Midge rejects older local formats without

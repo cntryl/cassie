@@ -30,13 +30,16 @@ impl ScratchDirectory {
     }
 
     pub(super) fn live_run_bytes(&self) -> BTreeMap<PathBuf, u64> {
-        // Observe the published 0.11.0 local run layout without changing it.
-        let owners = match fs::read_dir(self.0.join("txn/ordered-scratch")) {
-            Ok(owners) => owners,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
-            Err(error) => panic!("read ordered scratch directory: {error}"),
-        };
-        owners
+        // Observe the published 0.12.0 run layout without changing it. Simulated
+        // cloud storage keeps its local files in `cache`.
+        ["txn/ordered-scratch", "cache/txn/ordered-scratch"]
+            .into_iter()
+            .filter_map(|runs| match fs::read_dir(self.0.join(runs)) {
+                Ok(owners) => Some(owners),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => panic!("read ordered scratch directory: {error}"),
+            })
+            .flatten()
             .map(|owner| {
                 let owner = owner.expect("read scratch owner").path();
                 let sum = fs::read_dir(&owner)
@@ -144,33 +147,19 @@ pub(super) fn seed_durable_row(
     }
 }
 
-/// How often opening the seeded store publishes its metadata. The last
-/// publication runs in the background and can end after the open returns.
-pub(super) const OPENING_PUBLICATIONS: u64 = 4;
-
-/// Metadata publications to the provider that have finished since the open.
-pub(super) fn metadata_publications(store: &Midge) -> u64 {
-    store
+/// Waits until the provider holds everything that opening the store wrote.
+/// Returns the sequence that it covers.
+pub(super) fn drain_publication(store: &Midge) -> u64 {
+    let metrics = store.engine.metrics();
+    let sequence = durable_state(store).0.current_sequence;
+    assert!(store
         .engine
-        .metrics()
-        .get_runtime_metrics_with_timeout(HANG_GUARD)
-        .expect("read Midge runtime metrics")
-        .latency
-        .cloud_metadata_mirror
-        .count
-}
-
-pub(super) fn wait_for_opening_publications(store: &Midge) {
-    let begin = Instant::now();
-    loop {
-        let finished = metadata_publications(store);
-        if finished >= OPENING_PUBLICATIONS {
-            return;
-        }
-        assert!(
-            begin.elapsed() < HANG_GUARD,
-            "opening published metadata {finished} times, not {OPENING_PUBLICATIONS}"
-        );
-        std::thread::sleep(Duration::from_millis(1));
+        .wait_cloud_durable(sequence, HANG_GUARD)
+        .expect("wait for cloud durability"));
+    let deadline = Instant::now() + HANG_GUARD;
+    while metrics.get_pending_cloud_uploads() != 0 {
+        assert!(Instant::now() < deadline, "cloud uploads failed to drain");
+        std::thread::park_timeout(Duration::from_millis(2));
     }
+    sequence
 }

@@ -26,8 +26,9 @@ While debt is pending, direct hash reads retain their incomplete-coverage behavi
 SQL projection views and export manifests must present pending coverage without
 advertising a prior root as current. Row and checkpoint reads remain available.
 The worker refreshes visible metadata only after a generation-fenced publication.
-The foreground and background commits keep the published Midge 0.11.10 buffered
-WAL policy. Cassie adds no acknowledgement wait for fsync or cloud upload. The
+The foreground and background commits keep the published Midge 0.12.0 buffered
+WAL policy on local storage. Cloud commits wait for the fsync of the local cache,
+but not for the upload. Cassie adds no wait of its own. The
 released native WAL writer can still serialize writes with already-running syncs.
 
 The same-binary local pgwire experiment accepted all 150 measured indexed replay

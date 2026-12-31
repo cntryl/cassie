@@ -389,6 +389,7 @@ fn should_require_the_complete_insert_commit_link_set() {
     let attribute = |key: &str, value| KeyValue {
         key: key.to_owned(),
         value: Some(AnyValue { value: Some(value) }),
+        ..KeyValue::default()
     };
     let insert = Span {
         trace_id: vec![1; 16],

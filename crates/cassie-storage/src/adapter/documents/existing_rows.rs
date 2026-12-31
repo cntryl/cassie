@@ -60,7 +60,7 @@ impl ExistingRows {
         }
         // Rows are read one at a time until one was found: new rows have
         // nothing to read ahead.
-        if self.fetched.is_empty() {
+        if self.fetched.is_empty() && self.ahead.knows_row_size() {
             let rows = self.ahead.rows(self.controls.as_ref(), rest.len() + 1);
             if rows > 1 {
                 let ids = std::iter::once(id).chain(rest.iter().map(|write| write.id));

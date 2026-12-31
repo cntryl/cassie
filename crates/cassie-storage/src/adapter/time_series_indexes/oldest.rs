@@ -65,9 +65,8 @@ impl Midge {
         let (relation_id, index_id) = Self::time_series_storage_ids(&index)?;
         let integrity = match self.load_controlled_integrity(
             &tx,
-            &index.collection,
-            relation_id,
-            index_id,
+            &index,
+            (relation_id, index_id),
             (None, (None, None)),
             controls,
         )? {

@@ -227,3 +227,83 @@ fn should_fetch_a_large_group_of_equal_timestamps_once() {
     assert_eq!(rows, [[Value::Int64(12_101)], [Value::Int64(12_102)]]);
     assert_eq!(fetched(&cassie) - before, 2_400);
 }
+
+/// Each storage scan opens the files of its range again, so a read of a table
+/// with many files costs as much as the scans it makes.
+#[test]
+fn should_open_one_scan_for_a_page_of_one_partition() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let page = "SELECT id FROM events WHERE device = 'd1' AND at >= '2026-01-14' AND at < \
+                '2026-01-16' ORDER BY at, id LIMIT 128";
+    let before = cassie.midge.query_scans_opened_for_diagnostics();
+
+    // Act
+    let rows = run(&cassie, &session, page);
+
+    // Assert
+    let scans = cassie.midge.query_scans_opened_for_diagnostics() - before;
+    assert_eq!((rows.len(), scans), (128, 1));
+}
+
+/// The counts of a few buckets are looked up by their starts.
+#[test]
+fn should_find_the_rows_of_every_bucket_in_a_short_range() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for table in ["events", "plain"] {
+        for sql in [
+            format!("CREATE TABLE {table} (id INT PRIMARY KEY, device TEXT, at TIMESTAMP)"),
+            format!(
+                "INSERT INTO {table} SELECT n, CASE WHEN n % 3 = 0 THEN 'd2' ELSE 'd1' END, \
+                 TIMESTAMP '1969-12-28 00:30:00' + n * INTERVAL '47 minutes' FROM \
+                 generate_series(0, 299) AS s(n) WHERE n % 50 > 9"
+            ),
+            format!(
+                "INSERT INTO {table} VALUES (900, 'd1', '-infinity'), (901, 'd1', 'infinity'), \
+                 (902, NULL, '1970-01-01 02:00:00')"
+            ),
+        ] {
+            run(&cassie, &session, &sql);
+        }
+    }
+    run(
+        &cassie,
+        &session,
+        "CREATE INDEX events_at ON events USING time_series (at) WITH (bucket_width = '5 hours', \
+         partition_by = device)",
+    );
+    let bounds = [
+        "'1969-12-30 01:00:00'",
+        "'1969-12-31 23:59:59.5'",
+        "'1970-01-01'",
+        "'1970-01-01 05:00:00'",
+        "'1970-01-02 10:00:00'",
+        "'1970-03-01'",
+        "'-infinity'",
+        "'infinity'",
+    ];
+    let mut differing = Vec::new();
+
+    // Act
+    for lower in bounds {
+        for upper in bounds {
+            for (least, most) in [(">=", "<"), (">", "<=")] {
+                let rest = format!(
+                    "WHERE device = 'd1' AND at {least} {lower} AND at {most} {upper} ORDER BY at, id"
+                );
+                let read =
+                    |table| run(&cassie, &session, &format!("SELECT id FROM {table} {rest}"));
+                if read("events") != read("plain") {
+                    differing.push(rest);
+                }
+            }
+        }
+    }
+
+    // Assert
+    let fallbacks = cassie.metrics()["time_series"]["fallback_scans"].as_u64();
+    assert_eq!((differing, fallbacks), (Vec::<String>::new(), Some(0)));
+}

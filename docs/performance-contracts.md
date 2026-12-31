@@ -830,6 +830,10 @@ The versions of a transaction's staged rows share every row that they have in co
   the hashes cannot be prepared. A rollup that is the only one of its source removes the
   refresh marker of the source in its own commit. A batch on a table with one rollup
   makes two commits.
+- **Scans of a time-series read (#1350).** Each storage scan opens every file of its
+  range again and decodes its index, so its cost grows with the table. A read of one
+  partition looks up the counts of up to 32 buckets by key and reads its index entries
+  in one scan per 4,096 entries. A page of 128 rows makes one scan instead of three.
 - **Time-series counts (#2079).** A read checks the number of rows of the buckets that
   it needs. With a partition these are the buckets of that partition in the time range.
   Without one, the read goes from partition to partition and leaves out the buckets

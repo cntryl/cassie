@@ -16,7 +16,10 @@ use crate::adapter::{DocumentRef, QueryMemoryReservation, StorageRequestContext}
 mod rollup_snapshot;
 pub use rollup_snapshot::RollupSourceRead;
 
-pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 128;
+/// Each page is a scan of its own, which opens every file of the range again.
+pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 4096;
+/// The most buckets whose counts are looked up instead of scanned.
+const MAX_COUNT_LOOKUPS: usize = 32;
 /// How many times its length a short read may grow to end a group of equal
 /// timestamps.
 const LONGEST_GROUP_FACTOR: usize = 2;
@@ -133,9 +136,8 @@ impl Midge {
         let (relation_id, index_id) = Self::time_series_storage_ids(index)?;
         let integrity = match self.load_controlled_integrity(
             tx,
-            &index.collection,
-            relation_id,
-            index_id,
+            index,
+            (relation_id, index_id),
             (partition_key, bounds),
             controls,
         )? {
@@ -206,9 +208,8 @@ impl Midge {
     pub(super) fn load_controlled_integrity(
         &self,
         tx: &crate::adapter::AdapterTransaction,
-        collection: &str,
-        relation_id: u64,
-        index_id: u64,
+        index: &IndexMeta,
+        (relation_id, index_id): (u64, u64),
         selected: (Option<&str>, BucketBounds),
         controls: &StorageRequestContext<'_>,
     ) -> Result<ControlledIntegrityOutcome, CassieError> {
@@ -233,7 +234,7 @@ impl Midge {
                 CORRUPT_BUCKET_METADATA,
             ));
         }
-        let generation = Self::load_collection_generation_from_tx(tx, collection)?;
+        let generation = Self::load_collection_generation_from_tx(tx, &index.collection)?;
         if manifest.generation != generation {
             return Ok(ControlledIntegrityOutcome::Fallback(STALE_BUCKET_METADATA));
         }
@@ -244,6 +245,7 @@ impl Midge {
         let is_complete = selected == (None, (None, None));
         let buckets_left_out = read_bucket_counts(
             (self, tx, controls),
+            index,
             (relation_id, index_id),
             selected,
             |key, raw| {
@@ -605,6 +607,25 @@ fn is_short_read(
     u64::try_from(max_entries).is_ok_and(|max| max.saturating_mul(4) <= entries)
 }
 
+/// The starts of the buckets within finite bounds, unless they are too many to
+/// look up one by one. A lookup keeps the files that it opens; a scan does not.
+fn few_buckets(index: &IndexMeta, bounds: BucketBounds) -> Option<Vec<i64>> {
+    let (lower, upper) = (bounds.0?, bounds.1?);
+    let width = super::bucket_width_duration(index)?.whole_seconds();
+    if matches!((lower, upper), (i64::MIN, _) | (_, i64::MAX)) {
+        return None;
+    }
+    let first = match super::time_series_bucket_start(lower, width) {
+        start if start < lower => start.checked_add(width)?,
+        start => start,
+    };
+    let starts = std::iter::successors(Some(first), |start| start.checked_add(width))
+        .take_while(|start| *start < upper)
+        .take(MAX_COUNT_LOOKUPS + 1)
+        .collect::<Vec<_>>();
+    (starts.len() <= MAX_COUNT_LOOKUPS).then_some(starts)
+}
+
 type CountVisitor<'a> = &'a mut dyn FnMut(&[u8], &[u8]) -> Result<(), CassieError>;
 
 /// Visits the count records of the buckets that `selected` names by partition
@@ -617,6 +638,7 @@ fn read_bucket_counts(
         &crate::adapter::AdapterTransaction,
         &StorageRequestContext<'_>,
     ),
+    index: &IndexMeta,
     (relation_id, index_id): (u64, u64),
     (partition, bounds): (Option<&str>, BucketBounds),
     mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), CassieError>,
@@ -662,6 +684,17 @@ fn read_bucket_counts(
         (lower, upper)
     };
     if let Some(partition) = partition {
+        if let Some(buckets) = few_buckets(index, bounds) {
+            for bucket in buckets {
+                let key = key_of(partition, bucket);
+                let count = tx.get(&key).map_err(CassieError::from)?;
+                check_controlled_entry(midge, controls)?;
+                if let Some(count) = count {
+                    visit(&key, &count)?;
+                }
+            }
+            return Ok(0);
+        }
         let (start, end) = range_in(partition);
         return read(start, end, &mut visit).map(|()| 0);
     }
@@ -820,6 +853,7 @@ fn controlled_scan_pages(
     loop {
         check_controls(controls)?;
         let query = query_for_page(next_key.take());
+        midge.record_query_scan_opened();
         let scan = tx.scan(&query).map_err(CassieError::from)?;
         let mut entries = 0usize;
         let mut last_key = None;

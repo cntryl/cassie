@@ -49,7 +49,8 @@ pub(crate) fn decode_engine_json(bytes: &[u8]) -> Result<serde_json::Value, Cass
         bytes,
         controls.as_ref(),
     ) {
-        Ok(parsed) => Ok(parsed.into_parts().0),
+        // The copy drops the spare capacity that the parser left in its arrays.
+        Ok(parsed) => Ok(parsed.get().clone()),
         Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
             Err(error)
         }
@@ -81,3 +82,36 @@ pub(crate) fn canonical_bytea_text(value: &str) -> Result<String, CassieError> {
 #[cfg(any(test, feature = "transport-test-hooks"))]
 #[path = "row_blob/test_fixtures.rs"]
 pub(super) mod test_fixtures;
+
+#[cfg(test)]
+mod engine_json_tests {
+    use super::decode_engine_json;
+    use cassie_runtime::accounted::json::retained_bytes;
+
+    /// Refs #2098. A parser grows an array in steps. A decoded row value keeps
+    /// no spare capacity, because a query is charged for all it holds.
+    #[test]
+    fn should_keep_no_spare_array_capacity_in_a_decoded_row_value() {
+        // Arrange
+        let documents: [&[u8]; 3] = [
+            b"[1,2,3,4,5]",
+            b"[[1],[2],[3]]",
+            br#"{"k":1,"a":[[0],[1]]}"#,
+        ];
+
+        // Act
+        let charges = documents.map(|document| {
+            let value = decode_engine_json(document).expect("stored JSON");
+            let exact = value.clone();
+            (
+                retained_bytes(&value).expect("charge"),
+                retained_bytes(&exact).expect("exact charge"),
+            )
+        });
+
+        // Assert
+        for (charged, exact) in charges {
+            assert_eq!(charged, exact);
+        }
+    }
+}

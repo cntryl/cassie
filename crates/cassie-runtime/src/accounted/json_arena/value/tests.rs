@@ -323,5 +323,8 @@ fn should_keep_only_the_value_of_a_small_document_charged() {
     // Assert
     assert_eq!(parsed.accounted_bytes(), retained);
     assert_eq!(controls.current_query_memory_bytes(), retained);
-    assert_eq!(controls.peak_query_memory_bytes(), retained + input.len());
+    assert_eq!(
+        controls.peak_query_memory_bytes(),
+        retained + 4 * input.len()
+    );
 }

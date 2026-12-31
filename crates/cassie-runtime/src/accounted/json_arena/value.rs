@@ -56,9 +56,11 @@ fn parse_small(
     if input.len() > SMALL_DOCUMENT_BYTES || may_hold_reserved_key(input) {
         return None;
     }
-    // The parser unescapes into one buffer, which the input bounds.
+    // The parser collects the text of a string or number in a buffer that
+    // doubles, and holds the old and the new one while it grows.
+    let scratch_bytes = input.len().checked_mul(4)?;
     let mut reservation = controls
-        .reserve_query_memory(retained_bytes.checked_add(input.len())?)
+        .reserve_query_memory(retained_bytes.checked_add(scratch_bytes)?)
         .ok()?;
     let value = serde_json::from_slice(input).ok()?;
     reservation.shrink_to(retained_bytes);

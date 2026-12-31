@@ -65,6 +65,7 @@ impl Observation {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Operation {
     UsedLoad,
     CasSuccess,

@@ -326,3 +326,108 @@ fn should_filter_the_rows_one_at_a_time_while_the_index_is_unused() {
         "stale-bucket-metadata"
     );
 }
+
+/// Refs #1350
+#[test]
+fn should_read_one_partition_given_a_declared_parameter() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let index = Some("WITH (bucket_width = '1 hour', partition_by = device)");
+    seed(&cassie, &session, "indexed", "TIMESTAMP", ROWS, index);
+    let hour = "at >= '2026-01-01 01:00:00' AND at < '2026-01-01 02:00:00'";
+    for (name, types) in [("declared", "(TEXT)"), ("inferred", "")] {
+        run(
+            &cassie,
+            &session,
+            &format!(
+                "PREPARE {name} {types} AS SELECT v FROM indexed \
+                 WHERE device = $1 AND {hour} ORDER BY v"
+            ),
+        );
+    }
+
+    // Act
+    let reads = ["EXECUTE declared('d1')", "EXECUTE inferred('d1')"].map(|sql| {
+        let before = entries_scanned(&cassie);
+        let rows = values(&cassie, &session, sql, &[]);
+        (rows, entries_scanned(&cassie) - before)
+    });
+
+    // Assert
+    assert_eq!(reads, [(vec![4, 7], 2), (vec![4, 7], 2)]);
+}
+
+/// Refs #1350
+#[test]
+fn should_read_one_integer_partition_given_a_declared_parameter() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for statement in [
+        "CREATE TABLE numbered (device INT, v BIGINT, at TIMESTAMP)",
+        "INSERT INTO numbered VALUES (1, 1, '2026-01-01 01:00:00'), \
+         (2, 2, '2026-01-01 01:15:00'), (-3, 3, '2026-01-01 01:30:00')",
+        "CREATE INDEX numbered_at ON numbered USING time_series (at) \
+         WITH (bucket_width = '1 hour', partition_by = device)",
+        "PREPARE numbered_page (INT) AS SELECT v FROM numbered \
+         WHERE device = $1 AND at >= '2026-01-01 01:00:00' ORDER BY v",
+    ] {
+        run(&cassie, &session, statement);
+    }
+
+    // Act
+    let reads = ["EXECUTE numbered_page(2)", "EXECUTE numbered_page(-3)"].map(|sql| {
+        let before = entries_scanned(&cassie);
+        let rows = values(&cassie, &session, sql, &[]);
+        (rows, entries_scanned(&cassie) - before)
+    });
+
+    // Assert
+    assert_eq!(reads, [(vec![2], 1), (vec![3], 1)]);
+}
+
+/// Refs #1350
+#[test]
+fn should_keep_every_match_given_a_cast_that_changes_the_partition_value() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for (table, column_type) in [("texts", "TEXT"), ("padded", "CHAR(4)"), ("ints", "INT")] {
+        run(
+            &cassie,
+            &session,
+            &format!("CREATE TABLE {table} (device {column_type}, v BIGINT, at TIMESTAMP)"),
+        );
+        let device = if column_type == "INT" { "2" } else { "'d1'" };
+        run(
+            &cassie,
+            &session,
+            &format!("INSERT INTO {table} VALUES ({device}, 1, '2026-01-01 01:00:00')"),
+        );
+        run(
+            &cassie,
+            &session,
+            &format!(
+                "CREATE INDEX {table}_at ON {table} USING time_series (at) \
+                 WITH (bucket_width = '1 hour', partition_by = device)"
+            ),
+        );
+    }
+    let since = "at >= '2026-01-01 01:00:00'";
+
+    // Act
+    let found = [
+        format!("SELECT v FROM texts WHERE device = CAST('d1x' AS VARCHAR(2)) AND {since}"),
+        format!("SELECT v FROM padded WHERE device = CAST('d1' AS CHAR(4)) AND {since}"),
+        format!("SELECT v FROM ints WHERE device = CAST(1.6 AS INT) AND {since}"),
+        format!("SELECT v FROM ints WHERE device = CAST('02' AS INT) AND {since}"),
+    ]
+    .map(|sql| values(&cassie, &session, &sql, &[]));
+
+    // Assert
+    assert_eq!(found, [vec![1], vec![1], vec![1], vec![1]]);
+}

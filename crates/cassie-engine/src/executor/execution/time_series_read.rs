@@ -528,17 +528,15 @@ fn collect_partition_equalities(
             op: BinaryOp::Eq,
             right,
         } => {
-            let (Expr::Column(column), Some(value)) =
-                (left.as_ref(), partition_literal(right.as_ref(), params))
+            let ((Expr::Column(column), constant) | (constant, Expr::Column(column))) =
+                (left.as_ref(), right.as_ref())
             else {
-                if let (Expr::Column(column), Some(value)) =
-                    (right.as_ref(), partition_literal(left.as_ref(), params))
-                {
-                    set_partition_value(column, value, fields, values, schema);
-                }
                 return;
             };
-            set_partition_value(column, value, fields, values, schema);
+            let data_type = partition_column_type(column, schema);
+            if let Some(value) = partition_literal(constant, params, data_type) {
+                set_partition_value(column, value, fields, values, data_type);
+            }
         }
         _ => {}
     }
@@ -549,20 +547,13 @@ fn set_partition_value(
     value: String,
     fields: &[&str],
     values: &mut [Option<String>],
-    schema: Option<&CollectionSchema>,
+    data_type: Option<&DataType>,
 ) {
     if let Some(position) = fields
         .iter()
         .position(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(column, field))
     {
-        values[position] = match schema
-            .and_then(|schema| {
-                schema.fields.iter().find(|field| {
-                    crate::sql::ColumnIdentifierPath::matches_stored_field(column, &field.name)
-                })
-            })
-            .map(|field| &field.data_type)
-        {
+        values[position] = match data_type {
             Some(DataType::Float) => value
                 .parse::<f64>()
                 .ok()
@@ -576,14 +567,67 @@ fn set_partition_value(
     }
 }
 
-fn partition_literal(expr: &Expr, params: &[Value]) -> Option<String> {
+fn partition_column_type<'a>(
+    column: &str,
+    schema: Option<&'a CollectionSchema>,
+) -> Option<&'a DataType> {
+    schema?
+        .fields
+        .iter()
+        .find(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(column, &field.name))
+        .map(|field| &field.data_type)
+}
+
+fn partition_literal(expr: &Expr, params: &[Value], column: Option<&DataType>) -> Option<String> {
     match expr {
+        Expr::Cast {
+            expr, data_type, ..
+        } => unchanged_by_cast(expr, params, data_type, column?),
         Expr::StringLiteral(value) => Some(value.clone()),
         Expr::NumberLiteral(value) => Some(value.to_string()),
         Expr::IntegerLiteral(value) => Some(value.to_string()),
         Expr::BoolLiteral(value) => Some(value.to_string()),
         Expr::Null => Some("null".to_string()),
         Expr::Param(index) => value_text(params.get(*index)?),
+        _ => None,
+    }
+}
+
+/// The constant under a cast that leaves it as it is. `EXECUTE` casts each
+/// argument to the declared type of its parameter. Any other cast can name
+/// another partition than its operand does.
+fn unchanged_by_cast(
+    operand: &Expr,
+    params: &[Value],
+    target: &DataType,
+    column: &DataType,
+) -> Option<String> {
+    let param = match operand {
+        Expr::Param(index) => params.get(*index),
+        _ => None,
+    };
+    match (column, target) {
+        (DataType::Text, DataType::Text) => match (operand, param) {
+            (Expr::StringLiteral(value), _) | (_, Some(Value::String(value))) => {
+                Some(value.clone())
+            }
+            _ => None,
+        },
+        (
+            DataType::SmallInt | DataType::Int | DataType::BigInt,
+            DataType::SmallInt | DataType::Int | DataType::BigInt,
+        ) => {
+            let value = match (operand, param) {
+                (Expr::IntegerLiteral(value), _) | (_, Some(Value::Int64(value))) => *value,
+                _ => return None,
+            };
+            let fits = match target {
+                DataType::SmallInt => i16::try_from(value).is_ok(),
+                DataType::Int => i32::try_from(value).is_ok(),
+                _ => true,
+            };
+            fits.then(|| value.to_string())
+        }
         _ => None,
     }
 }

@@ -1,6 +1,41 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+check_dispatch_inputs() {
+  local revision=$1 digest=$2 mode=$3 origin=$4 workflow_revision=$5
+  if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Provide a full source revision' >&2
+    return 1
+  fi
+  case "$mode:$origin" in
+    qualification:ghcr|exchange-timing:ghcr)
+      if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo 'GHCR verification requires an immutable image digest' >&2
+        return 1
+      fi
+      ;;
+    qualification:runner-build|exchange-timing:runner-build)
+      if [[ -n $digest || $revision != "$workflow_revision" ]]; then
+        echo 'Runner-built verification requires the exact dispatch commit and an empty image digest' >&2
+        return 1
+      fi
+      ;;
+    *)
+      echo 'Unsupported projection verification mode or image origin' >&2
+      return 1
+      ;;
+  esac
+}
+
+check_image_report() {
+  local report=$1 revision=$2 expected_id=${3:-}
+  jq -e --arg rev "$revision" --arg id "$expected_id" '
+    .[0] | .Architecture == "arm64" and .Os == "linux" and
+    .Config.Labels["org.opencontainers.image.revision"] == $rev and
+    ($id == "" or .Id == $id)
+  ' "$report" > /dev/null
+}
+
 check_serial_report() {
   local report=$1 workload=$2 warmups=$3 samples=$4 expected=$5 instrumented=${6:-false}
   jq -e --arg workload "$workload" --argjson warmups "$warmups" --argjson samples "$samples" \
@@ -21,6 +56,21 @@ check_serial_report() {
       (.exchange_samples_ns | type == "array" and length == $samples and
         all(.[]; type == "array" and length == 5 and all(.[]; type == "string" and test("^[0-9]+$"))))
     else true end)
+  ' "$report" > /dev/null
+}
+
+runs_empty_query_control() {
+  [[ $1 == exchange-timing && $2 == runner-build ]]
+}
+
+check_empty_query_report() {
+  local report=$1 warmups=$2 samples=$3 address=$4
+  check_serial_report "$report" empty_query "$warmups" "$samples" 0 true || return 1
+  jq -e --arg address "$address" --argjson exchanges "$((5 * (warmups + samples)))" '
+    .target == $address and
+    (.empty_query_control | .verified_client_exchanges == $exchanges and
+      .client_result == "CommandComplete(0)" and .raw_witness == {cycles: 5, separate_connection: true, frontend: "Query",
+        empty_query_response_payload_bytes: 0, ready_for_query_status: "I", data_frames: 0})
   ' "$report" > /dev/null
 }
 
@@ -70,6 +120,125 @@ JSON
   fi
   if check_serial_report "$complete" no_write 1 2 0; then
     echo 'Uninstrumented serial validator accepted instrumented samples' >&2
+    return 1
+  fi
+}
+
+should_limit_empty_query_to_runner_build() {
+  # Arrange
+  local diagnostic=exchange-timing full=qualification
+
+  # Act
+  runs_empty_query_control "$diagnostic" runner-build
+
+  # Assert
+  if runs_empty_query_control "$diagnostic" ghcr ||
+     runs_empty_query_control "$full" runner-build ||
+     runs_empty_query_control "$full" ghcr; then
+    echo 'Empty-query control was selected outside runner-built exchange timing' >&2
+    return 1
+  fi
+}
+
+should_require_an_idle_empty_query_witness() {
+  local complete invalid
+  complete=$(mktemp "${RUNNER_TEMP:?}/empty-query-proof.XXXXXX")
+  invalid=$(mktemp "${RUNNER_TEMP:?}/empty-query-invalid.XXXXXX")
+
+  # Arrange
+  cat > "$complete" <<'JSON'
+{
+  "status":"valid","errors":0,"workload":"empty_query","warmups":1,"samples":2,
+  "verified_row_count":0,"verified_checkpoint":0,"storage":"local","shape":"unindexed",
+  "seed_rows":0,"topology":"external server","requested_transaction_mode":"replayable",
+  "target":"127.0.0.1:5432","instrumented_exchange_timings":true,"worker_observations_enabled":false,
+  "p50_ns":"18","raw_samples_ns":["17","19"],
+  "exchange_samples_ns":[["1","2","3","4","5"],["1","2","3","4","6"]],
+  "empty_query_control":{
+    "verified_client_exchanges":15,"client_result":"CommandComplete(0)",
+    "raw_witness":{
+      "cycles":5,"separate_connection":true,"frontend":"Query",
+      "empty_query_response_payload_bytes":0,"ready_for_query_status":"I","data_frames":0
+    }
+  }
+}
+JSON
+  jq '.empty_query_control.raw_witness.ready_for_query_status = "T"' "$complete" > "$invalid"
+
+  # Act
+  check_empty_query_report "$complete" 1 2 127.0.0.1:5432
+
+  # Assert
+  if check_empty_query_report "$invalid" 1 2 127.0.0.1:5432 ||
+     check_empty_query_report "$complete" 1 2 127.0.0.1:5433; then
+    echo 'Empty-query validator accepted a non-idle or mismatched wire witness' >&2
+    return 1
+  fi
+}
+
+should_require_a_matching_dispatch_checkout_for_runner_images() {
+  local checkout=0123456789abcdef0123456789abcdef01234567
+  local other=89abcdef0123456789abcdef0123456789abcdef
+
+  # Arrange
+  local mode origin=runner-build
+
+  for mode in exchange-timing qualification; do
+    # Act
+    check_dispatch_inputs "$checkout" "" "$mode" "$origin" "$checkout"
+
+    # Assert
+    if check_dispatch_inputs "$other" "" "$mode" "$origin" "$checkout" 2>/dev/null; then
+      echo 'Runner image selection accepted a different source revision' >&2
+      return 1
+    fi
+  done
+}
+
+should_reject_mixed_image_origins() {
+  local checkout=0123456789abcdef0123456789abcdef01234567
+  local digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+  # Arrange
+  local mode
+
+  for mode in exchange-timing qualification; do
+    # Act
+    check_dispatch_inputs "$checkout" "$digest" "$mode" ghcr "$checkout"
+
+    # Assert
+    if check_dispatch_inputs "$checkout" "$digest" "$mode" runner-build "$checkout" 2>/dev/null ||
+       check_dispatch_inputs "$checkout" "" "$mode" ghcr "$checkout" 2>/dev/null; then
+      echo 'Image selection accepted mixed origins' >&2
+      return 1
+    fi
+  done
+}
+
+should_validate_the_runner_image_identity() {
+  local report revision image_id other_id
+  revision=0123456789abcdef0123456789abcdef01234567
+  image_id=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  other_id=sha256:89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567
+
+  # Arrange
+  report=$(mktemp "${RUNNER_TEMP:?}/projection-image-proof.XXXXXX")
+  jq -n --arg rev "$revision" --arg id "$image_id" '
+    [{Id: $id, Architecture: "arm64", Os: "linux", Config: {Labels: {"org.opencontainers.image.revision": $rev}}}]
+  ' > "$report"
+
+  # Act
+  check_image_report "$report" "$revision" "$image_id"
+
+  # Assert
+  if check_image_report "$report" "$revision" "$other_id" ||
+     check_image_report "$report" "${revision%7}8" "$image_id"; then
+    echo 'Image validator accepted a different image ID or source revision' >&2
+    return 1
+  fi
+  jq '.[0].Architecture = "amd64"' "$report" > "$report.wrong-arch"
+  if check_image_report "$report.wrong-arch" "$revision" "$image_id"; then
+    echo 'Image validator accepted a different architecture' >&2
     return 1
   fi
 }
@@ -126,7 +295,9 @@ create_volume() {
 
 start_server() {
   local name=$1 password=$2 directory=$3 health attempt rest_address
-  active_container=$(docker create --name "$name" --platform linux/arm64 --cpus 4 --memory 2g \
+  local -a image_policy=()
+  if [[ $image_origin == runner-build ]]; then image_policy+=(--pull=never); fi
+  active_container=$(docker create "${image_policy[@]}" --name "$name" --platform linux/arm64 --cpus 4 --memory 2g \
     --mount "type=volume,source=$active_volume,target=/data" \
     --publish 127.0.0.1::5432 --publish 127.0.0.1::8080 \
     --env "CASSIE_ROOT_PASSWORD=$password" --env CASSIE_STORAGE_MODE=local \
@@ -135,6 +306,10 @@ start_server() {
     --env CASSIE_AUTH_IP_ATTEMPTS_PER_MINUTE=1000 \
     "$image" 2> "$directory/container-create.log") || return 1
   printf '%s\n' "$active_container" > "$directory/container-id.txt" || return 1
+  if [[ $image_origin == runner-build ]]; then
+    docker inspect --format '{{.Image}}' "$active_container" > "$directory/image-id.txt" || return 1
+    [[ $(< "$directory/image-id.txt") == "$image" ]] || return 1
+  fi
   docker start "$active_container" > "$directory/container-start.log" 2>&1 || return 1
   pg_address=$(docker port "$active_container" 5432/tcp) || return 1
   rest_address=$(docker port "$active_container" 8080/tcp) || return 1
@@ -188,6 +363,7 @@ run_driver() {
 
 serial_arm() {
   local block=$1 workload=$2 directory=$3 expected=0 instrumented=false
+  local summary=${4:-"$evidence/serial-summary.jsonl"}
   local resource="$run_id-$block-$workload"
   if [[ $workload == transaction ]]; then expected=1200; fi
   mkdir -p "$directory"/{live,reopened} || return 1
@@ -206,7 +382,11 @@ serial_arm() {
   run_driver "$directory/live/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
     "$work/tier4_projection_write" || return 1
   local report="$directory/live/serial.jsonl"
-  check_serial_report "$report" "$workload" 200 1000 "$expected" "$instrumented" || return 1
+  if [[ $workload == empty_query ]]; then
+    check_empty_query_report "$report" 200 1000 "$pg_address" || return 1
+  else
+    check_serial_report "$report" "$workload" 200 1000 "$expected" "$instrumented" || return 1
+  fi
   stop_server "$directory/live" || return 1
   start_server "$resource-reopened" projection-benchmark "$directory/reopened" || return 1
   run_driver "$directory/reopened/serial" env "${settings[@]}" "CASSIE_PROJECTION_BENCH_REMOTE=$pg_address" \
@@ -217,7 +397,7 @@ serial_arm() {
   ' "$directory/reopened/serial.jsonl" > /dev/null || return 1
   stop_server "$directory/reopened" || return 1
   jq -c --argjson block "$block" '{block: $block, workload, p50_ns, p95_ns, verified_row_count, verified_checkpoint}' \
-    "$report" >> "$evidence/serial-summary.jsonl"
+    "$report" >> "$summary"
 }
 
 sustained_arm() {
@@ -289,15 +469,28 @@ observe_native_commits() {
 prepare_evidence() {
   [[ $(uname -m) == aarch64 ]]
   [[ $(git rev-parse HEAD) == "$revision" ]]
-  docker pull --platform linux/arm64 "$image" > "$evidence/docker-pull.log" 2>&1
+  local expected_id=''
+  if [[ $image_origin == runner-build ]]; then
+    git ls-tree HEAD -- Dockerfile Cargo.lock Cargo.toml crates rust-toolchain.toml ui \
+      > "$evidence/docker-source-tree.txt"
+    sha256sum Dockerfile Cargo.lock > "$evidence/docker-build-inputs.sha256"
+    (git archive HEAD | docker buildx build --platform linux/arm64 --load --provenance=false \
+      --progress plain --build-arg "CASSIE_BUILD_REVISION=$revision" \
+      --label "org.opencontainers.image.revision=$revision" --iidfile "$work/runner-image-id" -) \
+      > "$evidence/docker-build.log" 2>&1
+    image=$(< "$work/runner-image-id")
+    [[ $image =~ ^sha256:[0-9a-f]{64}$ ]]
+    expected_id=$image
+    printf '%s\n' "$image" > "$evidence/runner-image-id.txt"
+  else
+    docker pull --platform linux/arm64 "$image" > "$evidence/docker-pull.log" 2>&1
+  fi
   docker image inspect "$image" > "$evidence/image.json"
-  jq -e --arg rev "$revision" '
-    .[0] | .Architecture == "arm64" and .Os == "linux" and
-    .Config.Labels["org.opencontainers.image.revision"] == $rev
-  ' "$evidence/image.json" > /dev/null
+  check_image_report "$evidence/image.json" "$revision" "$expected_id"
   {
     git show --no-patch --format='commit=%H%ntree=%T' HEAD
-    printf 'image=%s\ntokio_postgres=%s\nrunner_image=%s %s\n' "$image" "$client_version" "${ImageOS:-}" "${ImageVersion:-}"
+    printf 'image=%s\nimage_origin=%s\ntokio_postgres=%s\nrunner_image=%s %s\n' \
+      "$image" "$image_origin" "$client_version" "${ImageOS:-}" "${ImageVersion:-}"
     cat rust-toolchain.toml
     uname -a
     lscpu
@@ -352,17 +545,29 @@ run_serial_pairs() {
 if [[ ${1:-} == --check-validator ]]; then
   check_serial_receipt_validator
   should_require_five_exchanges_per_instrumented_sample
-  echo 'Serial receipt validator fixtures passed'
+  should_require_an_idle_empty_query_witness
+  should_limit_empty_query_to_runner_build
+  should_require_a_matching_dispatch_checkout_for_runner_images
+  should_reject_mixed_image_origins
+  should_validate_the_runner_image_identity
+  echo 'Projection input, image and serial receipt validator fixtures passed'
+  exit 0
+fi
+
+revision=${PROJECTION_SOURCE_REVISION:?}
+digest=${PROJECTION_IMAGE_DIGEST:-}
+image_origin=${PROJECTION_IMAGE_ORIGIN:-ghcr}
+verification_mode=${PROJECTION_VERIFICATION_MODE:-qualification}
+check_dispatch_inputs "$revision" "$digest" "$verification_mode" "$image_origin" "${GITHUB_SHA:-}"
+if [[ ${1:-} == --check-inputs ]]; then
   exit 0
 fi
 
 evidence=${1:?expected workflow artifact directory}
-revision=${PROJECTION_SOURCE_REVISION:?}
-digest=${PROJECTION_IMAGE_DIGEST:?}
-verification_mode=${PROJECTION_VERIFICATION_MODE:-qualification}
-[[ $revision =~ ^[0-9a-f]{40}$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
-[[ $verification_mode == qualification || $verification_mode == exchange-timing ]]
-image="ghcr.io/cntryl/cassie@$digest"
+image=''
+if [[ $image_origin == ghcr ]]; then
+  image="ghcr.io/cntryl/cassie@$digest"
+fi
 run_id="cassie-projection-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 work=$(mktemp -d "${RUNNER_TEMP:?}/projection-work.XXXXXX")
 mkdir -p "$evidence"
@@ -375,8 +580,19 @@ serial_source=$(driver_source "$work/tier4_projection_write")
 if [[ $verification_mode == exchange-timing ]]; then
   printf '%s\n' BEGIN 'SET LOCAL' 'Payload insert or prepared echo' 'Checkpoint update or prepared echo' COMMIT \
     > "$evidence/exchange-order.txt"
-  run_serial_pairs 1
-  exit 0
+  outcome=0
+  if ! run_serial_pairs 1; then outcome=1; fi
+  if runs_empty_query_control "$verification_mode" "$image_origin"; then
+    directory="$evidence/empty-query-control"
+    if serial_arm 1 empty_query "$directory" "$directory/summary.jsonl"; then
+      printf 'verified\n' > "$directory/status.txt"
+    else
+      printf 'invalid_or_incomplete\n' > "$directory/status.txt"
+      outcome=1
+    fi
+    cleanup "$directory"
+  fi
+  exit "$outcome"
 fi
 sustained_source=$(driver_source "$work/tier4_projection_sustained")
 observer_source=$(driver_source "$work/projection-observer")

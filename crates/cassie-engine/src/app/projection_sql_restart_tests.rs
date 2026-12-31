@@ -263,6 +263,7 @@ fn should_commit_then_abort_as_the_kill_child() {
     // Act
     if stale_boundary.is_empty() {
         create_tables(&cassie, &session);
+        sync_everything_written(&cassie);
         declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
     } else {
         stage_stale_event(&cassie, &session);
@@ -300,9 +301,19 @@ fn should_commit_then_abort_as_the_kill_child() {
             .has_projection_hash_maintenance_debt(&checkpoint)
             .unwrap());
         assert!(cassie.midge.root_hash(&checkpoint).unwrap().is_none());
+        sync_everything_written(&cassie);
     }
     // Assert: unreachable. The process ends here without running any teardown.
     abort_at_marker(COMMITTED_MARKER);
+}
+
+/// A killed process loses the commits that no sync has covered yet.
+fn sync_everything_written(cassie: &Cassie) {
+    let collection = cassie.midge.canonical_collection_name("restart_data");
+    cassie
+        .midge
+        .flush_data_family_for_collection(&collection)
+        .unwrap();
 }
 
 fn abort_at_marker(marker: &str) -> ! {

@@ -110,6 +110,13 @@ Before starting this version:
 4. Rebuild projections from the event stream, or export with the old binary and
    import into the new store. Do not copy files between the stores.
 
+Recovery after a crash also changed. Midge 0.11 replayed every record that had
+reached the operating system, so a killed process usually lost nothing. Midge
+0.12.0 recovers exactly what its last sync covered. On local storage a killed
+process now loses the acknowledged commits after that sync, as a power loss
+always did. Transactions stay whole, and a projector continues from the recovered
+checkpoint. A clean shutdown loses nothing.
+
 ## Midge 0.5.1 fresh-store boundary (2026-10-30)
 
 The locked `cntryl-midge` dependency was 0.5.1. Midge 0.5.0 introduced

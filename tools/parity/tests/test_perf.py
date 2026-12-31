@@ -170,10 +170,13 @@ class RbacPhaseTests(unittest.TestCase):
         metrics = {side: Mock(side_effect=[before, after]) for side in order}
 
         # Act
-        with patch("tools.parity.perf.WARMUPS", 0):
+        with (patch("tools.parity.perf.WARMUPS", 0),
+              patch.object(rbac_phases, "settled_wire_snapshot") as wire_snapshot):
             result = rbac_phases.measure_paired_batch(cursors, query, "prepared", order, metrics, 2)
 
         # Assert
+        wire_snapshot.assert_not_called()
+        self.assertNotIn("wire_cycle_mean_ns", result)
         self.assertEqual(result["status"], "complete")
         self.assertEqual([pair["engine_order"] for pair in result["pairs"]], [order, order[::-1]])
         self.assertEqual(log, [(side, "prepared", {"prepare": True}) for side in order + order[::-1]])
@@ -263,6 +266,101 @@ class RbacPhaseTests(unittest.TestCase):
         with self.assertRaisesRegex(rbac_phases.CounterFault, "worker observations changed availability"):
             rbac_phases.counter_delta(before, {key: value for key, value in after.items()
                                                if key != "worker_observations"})
+
+    def test_should_bracket_the_observed_wire_cycle_outside_checked_requests(self):
+        def counts(started, completed):
+            raw = self.counters({"query": started}, {"pgwire_auth": 1, "pgwire_simple_query": started})
+            empty = dict.fromkeys(rbac_phases.WIRE_FIELDS, 0)
+            raw["pgwire"][rbac_phases.WIRE_CYCLE_COUNTER] = {
+                "simple": {**empty, "started": started, "completed": completed,
+                           "decode_to_worker_return_ns": completed * 10,
+                           "worker_return_to_delivery_ns": completed * 3,
+                           "delivery_to_ready_write_ns": completed * 2,
+                           "ready_write_to_flush_ns": completed,
+                           "decode_to_ready_flush_ns": completed * 16},
+                "prepared": empty,
+            }
+            return raw
+
+        # Arrange
+        log = []
+        order = ("postgres", "cassie")
+        query = Query("q", "SELECT 1", ((1,),))
+        cursors = {side: FakeCursor(log, side, "simple") for side in order}
+        snapshots = iter((counts(0, 0), counts(1, 1), counts(2, 1), counts(2, 2)))
+
+        def metrics():
+            log.append("metrics")
+            return next(snapshots)
+
+        # Act
+        with patch("tools.parity.perf.WARMUPS", 1):
+            result = rbac_phases.measure_batch(cursors, query, "simple", order, metrics, 1,
+                                               observe_wire_cycles=True)
+
+        # Assert
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(log, ["metrics", ("postgres", "simple", {}), ("cassie", "simple", {}),
+                               "metrics", ("postgres", "simple", {}), ("cassie", "simple", {}),
+                               "metrics", "metrics"])
+        cycle = result["cassie_pgwire"]["delta"][rbac_phases.WIRE_CYCLE_COUNTER]["simple"]
+        self.assertEqual(cycle["completed"], 1)
+        self.assertEqual(result["wire_cycle_mean_ns"]["worker_return_to_delivery_ns"], 3)
+
+    def test_should_reject_missing_wire_cycle_completion(self):
+        # Arrange
+        cycles = {"simple": {
+            "started": 2, "completed": 1, "incomplete": 1,
+            "decode_to_worker_return_ns": 10, "worker_return_to_delivery_ns": 2,
+            "delivery_to_ready_write_ns": 1, "ready_write_to_flush_ns": 3,
+            "decode_to_ready_flush_ns": 16, "frontend_buffered_reads": 0,
+            "frontend_buffered_elapsed_ns": 0, "frontend_pending_reads": 0,
+            "frontend_pending_elapsed_ns": 0,
+        }}
+
+        # Act
+        with self.assertRaises(rbac_phases.CounterFault) as fault:
+            rbac_phases.validate_wire_cycles(cycles, "simple", 2)
+
+        # Assert
+        self.assertIn("wire cycle completion", str(fault.exception))
+
+    def test_should_accept_nested_frontend_waits_in_prepared_cycles(self):
+        # Arrange
+        cycles = {"prepared": {
+            "started": 2, "completed": 2, "incomplete": 0,
+            "decode_to_worker_return_ns": 100, "worker_return_to_delivery_ns": 13,
+            "delivery_to_ready_write_ns": 8, "ready_write_to_flush_ns": 6,
+            "decode_to_ready_flush_ns": 127, "frontend_buffered_reads": 11,
+            "frontend_buffered_elapsed_ns": 7, "frontend_pending_reads": 1,
+            "frontend_pending_elapsed_ns": 3,
+        }}
+
+        # Act
+        validated = rbac_phases.validate_wire_cycles(cycles, "prepared", 2)
+
+        # Assert
+        self.assertIsNone(validated)
+
+    def test_should_read_wire_counters_after_the_final_flush_is_published(self):
+        def current(completed):
+            raw = self.counters({})
+            empty = dict.fromkeys(rbac_phases.WIRE_FIELDS, 0)
+            raw["pgwire"]["wire_cycle_observations"] = {
+                "simple": empty,
+                "prepared": {**empty, "started": 2, "completed": completed},
+            }
+            return raw
+
+        # Arrange
+        metrics = Mock(side_effect=[current(1), current(2)])
+
+        # Act
+        observed = rbac_phases.settled_wire_snapshot(metrics, ("prepared", 2))
+
+        # Assert
+        self.assertEqual(metrics.call_count, 2)
+        self.assertEqual(observed["wire_cycle_observations"]["prepared"]["completed"], 2)
 
     @staticmethod
     def counters(messages, started=None, *, completed=None, errors=None, join_failed=None):
@@ -416,7 +514,12 @@ class RbacPhaseTests(unittest.TestCase):
         cursors = {engine: FakeCursor([], engine, "simple") for engine in order}
         metrics = Mock(return_value=self.counters({}))
         connection_text = "postgresql://root:test-secret@localhost/postgres"
-        image = {"id": "fixture", "os": "linux", "architecture": "arm64"}
+        image = {
+            "id": "fixture",
+            "os": "linux",
+            "architecture": "arm64",
+            "worker_observations": True,
+        }
         fail_start = Mock(side_effect=RuntimeError(connection_text))
 
         # Act

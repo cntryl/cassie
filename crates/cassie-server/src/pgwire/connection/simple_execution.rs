@@ -251,6 +251,10 @@ async fn execute_simple_statement(
         ),
         Err(error) => ("admission", Err(error)),
     };
+    #[cfg(feature = "replay-benchmark-observation")]
+    if query_result.is_ok() {
+        super::wire_cycle::worker_returned(&mut state.wire_cycle);
+    }
     #[cfg(test)]
     super::wire_failure_test_hooks::after_worker(&cassie, session);
     let registration =
@@ -278,6 +282,10 @@ async fn execute_simple_statement(
         slow.as_deref_mut(),
     )
     .await;
+    #[cfg(feature = "replay-benchmark-observation")]
+    if matches!(&completion, Ok((StatementOutcome::Succeeded(_), _))) {
+        super::wire_cycle::delivery_returned(&mut state.wire_cycle);
+    }
     if let (Some(slow), Ok((_, Some(status)))) = (slow, &completion) {
         slow.set_status(status);
     }

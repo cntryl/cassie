@@ -53,7 +53,9 @@ prepared protocol. The client checks every result against the fixture oracle.
 
 `rbac-cassie-pair.json` retains source and image identities, the effective
 container limits, the checked samples, per-side pgwire counters, and pooled
-latency summaries for a complete comparison. Build logs stay in runner scratch.
+latency summaries for a complete comparison. Both plain images contribute one
+snapshot per side before and after each warmed batch. Build logs stay in runner
+scratch.
 A completed comparison reports the effect of a Cassie change. The full
 PostgreSQL 19 dispatch decides parity.
 
@@ -107,6 +109,26 @@ The graph maps the same vertices and edges as the relational tables.
 the complete ordered rows and independent expected rows, and any mismatch or
 SQL error for each arm. This correctness check has its own command and receipt.
 The standard PostgreSQL 19 decision still uses its existing 14 queries.
+
+### RBAC wire-cycle diagnostic
+
+The existing **Verify PostgreSQL parity** workflow option `rbac_phases` compares
+the 194-row reverse permission query and a one-row indexed lookup using the
+same verified simple and reused prepared requests. The benchmark-observation
+Cassie image takes a process-wide pgwire snapshot before warmup. Its reads
+before and after the measured batch may retry until the terminal ReadyForQuery
+flush is recorded. It checks the protocol message shape and requires one
+complete decoded Query or Bind cycle per verified reply.
+
+`rbac-phases.json` retains the raw cycle counters and means per checked request.
+The four adjacent intervals cover decode to dispatcher worker return, worker
+return to result delivery return, delivery return to the ReadyForQuery write,
+and that write through successful flush. Follow-on frontend reads count ready
+first polls separately from waits that yielded. They use the bounded frontend
+reader and include any response flush before the tag wait. Those intervals and
+the existing worker observations sit inside the cycle, so report them
+separately from the four adjacent intervals. The recorder stores no SQL or row
+values. The regular parity run uses the existing non-observation image.
 
 ### Plan cache under projection commits
 

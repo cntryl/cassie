@@ -80,8 +80,16 @@ pub use pgwire_admission_probe::{
     LockSample, RequestSample, WorkerSample,
 };
 #[cfg(feature = "replay-benchmark-observation")]
+#[path = "runtime/pgwire_cycle_observation.rs"]
+mod pgwire_cycle_observation;
+#[cfg(feature = "replay-benchmark-observation")]
 #[path = "runtime/pgwire_observation.rs"]
 mod pgwire_observation;
+#[cfg(feature = "replay-benchmark-observation")]
+#[doc(hidden)]
+pub use pgwire_cycle_observation::{
+    PgwireCycleObservations, PgwireCycleProtocol, PgwireCycleSample,
+};
 #[path = "runtime/pgwire_state.rs"]
 mod pgwire_state;
 #[cfg(feature = "replay-benchmark-observation")]

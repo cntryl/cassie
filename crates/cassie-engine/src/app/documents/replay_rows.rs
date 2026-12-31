@@ -42,12 +42,8 @@ impl Cassie {
         writes: &mut [DocumentWriteOp],
     ) -> Result<Option<RefusedWrite>, CassieError> {
         let name = self.midge.canonical_collection_name(projection);
-        let Some(schema) = self.catalog.get_schema(&name) else {
+        let Some(table) = self.replay_table(name)? else {
             return Ok(None);
-        };
-        let table = ReplayTable {
-            constraints: self.catalog.get_constraints(&schema.collection),
-            schema,
         };
         for (index, write) in writes.iter_mut().enumerate() {
             PublicationControlScope::check_current()?;
@@ -58,6 +54,32 @@ impl Cassie {
             }
         }
         self.check_replayed_references(&table, writes)
+    }
+
+    /// The catalog knows no table before the startup, so its declaration is read
+    /// from storage then. Foreign keys are not checked in that case.
+    fn replay_table(&self, name: String) -> Result<Option<ReplayTable>, CassieError> {
+        if let Some(schema) = self.catalog.get_schema(&name) {
+            return Ok(Some(ReplayTable {
+                constraints: self.catalog.get_constraints(&schema.collection),
+                schema,
+            }));
+        }
+        let Some(schema) = self.midge.collection_schema(&name) else {
+            return Ok(None);
+        };
+        let constraints = self.midge.load_constraints(&name)?;
+        let fields = schema
+            .fields
+            .into_iter()
+            .map(|field| FieldMeta::declared(field.name, field.data_type, true, Some(1.0)));
+        Ok(Some(ReplayTable {
+            constraints: crate::catalog::constraints::attach_storage_constraints(constraints),
+            schema: CollectionSchema {
+                fields: fields.collect(),
+                collection: name,
+            },
+        }))
     }
 
     fn prepare_replayed_row(

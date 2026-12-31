@@ -306,3 +306,55 @@ fn should_list_a_refused_first_batch_as_failed() {
         ]]
     );
 }
+
+/// Refs #2753. An engine that is not started checks replayed rows as well.
+#[test]
+fn should_refuse_a_null_of_a_not_null_column_before_the_startup() {
+    // Arrange
+    let path = std::env::temp_dir().join(format!("cassie-replay-null-{}", uuid::Uuid::new_v4()));
+    let started = Cassie::new_with_data_dir(&path).expect("local fixture");
+    started.startup().expect("fixture startup");
+    let session = started.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE sales (id INT PRIMARY KEY, at TIMESTAMP NOT NULL, g TEXT NOT NULL, \
+         qty INT NOT NULL)",
+        "CREATE INDEX sales_at ON sales USING time_series (at) \
+         WITH (bucket_width = '1 day', partition_by = g)",
+        "CREATE ROLLUP daily ON sales USING time_bucket('1 day', at) \
+         GROUP BY g AGGREGATES COUNT(*) AS n, SUM(qty) AS total",
+    ] {
+        started.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let projection = canonical_test_collection(&started, "sales");
+    started.shutdown();
+    drop(started);
+    let cassie = Cassie::new_with_data_dir(&path).expect("reopened fixture");
+    let batch = |id: u32, qty: serde_json::Value| ProjectionReplayBatch {
+        projection: projection.clone(),
+        source_identity: "sales-stream".to_owned(),
+        batch_id: format!("batch-{id}"),
+        lag: 0,
+        events: vec![ProjectionReplayEvent {
+            event_id: format!("event-{id}"),
+            checkpoint: format!("checkpoint-{id}"),
+            position: Some(u64::from(id)),
+            document_id: format!("sale-{id}"),
+            payload: Some(json!({"id": id, "at": "2026-01-01T01:00:00Z", "g": "a", "qty": qty})),
+        }],
+    };
+
+    // Act
+    let refused = cassie.replay_projection_batch(batch(1, serde_json::Value::Null));
+    let applied = cassie.replay_projection_batch(batch(2, json!(5)));
+    cassie.shutdown();
+    drop(cassie);
+    std::fs::remove_dir_all(path).expect("remove the fixture");
+
+    // Assert
+    let refusal = refused.err().map(|error| error.to_string());
+    assert!(
+        refusal.as_ref().is_some_and(|error| error.contains("qty")),
+        "{refusal:?}"
+    );
+    assert!(applied.is_ok(), "{:?}", applied.err());
+}

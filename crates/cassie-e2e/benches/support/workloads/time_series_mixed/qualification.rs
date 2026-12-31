@@ -115,6 +115,24 @@ struct Stop {
     reasons: Vec<String>,
 }
 
+impl Stop {
+    fn failed(phase: String, reason: String) -> Self {
+        Self {
+            phase,
+            failed: true,
+            reasons: vec![reason],
+        }
+    }
+
+    fn unmeasured(phase: String, reason: &str) -> Self {
+        Self {
+            phase,
+            failed: false,
+            reasons: vec![reason.to_owned()],
+        }
+    }
+}
+
 fn run_cell(
     runner: &mut StressRunner,
     host: &HostProfile,
@@ -143,21 +161,19 @@ fn run_cell(
         ) {
             Ok(Some(report)) => report,
             Ok(None) => {
-                return Err(Stop {
+                return Err(Stop::failed(
                     phase,
-                    failed: true,
-                    reasons: vec!["scenario produced no raw report".to_owned()],
-                })
+                    "scenario produced no raw report".to_owned(),
+                ))
             }
             Err(path) => {
-                return Err(Stop {
+                return Err(Stop::failed(
                     phase,
-                    failed: true,
-                    reasons: vec![format!(
+                    format!(
                         "scheduled retention reached its request deadline; failed evidence: {}",
                         path.display()
-                    )],
-                })
+                    ),
+                ))
             }
         };
         receipt.reported_phases.push(phase.clone());
@@ -196,18 +212,16 @@ fn run_cell(
                 reader_baseline_p95 = Some(report.reader_p95_us);
             }
             RunKind::IngestOnly => {
-                return Err(Stop {
+                return Err(Stop::unmeasured(
                     phase,
-                    failed: false,
-                    reasons: vec!["no sustainable ingest rate was measured".to_owned()],
-                });
+                    "no sustainable ingest rate was measured",
+                ));
             }
             RunKind::ReaderOnly => {
-                return Err(Stop {
+                return Err(Stop::unmeasured(
                     phase,
-                    failed: false,
-                    reasons: vec!["no positive reader-only p95 was measured".to_owned()],
-                });
+                    "no positive reader-only p95 was measured",
+                ));
             }
             RunKind::Mixed => {
                 let mut reasons = open_timing_criteria(&phase, kind, reader_baseline_p95, &report);

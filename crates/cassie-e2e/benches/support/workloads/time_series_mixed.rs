@@ -67,6 +67,16 @@ fn pinned_mixed_rate() -> Option<u64> {
         .and_then(|rate| rate.parse().ok())
 }
 
+fn selected_cardinalities() -> &'static [usize] {
+    if std::env::var("STRESS_PROFILE").is_ok_and(|profile| profile == "smoke")
+        || std::env::var_os("CASSIE_BENCH_PRODUCT_PROFILE").is_some()
+    {
+        &[16]
+    } else {
+        &CARDINALITIES
+    }
+}
+
 pub fn run() {
     let host = HostProfile::capture_and_require();
     let qualification = qualification::selected_campaign();
@@ -81,14 +91,7 @@ pub fn run() {
     let only = std::env::var("CASSIE_BENCH_TS_MIXED_ONLY").ok();
     let mut open_timing = Vec::new();
 
-    let cardinalities: &[usize] = if std::env::var("STRESS_PROFILE")
-        .is_ok_and(|profile| profile == "smoke")
-        || std::env::var_os("CASSIE_BENCH_PRODUCT_PROFILE").is_some()
-    {
-        &[16]
-    } else {
-        &CARDINALITIES
-    };
+    let cardinalities = selected_cardinalities();
     for (event_count, scale) in scales() {
         for &device_count in cardinalities {
             // Smoke runs may select one combination as `<scale>:<devices>`;

@@ -243,7 +243,7 @@ fn should_cancel_a_fresh_execute_before_its_completion() {
             [ROW_ONE, ROW_TWO, ROW_THREE].concat()
         );
         assert_eq!(writer.get_ref().flushes, 1);
-        assert!(writer.buffer().is_empty());
+        assert_eq!(writer.buffer(), &[] as &[u8]);
         assert_eq!(error.pg_error.code, "57014");
     });
 }
@@ -326,7 +326,7 @@ impl Fixture {
         let message = readers::read_frontend_message_after_tag(&mut body, tag)
             .await
             .expect("decode frontend frame");
-        assert!(body.is_empty());
+        assert_eq!(body, &[] as &[u8]);
         self.dispatch(writer, message).await
     }
 

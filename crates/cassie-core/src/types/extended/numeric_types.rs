@@ -59,10 +59,10 @@ pub fn arithmetic(left: &DataType, right: &DataType, power_or_modulo: bool) -> O
     Some(DataType::Float)
 }
 
-/// `sum(argument)`.
+/// `sum(argument)`. A domain counts as its base type in all aggregates.
 #[must_use]
 pub fn sum(argument: &DataType) -> DataType {
-    match argument {
+    match argument.flattened() {
         DataType::SmallInt | DataType::Int => DataType::BigInt,
         DataType::BigInt => NUMERIC,
         data_type if is_numeric(data_type) => NUMERIC,
@@ -74,6 +74,7 @@ pub fn sum(argument: &DataType) -> DataType {
 /// `avg(argument)` and the other numeric statistical aggregates.
 #[must_use]
 pub fn avg(argument: &DataType) -> DataType {
+    let argument = argument.flattened();
     if is_integer(argument) || is_numeric(argument) {
         NUMERIC
     } else {
@@ -84,6 +85,7 @@ pub fn avg(argument: &DataType) -> DataType {
 /// `var_pop`, `var_samp`, `variance` and the standard-deviation aggregates.
 #[must_use]
 pub fn statistical(argument: &DataType) -> DataType {
+    let argument = argument.flattened();
     if is_integer(argument) || is_numeric(argument) {
         NUMERIC
     } else {

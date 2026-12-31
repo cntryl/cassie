@@ -1215,6 +1215,24 @@ It checks every ordered result and records per-interface paired timing,
 transport and conversion counters, separate Rust allocator requests, and
 Midge scan evidence in `tier3-rowstore-transport-pairs.jsonl`.
 
+The #1875 follow-up runs on the same explicitly named full Tier 3 dispatch.
+After the existing owner finishes, the job builds the fixed locked benchmark
+with `replay-benchmark-observation` in an isolated Cargo target directory.
+That child runs only the finished-input comparison. Both arms use the same
+binary and committed Sales and accounting fixtures, with separate memory
+instances, 64 MiB request and shared budgets, and decoded-lane and result
+caches disabled. Cold observation, the first opportunity to capture a complete
+input, and warm reads are interleaved across three fresh trials. Every sample
+checks the exact answer. The per-sample lookup and scan fields distinguish
+warm replay from a bypass.
+
+The `tier3-finished-heap-inputs.jsonl` receipt also retains separate untimed
+typed work, retained and peak bytes, and the exact staged, rollback and
+committed old/fresh snapshot controls. It records post-commit lookup misses
+and evictions as separate events. The comparison uses memory storage and
+serial query requests between transaction boundaries. Projector overlap,
+pressure, and restart remain distinct qualification cases.
+
 Keep Cargo target names stable. A material change to the timed operation or
 unit starts a new scenario ID and baseline. Tier 3 stays in `cassie-e2e`,
 where each relevant embedded access path exercises its contributing crates

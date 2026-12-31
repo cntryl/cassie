@@ -9,6 +9,12 @@ pub mod application_fixture;
 mod committed_fixture;
 #[path = "tier3_system_typed_primitive/evidence.rs"]
 mod evidence;
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "tier3_system_typed_primitive/finished_input_gate.rs"]
+mod finished_input_gate;
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "tier3_system_typed_primitive/finished_input_pair.rs"]
+mod finished_input_pair;
 #[path = "tier3_system_typed_primitive/fixture.rs"]
 mod fixture;
 #[path = "support/fixture_dir.rs"]
@@ -167,7 +173,44 @@ fn rowstore_transport_selected() -> bool {
     .expect("parse workflow dispatch inputs")
 }
 
+const FINISHED_INPUT_CHILD: &str = "CASSIE_BENCH_FINISHED_INPUT_CHILD";
+
+#[cfg(not(feature = "replay-benchmark-observation"))]
+fn run_finished_input_child() {
+    assert!(
+        std::env::var_os(FINISHED_INPUT_CHILD).is_none(),
+        "finished-input child must have replay-benchmark-observation enabled"
+    );
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let target = manifest.join("../../target/finished-input-bench-child");
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(manifest)
+        .args([
+            "bench",
+            "--locked",
+            "-p",
+            "cassie-e2e",
+            "--features",
+            "replay-benchmark-observation",
+            "--bench",
+            BENCHMARK,
+        ])
+        .env("CARGO_TARGET_DIR", target)
+        .env(FINISHED_INPUT_CHILD, "1")
+        .status()
+        .expect("run the isolated finished-input benchmark");
+    assert!(status.success(), "finished-input child failed: {status}");
+}
+
 fn main() {
+    #[cfg(feature = "replay-benchmark-observation")]
+    if finished_input_gate::is_selected_child(
+        std::env::var(FINISHED_INPUT_CHILD).ok().as_deref(),
+        rowstore_transport_selected,
+    ) {
+        finished_input_pair::run();
+        return;
+    }
     evidence::validate_failure_classification();
     match std::env::var("BENCH_TYPED_PRIMITIVE_MODE")
         .unwrap_or_else(|_| "benchmark".into())
@@ -178,6 +221,8 @@ fn main() {
             sales_counter_pair::run_selected();
             if rowstore_transport_selected() {
                 rowstore_transport_pair::run();
+                #[cfg(not(feature = "replay-benchmark-observation"))]
+                run_finished_input_child();
             }
         }
         "cpu-profile" => cpu_profile(),

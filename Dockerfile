@@ -21,9 +21,9 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 
-# Use the same release settings for dependencies and the server.
-ARG CARGO_PROFILE_RELEASE_LTO=off
-ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# Dependencies and the server use the same release settings.
+ARG CARGO_PROFILE_RELEASE_LTO=fat
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 
 COPY --from=planner /usr/src/cassie/recipe.json recipe.json
 

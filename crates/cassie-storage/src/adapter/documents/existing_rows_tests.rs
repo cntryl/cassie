@@ -218,21 +218,30 @@ fn document_fixture(small: usize) -> (Midge, impl Fn() -> Vec<DocumentWriteOp>) 
 }
 
 /// Whether the batch fits each request, first with single lookups and then
-/// with lookups that read ahead. No request keeps what it wrote.
+/// with lookups that read ahead, which has to happen for some of the requests.
+/// No request keeps what it wrote.
 fn fits(small: usize, requests: impl Fn(usize) -> TestRequest) -> [Vec<bool>; 2] {
-    [true, false].map(|single| {
+    let mut fewest_calls = [usize::MAX; 2];
+    let fits = [true, false].map(|single| {
         let fits = (4..100).map(|kib| {
             let (midge, batch) = document_fixture(small);
             let options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
             let request = requests(kib * 1_024);
             let _scope = NativePublicationControlScope::enter(Some(&request.context()));
             SINGLE_ROWS.set(single);
+            LOOKUP_CALLS.set(0);
             let written = midge.apply_document_write_batch_with_options(TABLE, batch(), &options);
             SINGLE_ROWS.set(false);
+            if written.is_ok() {
+                let fewest = &mut fewest_calls[usize::from(!single)];
+                *fewest = LOOKUP_CALLS.get().min(*fewest);
+            }
             written.is_ok()
         });
         fits.collect()
-    })
+    });
+    assert!(fewest_calls[1] < fewest_calls[0], "nothing was read ahead");
+    fits
 }
 
 #[test]

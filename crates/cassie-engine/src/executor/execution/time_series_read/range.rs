@@ -120,6 +120,11 @@ impl TimestampRange {
             .collect()
     }
 
+    /// Whether every entry after one at `instant` is past the range.
+    pub(super) fn ends_before(&self, instant: Instant) -> bool {
+        self.upper.is_some_and(|upper| instant > upper)
+    }
+
     /// The first bucket start to read and the first one to leave out, for
     /// buckets of `width` seconds. The infinities are buckets of their own at
     /// the ends.

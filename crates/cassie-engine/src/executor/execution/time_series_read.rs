@@ -4,6 +4,7 @@ use super::{
     QueryError, QuerySource, Value,
 };
 use crate::catalog::CatalogQueryIndexes;
+use crate::types::extended::ExtendedType;
 use crate::types::TypedValue;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::time_series_indexes::{
@@ -20,6 +21,12 @@ mod range;
 #[cfg(test)]
 mod sort_tests;
 use range::{RangeColumn, TimestampRange};
+
+/// The entries of the first read of a page in time order, unless the page has
+/// more rows.
+const FIRST_PAGE_ENTRIES: usize = 128;
+/// How much wider the second read is. The third is of the whole range.
+const WIDER_PAGE_FACTOR: usize = 8;
 
 pub(super) fn try_execute_time_series_read(
     cassie: &Cassie,
@@ -76,9 +83,6 @@ pub(super) fn try_execute_time_series_read(
         lower_bucket_seconds,
         upper_bucket_seconds,
     };
-    let Some(selected) = time_series_documents(cassie, &scan_request, controls)? else {
-        return Ok(None);
-    };
     let context = TimeSeriesExecutionContext {
         cassie,
         session,
@@ -91,14 +95,68 @@ pub(super) fn try_execute_time_series_read(
         index: &index,
         schema: schema.as_ref(),
     };
-    match execute_time_series_rows(selected, &context) {
-        // The entries fit in the query memory but their rows do not.
-        Err(
-            QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
-            | QueryError::SortRunWorkspaceRefused(_),
-        ) => Ok(None),
-        result => result,
+    let mut discarded = (0, 0);
+    for max_entries in page_reads(&context) {
+        let Some(mut selected) =
+            time_series_documents(cassie, &scan_request, max_entries, controls)?
+        else {
+            return Ok(None);
+        };
+        selected.index_entries_scanned += discarded.0;
+        selected.row_point_fetches += discarded.1;
+        discarded = (selected.index_entries_scanned, selected.row_point_fetches);
+        match execute_time_series_rows(selected, &context) {
+            // The page needs rows from further on in the range.
+            Ok(None) => {}
+            // The entries fit in the query memory but their rows do not.
+            Err(
+                QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))
+                | QueryError::SortRunWorkspaceRefused(_),
+            ) => return Ok(None),
+            result => return result,
+        }
     }
+    Ok(None)
+}
+
+/// How many index entries to read before the rows are tried as an answer. The
+/// last read is of the whole range. The others are for a page in time order,
+/// which the start of the range decides once enough of its rows match.
+fn page_reads(context: &TimeSeriesExecutionContext<'_>) -> Vec<Option<usize>> {
+    let start = page_rows(context).map(|rows| rows.max(FIRST_PAGE_ENTRIES));
+    let wider = start.and_then(|entries| entries.checked_mul(WIDER_PAGE_FACTOR));
+    [start, wider]
+        .into_iter()
+        .flatten()
+        .map(Some)
+        .chain([None])
+        .collect()
+}
+
+/// The matching rows that decide the page of a query in time order. `None`
+/// when the order is another one, or when evaluating the filter twice shows.
+fn page_rows(context: &TimeSeriesExecutionContext<'_>) -> Option<usize> {
+    let plan = context.plan;
+    let (offset, limit) = batch_window(plan)?;
+    let first = plan.order.first()?;
+    let Expr::Column(column) = &first.expr else {
+        return None;
+    };
+    let is_in_time_order = first.position.is_none()
+        && matches!(first.direction, crate::sql::ast::SortDirection::Asc)
+        && crate::sql::ColumnIdentifierPath::matches_stored_field(column, context.timestamp_field)
+        && partition_column_type(column, context.schema).is_some_and(|data_type| {
+            matches!(
+                data_type.flattened(),
+                DataType::Timestamp
+                    | DataType::Extended(
+                        ExtendedType::Timestamp { .. } | ExtendedType::TimestampTz { .. }
+                    )
+            )
+        })
+        && !super::order_alias_shadow::order_alias_shadows_source(context.cassie, plan)
+        && !super::volatile_plan_inspection::evaluates_volatile(plan, &context.cassie.catalog);
+    is_in_time_order.then(|| offset.checked_add(limit?))?
 }
 
 /// The timestamps that the filter allows. Open when the schema does not name
@@ -137,6 +195,8 @@ struct TimeSeriesExecutionContext<'a> {
     schema: Option<&'a CollectionSchema>,
 }
 
+/// The rows of the query, or `None` when `selected` holds only the start of the
+/// range and too few of its rows match.
 fn execute_time_series_rows(
     selected: TimeSeriesDocuments,
     context: &TimeSeriesExecutionContext<'_>,
@@ -145,6 +205,7 @@ fn execute_time_series_rows(
         mut documents,
         index_entries_scanned,
         row_point_fetches,
+        decides_range,
         total_buckets,
         memory: source_memory,
     } = selected;
@@ -162,6 +223,11 @@ fn execute_time_series_rows(
     let before_filter_buckets =
         count_batch_row_buckets(&batches, context.timestamp_field, context.index);
     batches = filter_time_series_batches(batches, context)?;
+    if !decides_range
+        && page_rows(context).is_none_or(|rows| batches.iter().map(Vec::len).sum::<usize>() < rows)
+    {
+        return Ok(None);
+    }
     let (scanned_buckets, skipped_buckets) = time_series_bucket_metrics(
         &batches,
         context.timestamp_field,
@@ -345,6 +411,8 @@ struct TimeSeriesDocuments {
     documents: Vec<DocumentRef>,
     index_entries_scanned: usize,
     row_point_fetches: usize,
+    /// Whether no row of the range is left out.
+    decides_range: bool,
     /// The buckets of the index that the request could have read.
     total_buckets: usize,
     memory: Vec<cassie_core::request::RequestMemoryReservation>,
@@ -357,6 +425,7 @@ struct TimeSeriesDocuments {
 fn time_series_documents(
     cassie: &Cassie,
     request: &TimeSeriesScanRequest<'_>,
+    max_entries: Option<usize>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<TimeSeriesDocuments>, QueryError> {
     let reason = match cassie
@@ -366,6 +435,7 @@ fn time_series_documents(
             request.partition_key,
             request.lower_bucket_seconds,
             request.upper_bucket_seconds,
+            max_entries,
             &controls.storage_request(),
         )
         .map_err(cassie_runtime::CassieError::from)
@@ -390,12 +460,18 @@ fn indexed_documents(
 ) -> Result<Option<TimeSeriesDocuments>, QueryError> {
     let total_buckets =
         hit_bucket_count(report.hits.as_slice()).saturating_add(report.buckets_left_out);
+    let decides_range = report.is_complete
+        || report
+            .hits
+            .last()
+            .is_some_and(|last| request.range.ends_before(last.instant));
     let hits = request.range.prune(report.hits);
     if hits.is_empty() {
         return Ok(Some(TimeSeriesDocuments {
             documents: Vec::new(),
             index_entries_scanned: report.entries_scanned,
             row_point_fetches: 0,
+            decides_range,
             total_buckets,
             memory: report.memory,
         }));
@@ -428,6 +504,7 @@ fn indexed_documents(
                 documents: documents.documents,
                 index_entries_scanned: report.entries_scanned,
                 row_point_fetches: hits.len(),
+                decides_range,
                 total_buckets,
                 memory,
             }));

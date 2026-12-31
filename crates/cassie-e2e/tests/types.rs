@@ -163,6 +163,8 @@ mod time_series_index_completeness;
 mod time_series_indexes;
 #[path = "domain_models/time_series/mixed_workload.rs"]
 mod time_series_mixed_workload;
+#[path = "domain_models/time_series/indexes/time_series_page_reads.rs"]
+mod time_series_page_reads;
 #[path = "domain_models/time_series/partitions/time_series_partition_delimiters.rs"]
 mod time_series_partition_delimiters;
 #[path = "domain_models/time_series/qualification.rs"]

@@ -137,6 +137,7 @@ impl RollupSourceRead<'_> {
             &index,
             Some(partition),
             (Some(lower), Some(upper)),
+            None,
             controls,
         )? {
             ControlledTimeSeriesIndexScanOutcome::Native(report) => report,

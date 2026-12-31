@@ -18,13 +18,13 @@ const BUDGET_SHARE: usize = 16;
 #[cfg(test)]
 thread_local! {
     /// Makes reads on this thread take one row each.
-    pub(super) static SINGLE_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in crate::adapter) static SINGLE_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Reading ahead is optional, and the operator that consumes the rows needs the
 /// budget more. A batch takes a small part of it, and none while more than half
 /// is in use. This holds for the request and for the pools it draws on.
-pub(super) struct ReadAhead {
+pub(in crate::adapter) struct ReadAhead {
     window: usize,
     largest_row: usize,
     /// Covers the stored bytes of the rows read ahead.
@@ -34,7 +34,7 @@ pub(super) struct ReadAhead {
 type Controls<'a, 'c> = Option<&'a StorageRequestContext<'c>>;
 
 impl ReadAhead {
-    pub(super) const fn new() -> Self {
+    pub(in crate::adapter) const fn new() -> Self {
         Self {
             window: 1,
             largest_row: 0,
@@ -43,13 +43,13 @@ impl ReadAhead {
     }
 
     /// Whether a stored row was found, so that its size is known.
-    pub(super) const fn knows_row_size(&self) -> bool {
+    pub(in crate::adapter) const fn knows_row_size(&self) -> bool {
         self.largest_row > 0
     }
 
     /// How many of `queued` rows the next storage call may read. It is one
     /// until the size of a row is known.
-    pub(super) fn rows(&self, controls: Controls<'_, '_>, queued: usize) -> usize {
+    pub(in crate::adapter) fn rows(&self, controls: Controls<'_, '_>, queued: usize) -> usize {
         #[cfg(test)]
         if SINGLE_ROWS.get() {
             return 1;
@@ -65,7 +65,7 @@ impl ReadAhead {
     /// row when it does not admit the first. Rows that are larger than expected
     /// have to keep to the limits as well: otherwise one row is returned, which
     /// is not charged, like a row that is read on its own.
-    pub(super) fn read<T>(
+    pub(in crate::adapter) fn read<T>(
         &mut self,
         controls: Controls<'_, '_>,
         rows: usize,
@@ -91,7 +91,7 @@ impl ReadAhead {
     }
 
     /// Lets the next call read more rows once a row of `bytes` bytes was found.
-    pub(super) fn learn(&mut self, bytes: usize) {
+    pub(in crate::adapter) fn learn(&mut self, bytes: usize) {
         self.largest_row = self.largest_row.max(bytes);
         if self.knows_row_size() {
             self.window = (self.window * BATCH_GROWTH).min(DOCUMENT_BATCH_ROWS);
@@ -99,7 +99,7 @@ impl ReadAhead {
     }
 
     /// Releases the charge of a row that is no longer held.
-    pub(super) fn release(&mut self, bytes: usize) {
+    pub(in crate::adapter) fn release(&mut self, bytes: usize) {
         if let Some(memory) = &mut self.memory {
             memory.shrink_to(memory.bytes() - bytes);
         }
@@ -115,7 +115,7 @@ impl ReadAhead {
 
     /// Whether the request came to need the memory of the rows read ahead. If
     /// so, it is released, and the caller has to drop those rows.
-    pub(super) fn give_back(&mut self, controls: Controls<'_, '_>) -> bool {
+    pub(in crate::adapter) fn give_back(&mut self, controls: Controls<'_, '_>) -> bool {
         let gives_back = self
             .memory
             .as_ref()

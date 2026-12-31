@@ -37,14 +37,14 @@ pub(super) fn pair_order(pair: usize) -> [usize; 2] {
 
 #[cfg(test)]
 mod tests {
-    use super::{pair_order, selects};
-
-    const NAMED: &str =
-        r#"{"inputs":{"tier":"tier3","profile":"full","owner":"tier3_system_graph"}}"#;
-
     /// Refs #1355
     #[test]
     fn should_select_the_explicit_full_tier3_graph_dispatch() {
+        use super::selects;
+
+        const NAMED: &str =
+            r#"{"inputs":{"tier":"tier3","profile":"full","owner":"tier3_system_graph"}}"#;
+
         // Arrange
         let outcomes = [
             (r#"{"inputs":{"tier":"tier3","profile":"full"}}"#, false),
@@ -79,6 +79,8 @@ mod tests {
     /// Refs #1355
     #[test]
     fn should_skip_runs_outside_the_manual_full_tiers_route() {
+        use super::selects;
+
         // Arrange
         let contexts = [
             ("schedule", "Bench Tiers 1–3", "full"),
@@ -103,7 +105,7 @@ mod tests {
         let measured_pairs = [0, 1, 2, 3];
 
         // Act
-        let order = measured_pairs.map(pair_order);
+        let order = measured_pairs.map(super::pair_order);
 
         // Assert
         assert_eq!(order, [[0, 1], [1, 0], [0, 1], [1, 0]]);

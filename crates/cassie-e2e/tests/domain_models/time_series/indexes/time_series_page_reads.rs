@@ -201,3 +201,29 @@ fn should_bound_the_rows_fetched_for_a_page_that_never_fills() {
         assert!(fetches <= rows * 4 / 3, "{fetches} rows fetched for {page}");
     }
 }
+
+/// A group of equal timestamps that is most of the range is not read twice.
+#[test]
+fn should_fetch_a_large_group_of_equal_timestamps_once() {
+    // Arrange
+    let (cassie, session) = fixture();
+    run(
+        &cassie,
+        &session,
+        "INSERT INTO events SELECT 10000 + n, 'd3', TIMESTAMP '2026-01-14 00:00:00' + \
+         GREATEST(n - 2000, 0) * INTERVAL '1 second', n FROM generate_series(0, 2399) AS s(n)",
+    );
+    let before = fetched(&cassie);
+
+    // Act
+    let rows = run(
+        &cassie,
+        &session,
+        "SELECT id FROM events WHERE device = 'd3' AND at >= '2026-01-14' AND amount > 2100 \
+         ORDER BY at, id LIMIT 2",
+    );
+
+    // Assert
+    assert_eq!(rows, [[Value::Int64(12_101)], [Value::Int64(12_102)]]);
+    assert_eq!(fetched(&cassie) - before, 2_400);
+}

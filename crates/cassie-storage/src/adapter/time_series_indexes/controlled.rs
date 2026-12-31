@@ -17,6 +17,9 @@ mod rollup_snapshot;
 pub use rollup_snapshot::RollupSourceRead;
 
 pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 128;
+/// How many times its length a short read may grow to end a group of equal
+/// timestamps.
+const LONGEST_GROUP_FACTOR: usize = 2;
 
 #[derive(Debug)]
 #[doc(hidden)]
@@ -750,8 +753,11 @@ fn load_controlled_hits(
                 let hit = decoded.hits.into_iter().next().ok_or_else(|| {
                     CassieError::Parse("missing decoded time-series hit".to_string())
                 })?;
-                if request.max_entries.is_some_and(|max| hits.len() >= max)
-                    && hits.last().is_some_and(|last| last.instant != hit.instant)
+                // Past a long group of equal timestamps the read goes on to the end
+                // of the range, so that a caller never repeats most of it.
+                if request.max_entries.is_some_and(|max| {
+                    (max..=max.saturating_mul(LONGEST_GROUP_FACTOR)).contains(&hits.len())
+                }) && hits.last().is_some_and(|last| last.instant != hit.instant)
                 {
                     return Ok(ControlFlow::Break(()));
                 }

@@ -87,7 +87,8 @@ impl GroupChanges {
     }
 
     /// The aggregates of the group at `position`, which holds `row_count` rows.
-    /// `None` when its source rows have to be read.
+    /// `None` when its source rows have to be read, as for a group that has no
+    /// stored row: it is new, or its row was lost.
     pub(super) fn aggregates(
         &self,
         position: usize,
@@ -95,13 +96,14 @@ impl GroupChanges {
         stored: Option<&serde_json::Value>,
         row_count: i64,
     ) -> Option<Vec<AggregateOutput>> {
+        let stored = stored?;
         let start = position.checked_mul(self.aggregates)?;
         changed_aggregates(
             aggregates,
             self.changes
                 .get(start..start.checked_add(self.aggregates)?)?,
             row_count,
-            |alias| match stored.and_then(|row| row.get(alias)) {
+            |alias| match stored.get(alias) {
                 None | Some(serde_json::Value::Null) => GroupValue::Null,
                 Some(value) => value
                     .as_i64()

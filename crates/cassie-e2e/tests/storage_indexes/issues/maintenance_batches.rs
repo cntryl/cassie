@@ -2,6 +2,7 @@
 
 use crate::support_sql::canonical_test_collection;
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+use cassie::app::{ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie_runtime::QueryResult;
 use serde_json::json;
 
@@ -169,6 +170,53 @@ fn should_read_the_same_hourly_bucket_when_unrelated_buckets_exist() {
     }
 }
 
+fn daily_amounts(fixture: &SqlFixture, filter: &str) -> Vec<Vec<cassie::types::Value>> {
+    fixture.rows(&format!(
+        "SELECT g, COUNT(*) AS total, SUM(amount) AS amounts FROM ev {filter} \
+         GROUP BY time_bucket('1 day', at), g ORDER BY time_bucket('1 day', at), g"
+    ))
+}
+
+fn daily_nullable_fixture(rows: &str) -> SqlFixture {
+    sql_fixture(
+        "rollup-nullable-daily",
+        &[
+            "CREATE TABLE ev (id INT PRIMARY KEY, g TEXT NOT NULL, at TIMESTAMP NOT NULL, \
+             amount INT)",
+            "CREATE INDEX ev_at ON ev USING time_series (at) \
+             WITH (bucket_width = '1 day', partition_by = g)",
+            &format!("INSERT INTO ev VALUES {rows}"),
+            "CREATE ROLLUP r ON ev USING time_bucket('1 day', at) GROUP BY g \
+             AGGREGATES COUNT(*) AS total, SUM(amount) AS amounts",
+        ],
+    )
+}
+
+/// Replays successive payloads of one document in one batch.
+fn replay(fixture: &SqlFixture, batch: &str, payloads: Vec<Option<serde_json::Value>>) {
+    let events = payloads
+        .into_iter()
+        .enumerate()
+        .map(|(position, payload)| ProjectionReplayEvent {
+            event_id: format!("{batch}-{position}"),
+            checkpoint: format!("{batch}-{position}"),
+            position: None,
+            document_id: "d".to_owned(),
+            payload,
+        })
+        .collect();
+    fixture
+        .cassie
+        .replay_projection_batch(ProjectionReplayBatch {
+            projection: canonical_test_collection(&fixture.cassie, "ev"),
+            source_identity: "events".to_owned(),
+            batch_id: batch.to_owned(),
+            lag: 0,
+            events,
+        })
+        .expect("replay a batch");
+}
+
 /// Refs #1350. The changed rows and the stored group decide a count and a sum.
 /// The bucket is read again only for what they leave open: a removed minimum or
 /// maximum, and a sum that may have lost its last value.
@@ -218,9 +266,10 @@ fn should_read_a_bucket_again_only_when_its_changes_do_not_decide_the_group() {
             "INSERT INTO ev VALUES (9, 'b', '2026-01-01T03:40:00Z', 6, 4)",
             0,
         ),
+        // A new group has no stored row.
         (
             "INSERT INTO ev VALUES (10, 'new', '2026-01-02T00:00:00Z', 3, 3)",
-            0,
+            1,
         ),
         ("UPDATE ev SET amount = 8, needed = 6 WHERE id = 1", 0),
         // A nullable sum may lose its last value.
@@ -290,6 +339,66 @@ fn should_refresh_only_the_changed_group_after_a_retention_sized_delete() {
         1
     );
     assert_rollup_source_reads(&fixture, 0);
+    let rewrites = rollup_counter(&fixture, "rewrite_hits");
+    let derived = daily_amounts(&fixture, "");
+    assert_eq!(rollup_counter(&fixture, "rewrite_hits") - rewrites, 1);
+    assert_eq!(derived, daily_amounts(&fixture, "WHERE id >= 0"));
+}
+
+/// Refs #1350. One replay batch may change a document twice. A value that
+/// joined the group and left it again does not keep a nullable sum non-null.
+#[test]
+fn should_match_the_source_when_one_batch_changes_a_document_twice() {
+    // Arrange
+    let endings = [
+        Some(json!({"id": 2, "g": "a", "at": "2026-01-01T00:20:00Z", "amount": null})),
+        None,
+    ];
+
+    // Act
+    let observed = endings.map(|ending| {
+        let fixture = daily_nullable_fixture("(1, 'a', '2026-01-01T00:10:00Z', NULL)");
+        fixture.cassie.startup().expect("start the fixture");
+        let amount = |amount: i64| {
+            Some(json!({"id": 2, "g": "a", "at": "2026-01-01T00:20:00Z", "amount": amount}))
+        };
+        replay(&fixture, "first", vec![amount(10)]);
+        let groups = rollup_counter(&fixture, "incremental_groups_recomputed");
+        replay(&fixture, "second", vec![amount(5), ending]);
+        let recomputed = rollup_counter(&fixture, "incremental_groups_recomputed") - groups;
+        let rewrites = rollup_counter(&fixture, "rewrite_hits");
+        let derived = daily_amounts(&fixture, "");
+        let rewritten = rollup_counter(&fixture, "rewrite_hits") - rewrites;
+        let source = daily_amounts(&fixture, "WHERE id >= 0");
+        (recomputed, rewritten, derived, source)
+    });
+
+    // Assert
+    for (recomputed, rewritten, derived, source) in observed {
+        assert_eq!((recomputed, rewritten), (1, 1));
+        assert_eq!(derived, source);
+    }
+}
+
+/// Refs #1350. A group without a stored row is read from its source rows, so a
+/// lost derived row does not restart its count.
+#[test]
+fn should_match_the_source_when_the_stored_group_is_missing() {
+    // Arrange
+    let fixture = daily_nullable_fixture(
+        "(1, 'a', '2026-01-01T00:10:00Z', 1), (2, 'a', '2026-01-01T00:20:00Z', 2)",
+    );
+    let _ = fixture.rows("DELETE FROM __cassie_rollup_r");
+
+    // Act
+    let _ = fixture.rows("INSERT INTO ev VALUES (3, 'a', '2026-01-01T00:30:00Z', 4)");
+    let rewrites = rollup_counter(&fixture, "rewrite_hits");
+    let derived = daily_amounts(&fixture, "");
+    let rewritten = rollup_counter(&fixture, "rewrite_hits") - rewrites;
+
+    // Assert
+    assert_eq!(rewritten, 1);
+    assert_eq!(derived, daily_amounts(&fixture, "WHERE id >= 0"));
 }
 
 /// Refs #2053. Each commit of the table advances its generation by one.

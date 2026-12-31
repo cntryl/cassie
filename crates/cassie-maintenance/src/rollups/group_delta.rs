@@ -6,6 +6,8 @@ use super::incremental::{AggregateInput, AggregateKind, AggregateOutput, Aggrega
 /// What one side of the changes to a group holds for one source field.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Side {
+    /// The number of non-null values.
+    values: usize,
     sum: i128,
     /// The least and the most value, absent when no value is non-null.
     extremes: Option<(i64, i64)>,
@@ -13,6 +15,7 @@ struct Side {
 
 impl Side {
     fn observe(&mut self, value: i64) {
+        self.values += 1;
         // A change report holds far fewer rows than an i128 sum of i64 allows.
         self.sum = self.sum.saturating_add(i128::from(value));
         self.extremes = Some(self.extremes.map_or((value, value), |(least, most)| {
@@ -61,8 +64,9 @@ impl AggregateChange {
         };
         match kind {
             AggregateKind::Count => GroupValue::Unknown,
-            // The removed values may have been the last ones of the group.
-            AggregateKind::Sum(_) if nullable && removes && self.added.extremes.is_none() => {
+            // The group may have lost its last value. An added value does not rule
+            // that out, because a later change in the same report can remove it.
+            AggregateKind::Sum(_) if nullable && self.added.values < self.removed.values => {
                 GroupValue::Unknown
             }
             AggregateKind::Sum(_) if prior.is_none() && self.added.extremes.is_none() => {
@@ -240,10 +244,17 @@ mod tests {
             ),
             applied(AggregateKind::Sum, GroupValue::Integer(4), malformed, false),
             applied(AggregateKind::Sum, top, change(&[], &[1]), false),
+            // One row went from 10 to 5 and then to NULL.
+            applied(
+                AggregateKind::Sum,
+                GroupValue::Integer(10),
+                change(&[10, 5], &[5]),
+                true,
+            ),
         ];
 
         // Assert
-        assert_eq!(sums, [GroupValue::Unknown; 5]);
+        assert_eq!(sums, [GroupValue::Unknown; 6]);
     }
 
     #[test]

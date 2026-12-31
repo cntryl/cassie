@@ -352,7 +352,9 @@ fn recompute_group(
     if expected_count < 0 {
         return Ok(RecomputedGroup::Fallback("rollup-count-underflow"));
     }
-    let decided = if expected_count == 0 {
+    // Without a stored row, a net change of zero does not tell an empty group
+    // from one whose row was lost.
+    let decided = if expected_count == 0 && stored.is_some() {
         Some(Vec::new())
     } else {
         context.changes.and_then(|changes| {
@@ -368,7 +370,7 @@ fn recompute_group(
         (payload, 0)
     } else {
         match read_group(context, group, expected_count)? {
-            GroupRead::Payload(payload, read) => (Some(payload), read),
+            GroupRead::Payload(payload, read) => (payload, read),
             GroupRead::Fallback(reason) => return Ok(RecomputedGroup::Fallback(reason)),
         }
     };
@@ -400,8 +402,8 @@ fn recompute_group(
 }
 
 enum GroupRead {
-    /// The group and the number of source rows it was read from.
-    Payload(serde_json::Value, usize),
+    /// The group, absent when it is empty, and the number of source rows read.
+    Payload(Option<serde_json::Value>, usize),
     Fallback(&'static str),
 }
 
@@ -443,7 +445,9 @@ fn read_group(
     if observed_count != expected_count {
         return Ok(GroupRead::Fallback("rollup-count-mismatch"));
     }
-    let payload = aggregate_group_payload(meta, group, &scan.documents, aggregates)?;
+    let payload = (observed_count > 0)
+        .then(|| aggregate_group_payload(meta, group, &scan.documents, aggregates))
+        .transpose()?;
     Ok(GroupRead::Payload(payload, source_documents_read))
 }
 

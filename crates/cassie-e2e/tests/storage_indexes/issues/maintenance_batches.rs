@@ -381,24 +381,38 @@ fn should_match_the_source_when_one_batch_changes_a_document_twice() {
 }
 
 /// Refs #1350. A group without a stored row is read from its source rows, so a
-/// lost derived row does not restart its count.
+/// lost derived row neither restarts the group nor drops it.
 #[test]
 fn should_match_the_source_when_the_stored_group_is_missing() {
     // Arrange
-    let fixture = daily_nullable_fixture(
-        "(1, 'a', '2026-01-01T00:10:00Z', 1), (2, 'a', '2026-01-01T00:20:00Z', 2)",
-    );
-    let _ = fixture.rows("DELETE FROM __cassie_rollup_r");
+    let changes = [
+        "INSERT INTO ev VALUES (3, 'a', '2026-01-01T00:30:00Z', 4)",
+        "UPDATE ev SET amount = 42 WHERE id = 2",
+        "UPDATE ev SET at = '2026-01-01T05:00:00Z' WHERE id = 2",
+        "DELETE FROM ev WHERE id = 2",
+        "DELETE FROM ev WHERE g = 'a'",
+    ];
 
     // Act
-    let _ = fixture.rows("INSERT INTO ev VALUES (3, 'a', '2026-01-01T00:30:00Z', 4)");
-    let rewrites = rollup_counter(&fixture, "rewrite_hits");
-    let derived = daily_amounts(&fixture, "");
-    let rewritten = rollup_counter(&fixture, "rewrite_hits") - rewrites;
+    let observed = changes.map(|change| {
+        let fixture = daily_nullable_fixture(
+            "(1, 'a', '2026-01-01T00:10:00Z', 1), (2, 'a', '2026-01-01T00:20:00Z', 2), \
+             (9, 'b', '2026-01-01T00:20:00Z', 9)",
+        );
+        let _ = fixture.rows("DELETE FROM __cassie_rollup_r WHERE g = 'a'");
+        let _ = fixture.rows(change);
+        let rewrites = rollup_counter(&fixture, "rewrite_hits");
+        let derived = daily_amounts(&fixture, "");
+        let rewritten = rollup_counter(&fixture, "rewrite_hits") - rewrites;
+        let source = daily_amounts(&fixture, "WHERE id >= 0");
+        (change, rewritten, derived, source)
+    });
 
     // Assert
-    assert_eq!(rewritten, 1);
-    assert_eq!(derived, daily_amounts(&fixture, "WHERE id >= 0"));
+    for (change, rewritten, derived, source) in observed {
+        assert_eq!(rewritten, 1, "{change}");
+        assert_eq!(derived, source, "{change}");
+    }
 }
 
 /// Refs #2053. Each commit of the table advances its generation by one.

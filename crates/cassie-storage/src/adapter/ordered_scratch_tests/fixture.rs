@@ -30,7 +30,7 @@ impl ScratchDirectory {
     }
 
     pub(super) fn live_run_bytes(&self) -> BTreeMap<PathBuf, u64> {
-        // Observe the published 0.12.0 run layout without changing it. Simulated
+        // Observe the published 0.12.1 run layout without changing it. Simulated
         // cloud storage keeps its local files in `cache`.
         ["txn/ordered-scratch", "cache/txn/ordered-scratch"]
             .into_iter()

@@ -95,9 +95,11 @@ but no fabricated runtime fault-injection proof is claimed.
 
 ## Midge 0.12.0 fresh-store boundary (2026-12-31)
 
-Cassie uses `cntryl-midge` 0.12.0, which stores database FORMAT 12 with SST V12.
-It refuses every older store with a compatibility error and leaves its files as
-they are. There is no in-place upgrade and no rollback. This is intentional.
+Midge 0.12.0 introduced database FORMAT 12 with SST V12. Cassie uses
+`cntryl-midge` 0.12.1, which keeps both formats, so a store written with 0.12.0
+needs no change. It refuses every store older than 0.12.0 with a compatibility
+error and leaves its files as they are. There is no in-place upgrade and no
+rollback. This is intentional.
 
 Before starting this version:
 

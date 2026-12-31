@@ -20,6 +20,10 @@ use cassie_storage::adapter::{DocumentRef, DocumentWriteOp};
 
 use super::{Cassie, QueryError};
 use cassie_runtime::controls::QueryExecutionControls;
+use deltas::GroupChanges;
+
+#[path = "incremental/deltas.rs"]
+mod deltas;
 
 enum Attempt {
     Refreshed(Vec<RollupGroupSnapshot>),
@@ -102,6 +106,7 @@ fn try_refresh_rollup_inner(
     }) {
         return Ok(Attempt::Fallback(reason.as_str()));
     }
+    let changes = GroupChanges::collect(cassie, meta, report, &groups, &aggregates, controls)?;
     refresh_selected_groups(
         RefreshContext {
             cassie,
@@ -109,6 +114,7 @@ fn try_refresh_rollup_inner(
             index: &index,
             source,
             aggregates: &aggregates,
+            changes: changes.as_ref(),
             controls,
         },
         &groups,
@@ -283,8 +289,13 @@ fn refresh_selected_groups(
             "incremental rollup group allocation exceeded its admission".to_string(),
         ));
     }
-    for (group, count_delta) in groups.deltas() {
-        match recompute_group(context, group, *count_delta, &mut operation_memory)? {
+    for (position, (group, count_delta)) in groups.deltas().iter().enumerate() {
+        match recompute_group(
+            context,
+            (position, group),
+            *count_delta,
+            &mut operation_memory,
+        )? {
             RecomputedGroup::Ready {
                 operation,
                 snapshot,
@@ -314,24 +325,25 @@ struct RefreshContext<'a> {
     index: &'a crate::catalog::IndexMeta,
     source: &'a RollupSourceRead<'a>,
     aggregates: &'a [AggregateSpec],
+    changes: Option<&'a GroupChanges>,
     controls: &'a QueryExecutionControls,
 }
 
 fn recompute_group(
     context: RefreshContext<'_>,
-    group: &GroupKey,
+    (position, group): (usize, &GroupKey),
     count_delta: i64,
     operation_memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<RecomputedGroup, QueryError> {
     let RefreshContext {
         meta,
-        index,
         source,
         aggregates,
-        controls,
         ..
     } = context;
-    let Some(prior) = prior_group_count(source, meta, group, aggregates)? else {
+    let id = group_row_id(meta, group)?;
+    let stored = source.prior_group(&meta.output_collection, &id)?;
+    let Some(prior) = prior_group_count(stored.as_ref(), aggregates) else {
         return Ok(RecomputedGroup::Fallback("rollup-count-missing"));
     };
     let Some(expected_count) = prior.checked_add(count_delta) else {
@@ -340,10 +352,77 @@ fn recompute_group(
     if expected_count < 0 {
         return Ok(RecomputedGroup::Fallback("rollup-count-underflow"));
     }
+    let decided = if expected_count == 0 {
+        Some(Vec::new())
+    } else {
+        context.changes.and_then(|changes| {
+            changes.aggregates(position, aggregates, stored.as_ref(), expected_count)
+        })
+    };
+    drop(stored);
+    let (payload, source_documents_read) = if let Some(outputs) = decided {
+        let payload = (expected_count > 0)
+            .then(|| group_payload::group_payload(meta, group, outputs))
+            .transpose()
+            .map_err(QueryError::General)?;
+        (payload, 0)
+    } else {
+        match read_group(context, group, expected_count)? {
+            GroupRead::Payload(payload, read) => (Some(payload), read),
+            GroupRead::Fallback(reason) => return Ok(RecomputedGroup::Fallback(reason)),
+        }
+    };
+    let operation = if let Some(payload) = payload {
+        let id = super::stable_rollup_row_id(meta, &payload)?;
+        let payload_bytes = super::rollup_payload::json_value_heap_size(&payload)?;
+        let retained_bytes = id.capacity().checked_add(payload_bytes).ok_or_else(|| {
+            QueryError::General("incremental rollup admission overflow".to_string())
+        })?;
+        operation_memory.try_grow(retained_bytes)?;
+        Some(DocumentWriteOp::Put { id, payload })
+    } else if prior > 0 {
+        operation_memory.try_grow(id.capacity())?;
+        Some(DocumentWriteOp::Delete { id })
+    } else {
+        None
+    };
+    let snapshot = snapshot_group(group, source_documents_read)?;
+    let snapshot_bytes = snapshot
+        .device
+        .capacity()
+        .checked_add(snapshot.bucket.capacity())
+        .ok_or_else(|| QueryError::General("incremental rollup admission overflow".to_string()))?;
+    operation_memory.try_grow(snapshot_bytes)?;
+    Ok(RecomputedGroup::Ready {
+        operation,
+        snapshot,
+    })
+}
+
+enum GroupRead {
+    /// The group and the number of source rows it was read from.
+    Payload(serde_json::Value, usize),
+    Fallback(&'static str),
+}
+
+/// Reads a group that its changes do not decide from its source rows.
+fn read_group(
+    context: RefreshContext<'_>,
+    group: &GroupKey,
+    expected_count: i64,
+) -> Result<GroupRead, QueryError> {
+    let RefreshContext {
+        meta,
+        index,
+        source,
+        aggregates,
+        controls,
+        ..
+    } = context;
     let mut scan = match scan_selected_group(source, index, meta, group, controls)? {
         ControlledTimeSeriesDocumentScanOutcome::Native(report) => report,
         ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => {
-            return Ok(RecomputedGroup::Fallback(reason));
+            return Ok(GroupRead::Fallback(reason));
         }
     };
     let source_documents_read = scan.documents.len();
@@ -359,41 +438,13 @@ fn recompute_group(
                     == Some(value)
             })
     });
-    let documents = &scan.documents;
-    let observed_count = i64::try_from(documents.len())
+    let observed_count = i64::try_from(scan.documents.len())
         .map_err(|_| QueryError::General("rollup count exceeds int8".to_string()))?;
     if observed_count != expected_count {
-        return Ok(RecomputedGroup::Fallback("rollup-count-mismatch"));
+        return Ok(GroupRead::Fallback("rollup-count-mismatch"));
     }
-    let operation = if documents.is_empty() {
-        if prior > 0 {
-            let id = group_row_id(meta, group)?;
-            operation_memory.try_grow(id.capacity())?;
-            Some(DocumentWriteOp::Delete { id })
-        } else {
-            None
-        }
-    } else {
-        let payload = aggregate_group_payload(meta, group, documents, aggregates)?;
-        let id = super::stable_rollup_row_id(meta, &payload)?;
-        let payload_bytes = super::rollup_payload::json_value_heap_size(&payload)?;
-        let retained_bytes = id.capacity().checked_add(payload_bytes).ok_or_else(|| {
-            QueryError::General("incremental rollup admission overflow".to_string())
-        })?;
-        operation_memory.try_grow(retained_bytes)?;
-        Some(DocumentWriteOp::Put { id, payload })
-    };
-    let snapshot = snapshot_group(group, source_documents_read)?;
-    let snapshot_bytes = snapshot
-        .device
-        .capacity()
-        .checked_add(snapshot.bucket.capacity())
-        .ok_or_else(|| QueryError::General("incremental rollup admission overflow".to_string()))?;
-    operation_memory.try_grow(snapshot_bytes)?;
-    Ok(RecomputedGroup::Ready {
-        operation,
-        snapshot,
-    })
+    let payload = aggregate_group_payload(meta, group, &scan.documents, aggregates)?;
+    Ok(GroupRead::Payload(payload, source_documents_read))
 }
 
 fn publish_selected_groups(
@@ -443,21 +494,17 @@ fn publish_selected_groups(
     Ok(Attempt::Refreshed(group_snapshots))
 }
 
+/// The rows that the stored group counts, zero when there is no such group.
 fn prior_group_count(
-    source: &RollupSourceRead<'_>,
-    meta: &RollupMeta,
-    group: &GroupKey,
+    stored: Option<&serde_json::Value>,
     aggregates: &[AggregateSpec],
-) -> Result<Option<i64>, QueryError> {
-    let Some(alias) = aggregates.iter().find_map(|aggregate| {
+) -> Option<i64> {
+    let alias = aggregates.iter().find_map(|aggregate| {
         matches!(&aggregate.kind, AggregateKind::Count).then_some(&aggregate.alias)
-    }) else {
-        return Ok(None);
-    };
-    let id = group_row_id(meta, group)?;
-    source
-        .prior_group_count(&meta.output_collection, &id, alias)
-        .map_err(QueryError::from)
+    })?;
+    stored.map_or(Some(0), |row| {
+        row.get(alias).and_then(serde_json::Value::as_i64)
+    })
 }
 
 fn group_row_id(meta: &RollupMeta, group: &GroupKey) -> Result<String, QueryError> {

@@ -87,15 +87,14 @@ impl RollupSourceRead<'_> {
         rollup_matches(self.midge, &self.tx, meta)
     }
 
-    /// Reads the prior count from this rollup's row-store output in the pinned view.
+    /// Reads a group of this rollup's row-store output in the pinned view.
     /// # Errors
     /// Returns an error if the output descriptor or stored row is invalid.
-    pub fn prior_group_count(
+    pub fn prior_group(
         &self,
         output: &str,
         id: &str,
-        count_field: &str,
-    ) -> Result<Option<i64>, CassieError> {
+    ) -> Result<Option<serde_json::Value>, CassieError> {
         let output = self.midge.canonical_collection_name(output);
         let schema = Midge::row_schema_from_descriptor_tx(&self.tx, &output)?;
         let raw = match self
@@ -110,10 +109,9 @@ impl RollupSourceRead<'_> {
                 .map_err(CassieError::from)?,
         };
         let Some(raw) = raw else {
-            return Ok(Some(0));
+            return Ok(None);
         };
-        let row = crate::adapter::decode_row_with_hooks(&schema, &raw, self.tx.value_hooks())?;
-        Ok(row.get(count_field).and_then(serde_json::Value::as_i64))
+        crate::adapter::decode_row_with_hooks(&schema, &raw, self.tx.value_hooks()).map(Some)
     }
 
     /// Reads a time-series bucket and its source documents in this same view.

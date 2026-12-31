@@ -137,7 +137,7 @@ fn should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups() {
     assert_eq!(derived.len(), 2);
     assert!(used_rollup);
     assert_eq!(derived, source);
-    assert_rollup_source_reads(&fixture, 3);
+    assert_rollup_source_reads(&fixture, 0);
 }
 
 /// Refs #2052.
@@ -163,10 +163,133 @@ fn should_read_the_same_hourly_bucket_when_unrelated_buckets_exist() {
             rollup_counter(&active, "incremental_groups_recomputed") - groups,
             1
         );
-        assert_rollup_source_reads(&active, 2);
+        assert_rollup_source_reads(&active, 0);
         assert_eq!(rollup_counter(&control, "incremental_groups_recomputed"), 0);
         assert_eq!(totals(&active, "g, h", ""), totals(&control, "g, h", ""));
     }
+}
+
+/// Refs #1350. The changed rows and the stored group decide a count and a sum.
+/// The bucket is read again only for what they leave open: a removed minimum or
+/// maximum, and a sum that may have lost its last value.
+#[test]
+fn should_read_a_bucket_again_only_when_its_changes_do_not_decide_the_group() {
+    // Arrange
+    let fixture = sql_fixture(
+        "rollup-group-deltas",
+        &[
+            "CREATE TABLE ev (id INT PRIMARY KEY, g TEXT NOT NULL, at TIMESTAMP NOT NULL, \
+             amount INT, needed INT NOT NULL)",
+            "CREATE INDEX ev_at ON ev USING time_series (at) \
+             WITH (bucket_width = '1 day', partition_by = g)",
+            "INSERT INTO ev VALUES (1, 'a', '2026-01-01T00:10:00Z', 5, 5), \
+             (2, 'a', '2026-01-01T01:10:00Z', 1, 1), (3, 'a', '2026-01-01T02:10:00Z', 9, 9), \
+             (4, 'b', '2026-01-01T02:10:00Z', NULL, 4)",
+            "CREATE ROLLUP r ON ev USING time_bucket('1 day', at) GROUP BY g AGGREGATES \
+             COUNT(*) AS total, SUM(needed) AS needs, SUM(amount) AS amounts, \
+             MIN(needed) AS least, MAX(needed) AS most",
+        ],
+    );
+    let totals = |filter: &str| {
+        fixture.rows(&format!(
+            "SELECT g, COUNT(*) AS total, SUM(needed) AS needs, SUM(amount) AS amounts, \
+             MIN(needed) AS least, MAX(needed) AS most FROM ev {filter} \
+             GROUP BY time_bucket('1 day', at), g ORDER BY time_bucket('1 day', at), g"
+        ))
+    };
+    let steps = [
+        (
+            "INSERT INTO ev VALUES (5, 'a', '2026-01-01T03:10:00Z', 2, 2)",
+            0,
+        ),
+        (
+            "INSERT INTO ev VALUES (6, 'a', '2026-01-01T03:20:00Z', -7, 0)",
+            0,
+        ),
+        (
+            "INSERT INTO ev VALUES (7, 'a', '2026-01-01T03:30:00Z', NULL, 12)",
+            0,
+        ),
+        (
+            "INSERT INTO ev VALUES (8, 'b', '2026-01-01T03:30:00Z', NULL, 4)",
+            0,
+        ),
+        (
+            "INSERT INTO ev VALUES (9, 'b', '2026-01-01T03:40:00Z', 6, 4)",
+            0,
+        ),
+        (
+            "INSERT INTO ev VALUES (10, 'new', '2026-01-02T00:00:00Z', 3, 3)",
+            0,
+        ),
+        ("UPDATE ev SET amount = 8, needed = 6 WHERE id = 1", 0),
+        // A nullable sum may lose its last value.
+        ("DELETE FROM ev WHERE id = 9", 2),
+        // The least and the most value leave.
+        ("DELETE FROM ev WHERE id = 6", 5),
+        ("UPDATE ev SET needed = 7 WHERE id = 7", 5),
+        // The group goes with its last row.
+        ("DELETE FROM ev WHERE id = 10", 0),
+    ];
+
+    // Act
+    let observed = steps.map(|(statement, _)| {
+        let _ = fixture.rows(statement);
+        let metrics = fixture.cassie.metrics();
+        let read = metrics["rollups"]["last_incremental_groups"]
+            .as_array()
+            .expect("incremental group diagnostics")
+            .iter()
+            .map(|group| group["source_documents_read"].as_u64().expect("reads"))
+            .sum::<u64>();
+        let rewrites = rollup_counter(&fixture, "rewrite_hits");
+        let derived = totals("");
+        let rewritten = rollup_counter(&fixture, "rewrite_hits") - rewrites;
+        (
+            statement,
+            read,
+            rewritten,
+            derived == totals("WHERE id >= 0"),
+        )
+    });
+
+    // Assert
+    assert_eq!(
+        observed,
+        steps.map(|(statement, read)| (statement, read, 1, true))
+    );
+}
+
+/// Refs #1350. Scheduled retention deletes 256 rows at a time.
+#[test]
+fn should_refresh_only_the_changed_group_after_a_retention_sized_delete() {
+    // Arrange
+    let fixture = sql_fixture(
+        "rollup-retention-sized-delete",
+        &[
+            "CREATE TABLE ev (id INT PRIMARY KEY, g TEXT NOT NULL, at TIMESTAMP NOT NULL, \
+             amount INT NOT NULL)",
+            "CREATE INDEX ev_at ON ev USING time_series (at) \
+             WITH (bucket_width = '1 day', partition_by = g)",
+            "INSERT INTO ev SELECT n, 'device-of-a-long-name-0001', \
+             TIMESTAMP '2026-01-01 00:00:00', n FROM generate_series(1, 300) AS s(n)",
+            "CREATE ROLLUP r ON ev USING time_bucket('1 day', at) GROUP BY g \
+             AGGREGATES COUNT(*) AS total, SUM(amount) AS amounts",
+        ],
+    );
+    let groups = rollup_counter(&fixture, "incremental_groups_recomputed");
+
+    // Act
+    let _ = fixture.rows("DELETE FROM ev WHERE id <= 256");
+
+    // Assert
+    let metrics = fixture.cassie.metrics();
+    assert_eq!(metrics["rollups"]["last_incremental_fallback_reason"], "");
+    assert_eq!(
+        rollup_counter(&fixture, "incremental_groups_recomputed") - groups,
+        1
+    );
+    assert_rollup_source_reads(&fixture, 0);
 }
 
 /// Refs #2053. Each commit of the table advances its generation by one.

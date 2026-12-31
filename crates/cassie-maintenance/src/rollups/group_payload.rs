@@ -3,7 +3,8 @@
 use cassie_catalog::catalog::RollupMeta;
 
 use super::incremental::{
-    AggregateAccumulator, AggregateError, AggregateInput, AggregateKind, AggregateSpec, GroupKey,
+    AggregateAccumulator, AggregateError, AggregateInput, AggregateKind, AggregateOutput,
+    AggregateSpec, GroupKey,
 };
 use super::row_identity::bucket_timestamp;
 
@@ -24,12 +25,6 @@ pub fn aggregate_group_payload<T>(
     payload_of: impl Fn(&T) -> &serde_json::Value,
     aggregates: &[AggregateSpec],
 ) -> Result<serde_json::Value, String> {
-    let bucket = bucket_timestamp(group.bucket_seconds)?;
-    let mut payload = serde_json::Map::new();
-    payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
-    for (key, value) in meta.group_keys.iter().zip(group.values()) {
-        payload.insert(key.clone(), serde_json::Value::String(value.to_owned()));
-    }
     let count = i64::try_from(rows.len()).map_err(|_| "rollup count exceeds int8".to_string())?;
     let mut values = AggregateAccumulator::new(aggregates, count);
     for (index, aggregate) in aggregates.iter().enumerate() {
@@ -39,12 +34,9 @@ pub fn aggregate_group_payload<T>(
                 field
             }
         };
-        let inputs = rows.iter().map(|row| match payload_of(row).get(field) {
-            None | Some(serde_json::Value::Null) => AggregateInput::Null,
-            Some(raw) => raw
-                .as_i64()
-                .map_or(AggregateInput::NonInteger, AggregateInput::Integer),
-        });
+        let inputs = rows
+            .iter()
+            .map(|row| aggregate_input(payload_of(row).get(field)));
         values.observe(index, inputs).map_err(|error| match error {
             AggregateError::NonIntegerSource => {
                 format!("incremental rollup source field '{field}' is not an integer")
@@ -55,7 +47,36 @@ pub fn aggregate_group_payload<T>(
             }
         })?;
     }
-    for aggregate in values.finish() {
+    group_payload(meta, group, values.finish())
+}
+
+/// The aggregate input that a source row holds in a field.
+#[must_use]
+pub fn aggregate_input(value: Option<&serde_json::Value>) -> AggregateInput {
+    match value {
+        None | Some(serde_json::Value::Null) => AggregateInput::Null,
+        Some(raw) => raw
+            .as_i64()
+            .map_or(AggregateInput::NonInteger, AggregateInput::Integer),
+    }
+}
+
+/// Builds the output payload for one group from its finished aggregates.
+///
+/// # Errors
+/// Returns a message when the bucket cannot be formatted.
+pub fn group_payload(
+    meta: &RollupMeta,
+    group: &GroupKey,
+    aggregates: impl IntoIterator<Item = AggregateOutput>,
+) -> Result<serde_json::Value, String> {
+    let bucket = bucket_timestamp(group.bucket_seconds)?;
+    let mut payload = serde_json::Map::new();
+    payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
+    for (key, value) in meta.group_keys.iter().zip(group.values()) {
+        payload.insert(key.clone(), serde_json::Value::String(value.to_owned()));
+    }
+    for aggregate in aggregates {
         payload.insert(
             aggregate.alias,
             aggregate.value.map_or(serde_json::Value::Null, |number| {

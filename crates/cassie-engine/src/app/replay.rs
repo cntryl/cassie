@@ -475,17 +475,14 @@ impl Cassie {
         })
     }
 
-    /// Returns the source fields dependent rollups group by, and whether the
-    /// projection has any rollup that needs maintenance debt recorded.
+    /// Returns the source fields dependent rollups group by and aggregate, and
+    /// whether the projection has any rollup that needs maintenance debt recorded.
     fn rollup_change_fields(&self, projection: &str) -> (Vec<String>, bool) {
         let rollups = self.catalog.list_rollups_for_source(projection);
-        let has_rollups = !rollups.is_empty();
-        let mut fields = BTreeSet::new();
-        for rollup in rollups {
-            fields.insert(rollup.timestamp_field);
-            fields.extend(rollup.group_keys);
-        }
-        (fields.into_iter().collect(), has_rollups)
+        (
+            self.rollup_source_fields(projection, &rollups),
+            !rollups.is_empty(),
+        )
     }
 
     fn finalize_projection_replay(

@@ -617,6 +617,18 @@ fn aggregate_data_type(
 
 fn create_rollup_collection(cassie: &Cassie, meta: &RollupMeta) -> Result<(), QueryError> {
     let schema = rollup_schema(cassie, meta);
+    let is_retyped = cassie
+        .midge
+        .collection_schema(&meta.output_collection)
+        .is_none_or(|stored| {
+            let columns = |schema: &Schema| {
+                let fields = schema.fields.iter();
+                fields
+                    .map(|field| (field.name.clone(), field.data_type.clone()))
+                    .collect::<Vec<_>>()
+            };
+            columns(&stored) != columns(&schema)
+        });
     let _ = cassie.midge.drop_collection(&meta.output_collection);
     let _ = cassie
         .catalog
@@ -633,6 +645,10 @@ fn create_rollup_collection(cassie: &Cassie, meta: &RollupMeta) -> Result<(), Qu
             .map(|field| (field.name.clone(), field.data_type.clone()))
             .collect(),
     );
+    if is_retyped {
+        // A refresh after a write is no statement that would do this itself.
+        cassie.invalidate_plan_cache();
+    }
     Ok(())
 }
 

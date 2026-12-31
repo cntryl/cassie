@@ -236,3 +236,42 @@ fn should_describe_a_rollup_column_by_its_type_after_an_automatic_refresh() {
     assert_eq!(rows, [[Value::String("11".to_owned())]]);
     assert_eq!(types, [1700]);
 }
+
+/// The first refresh after the type change stops before it replaces the output.
+#[test]
+fn should_describe_a_rollup_column_by_its_type_after_an_interrupted_refresh() {
+    use crate::executor::{set_rollup_publication_observer, RollupPublicationCheckpoint};
+
+    // Arrange
+    const QUERY: &str = "SELECT total FROM __cassie_rollup_daily";
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 400;
+    let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    let run = |sql: &str| {
+        let result = cassie.execute_sql(&session, sql, vec![]);
+        result.unwrap_or_else(|error| panic!("{sql}: {error}"))
+    };
+    run("CREATE TABLE sales (id INT PRIMARY KEY, at TIMESTAMP, g TEXT, amount INT)");
+    run("INSERT INTO sales VALUES (1, '2026-01-01', 'a', 5)");
+    run(ROLLUP);
+    run("ALTER TABLE sales ALTER COLUMN amount TYPE BIGINT");
+    run(QUERY);
+    let mut is_first = true;
+    set_rollup_publication_observer(move |checkpoint, _| {
+        if checkpoint == RollupPublicationCheckpoint::ReplaceOutput && std::mem::take(&mut is_first)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+
+    // Act
+    run("INSERT INTO sales VALUES (2, '2026-01-01', 'a', 6)");
+    run("INSERT INTO sales VALUES (3, '2026-01-01', 'a', 7)");
+    let result = run(QUERY);
+
+    // Assert
+    assert_eq!(result.rows(), [[Value::String("18".to_owned())]]);
+    assert_eq!(result.columns()[0].type_oid, 1700);
+}

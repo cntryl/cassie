@@ -543,6 +543,23 @@ impl Midge {
         Ok(HashDebtCleanup::Separate)
     }
 
+    /// Like `refresh_projection_hashes_after_write_inner`, for a published row
+    /// count that lacks the rows of an earlier write.
+    pub(in crate::adapter) fn refresh_projection_hashes_of_counted_rows(
+        &self,
+        collection: &str,
+    ) -> Result<HashDebtCleanup, HashRefreshError> {
+        let relation = self.row_schema(collection)?.relation_id;
+        let rows = self.count_visible_hash_rows(collection, relation)?;
+        if rows <= u64::from(EAGER_HASH_REBUILD_ROW_LIMIT) {
+            return self
+                .rebuild_projection_hashes_with_finish(collection, None)
+                .map(|(_, cleanup)| cleanup);
+        }
+        self.mark_projection_hashes_stale(collection, rows)?;
+        Ok(HashDebtCleanup::Separate)
+    }
+
     /// A legacy or untrusted marker has no usable base delta. Count the
     /// authoritative row keys on one snapshot without materializing payloads.
     fn count_visible_hash_rows(&self, collection: &str, relation: u64) -> Result<u64, CassieError> {

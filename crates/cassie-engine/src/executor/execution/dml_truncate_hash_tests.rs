@@ -3,6 +3,7 @@
 use crate::app::{Cassie, CassieSession, ProjectionHashRepairOwner};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use cassie_storage::adapter::set_projection_hash_maintenance_failure_point;
 
 struct LocalDataDir(std::path::PathBuf);
 
@@ -125,4 +126,76 @@ fn should_keep_a_truncate_valid_when_hash_repair_finishes_before_commit() {
         .midge
         .has_projection_hash_maintenance_debt(&collection)
         .unwrap());
+}
+
+/// The row count of a table whose last insert left a hash marker, after
+/// `statements` in one transaction. `None` while a marker is still pending.
+fn count_after(statements: &[&str]) -> Option<u64> {
+    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("writer", None);
+    let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).unwrap();
+    run("CREATE TABLE counted (id INT PRIMARY KEY, extra TEXT)");
+    run("INSERT INTO counted SELECT g FROM generate_series(1, 537) AS s(g)");
+    let collection = cassie.midge.canonical_collection_name("counted");
+    let is_pending = || {
+        let midge = &cassie.midge;
+        midge
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap()
+    };
+    set_projection_hash_maintenance_failure_point(true);
+    run("INSERT INTO counted VALUES (1000)");
+    set_projection_hash_maintenance_failure_point(false);
+    assert!(is_pending());
+    run("BEGIN");
+    for sql in statements {
+        run(sql);
+    }
+    run("COMMIT");
+    let metadata = cassie.midge.projection_metadata(&collection).unwrap();
+    (!is_pending()).then(|| metadata.unwrap().hashes.rows.row_count)
+}
+
+/// A schema change in a transaction does not know the rows of an earlier write
+/// whose hashes failed.
+#[test]
+fn should_count_the_rows_of_a_failed_refresh_after_a_transaction() {
+    // Arrange
+    let delete = "DELETE FROM counted WHERE id <= 9";
+    let add = "ALTER TABLE counted ADD COLUMN y TEXT";
+    let cases = [
+        (vec![delete], 529),
+        (vec![add], 538),
+        (
+            vec!["ALTER TABLE counted ADD COLUMN y TEXT DEFAULT 'q'"],
+            538,
+        ),
+        (vec!["ALTER TABLE counted DROP COLUMN extra"], 538),
+        (
+            vec!["ALTER TABLE counted RENAME COLUMN extra TO other"],
+            538,
+        ),
+        (vec!["ALTER TABLE counted SET ACCESS METHOD columnar"], 538),
+        (vec![delete, add], 529),
+        (vec![add, delete], 529),
+        (vec![add, "ALTER TABLE counted DROP COLUMN extra"], 538),
+        (
+            vec![delete, "ALTER TABLE counted SET ACCESS METHOD columnar"],
+            529,
+        ),
+    ];
+
+    // Act
+    let counts: Vec<_> = cases
+        .iter()
+        .map(|(statements, _)| (statements, count_after(statements)))
+        .collect();
+
+    // Assert
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(statements, rows)| (statements, Some(*rows)))
+        .collect();
+    assert_eq!(counts, expected);
 }

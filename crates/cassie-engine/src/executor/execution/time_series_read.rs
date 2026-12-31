@@ -689,9 +689,22 @@ fn partition_literal(expr: &Expr, params: &[Value], column: Option<&DataType>) -
         Expr::Null => Some("null".to_string()),
         Expr::Param(index) => match params.get(*index)? {
             Value::Typed(value) if !shares_spelling(value, column?) => None,
+            // The filter reports text that is not a value of the column.
+            Value::String(text) if !is_temporal_value(text, column) => None,
             value => value_text(value),
         },
         _ => None,
+    }
+}
+
+/// Whether `text` is a value of a DATE, TIME or TIMESTAMP column. Any text is
+/// one for the other types here.
+fn is_temporal_value(text: &str, column: Option<&DataType>) -> bool {
+    match column {
+        Some(DataType::Date) => crate::types::temporal::parse_date(text).is_ok(),
+        Some(DataType::Time) => crate::types::temporal::parse_time(text).is_ok(),
+        Some(DataType::Timestamp) => crate::types::temporal::parse_timestamp(text).is_ok(),
+        _ => true,
     }
 }
 

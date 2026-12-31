@@ -118,26 +118,31 @@ fn execute_scalar_spec(
         scan::RowTemplate::projected(&spec.scan_fields, schema.as_ref())
     };
 
-    for hit in hits {
-        check_timeout(controls)?;
-        let document = if spec.covered && !wildcard_projection {
-            DocumentRef {
+    let mut push = |document: &DocumentRef| {
+        scan::hydrate_character_arrays(template.document_row(document), controls)
+            .map(|row| rows.push(row))
+    };
+    if spec.covered && !wildcard_projection {
+        for hit in hits {
+            check_timeout(controls)?;
+            push(&DocumentRef {
                 id: hit.id,
                 payload: serde_json::Value::Object(hit.fields),
-            }
-        } else {
-            let Some(document) = cassie
-                .get_document_for_session(session, &spec.collection, &hit.id)
+            })?;
+        }
+    } else {
+        let ids = hits.iter().map(|hit| hit.id.as_str());
+        let mut stored = cassie.rows_by_id_for_session(session, &spec.collection, ids);
+        for _ in &hits {
+            check_timeout(controls)?;
+            let Some(document) = stored
+                .next(controls)
                 .map_err(|error| QueryError::General(error.to_string()))?
             else {
                 return Ok(None);
             };
-            document
-        };
-        rows.push(scan::hydrate_character_arrays(
-            template.document_row(&document),
-            controls,
-        )?);
+            push(&document)?;
+        }
     }
 
     record_scalar_index_read_path(cassie, spec, visited);

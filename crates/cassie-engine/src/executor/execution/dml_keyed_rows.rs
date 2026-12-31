@@ -219,7 +219,7 @@ fn keyed_rows(
 /// Fetches `ids` as the same rows the scan produces. A stale index entry whose
 /// row is gone makes the result unprovable, so the caller scans instead.
 fn fetch_rows<'a>(
-    request: &DmlRowRequest<'_>,
+    request: &DmlRowRequest<'a>,
     schema: &CollectionSchema,
     ids: impl ExactSizeIterator<Item = &'a str>,
     controls: &QueryExecutionControls,
@@ -227,12 +227,13 @@ fn fetch_rows<'a>(
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let mut rows = Vec::with_capacity(ids.len());
     let template = scan::RowTemplate::whole(Some(schema));
-    for id in ids {
+    let count = ids.len();
+    let mut stored = request
+        .cassie
+        .rows_by_id_for_session(request.session, request.table, ids);
+    for _ in 0..count {
         check_timeout(controls)?;
-        let document = request
-            .cassie
-            .get_document_for_session(request.session, request.table, id)
-            .map_err(QueryError::from)?;
+        let document = stored.next(controls).map_err(QueryError::from)?;
         let Some(document) = document else {
             if missing_is_absent {
                 continue;

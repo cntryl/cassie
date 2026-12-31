@@ -696,6 +696,10 @@ Single-table `UPDATE` and `DELETE` fetch only the rows that an index names, char
 
 When several indexes qualify, each is read a little further in turn until one is finished, so the smallest answer decides the cost. The others are intersected with it while that takes less work than fetching the rows. The statement scans the table when no condition qualifies, when the indexes name more than a third of the table's rows (128 rows are always allowed), when the statement is joined, when the target is column-store, or when an index names a row that no longer exists. A bound has to be a constant of the column's own type; a comparison with a cast or a computed value does not use an index. `read_paths.dml_keyed_row_lookups_total` and `read_paths.dml_full_scan_total` count each outcome.
 
+### Rows read by id
+
+An index read and an indexed `UPDATE` or `DELETE` read the rows of their entries in batches of up to 128, from one snapshot and in entry order. The first batch has 32 rows. Later batches are sized so that, at the largest row seen so far, they hold at most 4 MiB. The stored bytes of a batch are charged to query memory after the read and until its rows are returned. When the budget does not admit a batch, the statement reads the remaining rows one at a time. Rows that the transaction changed come from its staged changes. Rows of a column table, and rows read while a retained snapshot hides truncated rows, still take one storage read each.
+
 ### Index reads inside a transaction
 
 A transaction that has changed a table still reads it through its scalar indexes. The scan merges the stored entries with the entries that the staged rows would have, in key order, and leaves out the stored entries of rows that the transaction changed or deleted. This serves `SELECT`, `UPDATE` and `DELETE` alike, so the cost of a read by key does not grow with the table. The merged entries are charged to query memory. Column-store tables, joins and aggregates over a changed table still read the table's rows.

@@ -12,6 +12,7 @@
 //! - `index_join_distinct`: an indexed join chain, then `DISTINCT` and `ORDER BY`;
 //! - `json_extract_1_field`, `json_extract_10_fields`: text fields of a 4 KB JSONB
 //!   document in each row;
+//! - `index_rows`: an index range, then the row of every entry;
 //! - `point_lookup`: one primary-key row, the fixed cost of a statement.
 //!
 //! Row shapes report rows of work per statement, so the 512-row and 2,048-row scales
@@ -33,6 +34,8 @@ const KINDS: [&str; 4] = ["a", "b", "c", "d"];
 const DIMENSIONS: usize = 64;
 const CATEGORIES: usize = 8;
 const DOCUMENT_FIELDS: usize = 64;
+/// Hops whose `link2` rows `index_rows` reads.
+const INDEX_HOPS: usize = 8;
 /// Days before 2025-07-01 in 2025.
 const FIRST_HALF_DAYS: usize = 181;
 
@@ -59,7 +62,7 @@ pub const SCALES: [Scale; 2] = [
 ];
 
 /// The measured shapes, with whether each reports rows (else statements).
-pub const SHAPES: [(&str, bool); 8] = [
+pub const SHAPES: [(&str, bool); 9] = [
     ("scan_filter_aggregate", true),
     ("case_aggregate", true),
     ("date_filter_aggregate", true),
@@ -67,6 +70,7 @@ pub const SHAPES: [(&str, bool); 8] = [
     ("index_join_distinct", true),
     ("json_extract_1_field", true),
     ("json_extract_10_fields", true),
+    ("index_rows", true),
     ("point_lookup", false),
 ];
 
@@ -197,6 +201,7 @@ impl Fixture {
                  doc ->> 'f4', doc ->> 'f5', doc ->> 'f6', doc ->> 'f7', \
                  doc ->> 'f8', doc ->> 'f9' FROM document"
             }
+            "index_rows" => "SELECT id, src, dst FROM link2 WHERE src < 8",
             "point_lookup" => "SELECT amount, kind FROM fact WHERE id = 42",
             other => panic!("unknown operator shape {other}"),
         }
@@ -207,6 +212,7 @@ impl Fixture {
         let (start, onward) = self.scale.fan_out;
         let rows = match shape {
             "index_join_distinct" => start * onward,
+            "index_rows" => INDEX_HOPS * onward,
             "point_lookup" => 1,
             _ => self.scale.rows,
         };
@@ -239,16 +245,18 @@ impl Fixture {
         };
         let seeks = after.read_paths.index_seek_scans - before.read_paths.index_seek_scans;
         let points = after.read_paths.point_lookup_scans - before.read_paths.point_lookup_scans;
+        let ranges = after.read_paths.range_scans - before.read_paths.range_scans;
         let scanned =
             after.read_paths.collection_scan_rows - before.read_paths.collection_scan_rows;
         match shape {
             "index_join_distinct" => assert_eq!(strategy, "indexed_join_chain", "{shape} path"),
+            "index_rows" => assert_eq!(ranges, 1, "{shape} reads an index range"),
             "point_lookup" => assert!(seeks + points > 0, "{shape} reads through the key"),
             "hash_join_group" => assert_ne!(strategy, "indexed_join_chain", "{shape} path"),
             // No index covers the scan shapes' filters or groups.
             _ => assert_eq!(seeks + points, 0, "{shape} scans the table"),
         }
-        format!("join={strategy} index_seeks={seeks} point_lookups={points} scanned_rows={scanned}")
+        format!("join={strategy} index_seeks={seeks} range_scans={ranges} point_lookups={points} scanned_rows={scanned}")
     }
 
     fn expected(&self, shape: &str) -> Vec<Vec<Expected>> {
@@ -295,6 +303,19 @@ impl Fixture {
                         vec![
                             Expected::Integer(i64::try_from(id).expect("id")),
                             Expected::Text(format!("node-{id:06}")),
+                        ]
+                    })
+                    .collect()
+            }
+            "index_rows" => {
+                let (_, onward) = self.scale.fan_out;
+                let integer = |n: usize| Expected::Integer(i64::try_from(n).expect("integer"));
+                (0..INDEX_HOPS * onward)
+                    .map(|id| {
+                        vec![
+                            integer(id),
+                            integer(id / onward),
+                            integer(id % self.scale.rows),
                         ]
                     })
                     .collect()

@@ -6,6 +6,7 @@ publish.workspace = true
 
 [features]
 numeric-test-hooks = []
+request-memory-test-hooks = []
 
 [dependencies]
 serde_json = { workspace = true, features = ["arbitrary_precision"] }

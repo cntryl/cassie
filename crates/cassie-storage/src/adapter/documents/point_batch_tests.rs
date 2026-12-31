@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
-use super::{DocumentBatchReader, FIRST_BATCH_ROWS};
+use super::{take_row_read_calls_for_test, DocumentBatchReader};
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{CassieError, Midge, StorageFamily, StorageRequestContext};
-use cassie_core::request::RequestMemoryReservation;
+use crate::adapter::{
+    CassieError, Midge, NativeStatementReadScope, NativeStatementSnapshot, StorageFamily,
+    StorageOverlay, StorageRequestContext,
+};
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
 const COLLECTION: &str = "batched_rows";
@@ -95,43 +97,97 @@ fn should_return_batched_rows_in_the_order_of_their_ids() {
     ));
 }
 
+fn queued<'a>(midge: &Arc<Midge>, ids: &'a [String]) -> DocumentBatchReader<'a> {
+    let mut reader = midge.open_document_batch_reader(COLLECTION).expect("open");
+    for id in ids {
+        reader.queue(id);
+    }
+    reader
+}
+
 #[test]
 fn should_read_one_row_at_a_time_when_memory_does_not_admit_a_batch() {
     // Arrange
     let midge = fixture(1_000);
     let ids = (0..ROWS).map(id).collect::<Vec<_>>();
-    let request = TestRequest::with_budget(8 * 1_000);
+    let request = TestRequest::with_budget(4 * 1_000);
+    let _setup = take_row_read_calls_for_test();
 
     // Act
-    let mut reader = midge.open_document_batch_reader(COLLECTION).expect("open");
-    for id in &ids {
-        reader.queue(id);
-    }
+    let mut reader = queued(&midge, &ids);
     let rows = read_all(&mut reader, ids.len(), &request.context());
 
     // Assert
     assert_eq!(rows.iter().flatten().count(), ROWS);
     assert_eq!(rows[99].as_deref(), Some("row-0099=99"));
-    assert_eq!(reader.window, 1);
+    assert_eq!(take_row_read_calls_for_test(), ROWS);
+    assert_eq!(request.memory_refusals(), 0);
 }
 
 #[test]
-fn should_charge_rows_read_ahead_until_they_are_returned() {
+fn should_learn_the_size_of_a_row_before_reading_ahead() {
     // Arrange
     let midge = fixture(1_000);
-    let ids = (0..FIRST_BATCH_ROWS).map(id).collect::<Vec<_>>();
+    let ids = (0..ROWS).map(id).collect::<Vec<_>>();
     let request = TestRequest::with_budget(1024 * 1024);
-    let mut reader = midge.open_document_batch_reader(COLLECTION).expect("open");
-    for id in &ids {
-        reader.queue(id);
-    }
+    let mut reader = queued(&midge, &ids);
 
     // Act
     let _first = read_all(&mut reader, 1, &request.context());
-    let ahead = reader.memory.as_ref().map(RequestMemoryReservation::bytes);
-    let _rest = read_all(&mut reader, ids.len() - 1, &request.context());
+    let after_first = reader.fetched.len();
+    let _second = read_all(&mut reader, 1, &request.context());
+    let after_second = reader.fetched.len();
 
     // Assert
-    assert!(ahead.is_some_and(|bytes| bytes > FIRST_BATCH_ROWS * 1_000));
-    assert!(reader.memory.is_none());
+    assert_eq!((after_first, after_second), (0, 7));
+}
+
+#[test]
+fn should_release_the_charge_of_each_row_as_it_is_returned() {
+    // Arrange
+    let midge = fixture(1_000);
+    let ids = (0..ROWS).map(id).collect::<Vec<_>>();
+    let request = TestRequest::with_budget(1024 * 1024);
+    let mut reader = queued(&midge, &ids);
+
+    for _ in &ids {
+        // Act
+        let _row = read_all(&mut reader, 1, &request.context());
+
+        // Assert
+        let ahead = reader.fetched.iter().filter_map(|(_, raw)| raw.as_ref());
+        assert_eq!(
+            request.current_query_memory_bytes(),
+            ahead.map(bytes::Bytes::len).sum::<usize>()
+        );
+    }
+}
+
+#[test]
+fn should_hide_truncated_rows_from_a_batch() {
+    // Arrange
+    let midge = fixture(10);
+    let collection = midge.canonical_collection_name(COLLECTION);
+    let relation = midge.row_schema(&collection).expect("schema").relation_id;
+    let ids = (0..20).map(id).collect::<Vec<_>>();
+    let request = TestRequest::default();
+    let mut overlay = StorageOverlay::default();
+    overlay.stage_truncated_range_for_test(
+        Midge::row_key(relation, &id(5)),
+        Midge::row_key(relation, &id(10)),
+    );
+    let staged = overlay
+        .copy_checkpoint_snapshot(&request.context())
+        .expect("staged ranges");
+    let snapshot = NativeStatementSnapshot::capture(&midge, "postgres", &request.context(), false)
+        .expect("snapshot");
+    let _scope = NativeStatementReadScope::enter(Some(&snapshot), staged);
+
+    // Act
+    let mut reader = queued(&midge, &ids);
+    let rows = read_all(&mut reader, ids.len(), &request.context());
+
+    // Assert
+    let hidden = (0..20).filter(|row| rows[*row].is_none());
+    assert_eq!(hidden.collect::<Vec<_>>(), (5..10).collect::<Vec<_>>());
 }

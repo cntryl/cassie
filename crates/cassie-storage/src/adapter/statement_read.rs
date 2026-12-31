@@ -231,6 +231,15 @@ impl<'a> StorageRequestContext<'a> {
         self.reserve(bytes)
     }
 
+    /// Reserves memory that the caller can do without. It evicts no other
+    /// owner, and a refusal is not reported as one.
+    pub(super) fn reserve_optional_query_memory(
+        &self,
+        bytes: usize,
+    ) -> Option<RequestMemoryReservation> {
+        self.memory.reserve_optional(bytes)
+    }
+
     ///
     /// # Errors
     /// Returns an error when the request memory budget cannot admit the growth.

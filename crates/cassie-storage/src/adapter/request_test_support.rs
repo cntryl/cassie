@@ -70,4 +70,8 @@ impl TestRequest {
     pub(super) fn current_query_memory_bytes(&self) -> usize {
         self.memory.current_bytes()
     }
+
+    pub(super) fn memory_refusals(&self) -> usize {
+        self.memory.budget_refusal_revision()
+    }
 }

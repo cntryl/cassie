@@ -14,7 +14,8 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// Groups of neighboring rows on disk, with an index on the group.
+    /// Groups of neighboring rows, with an index on the group. They are on
+    /// disk because Midge reads the keys of a batch one by one in memory mode.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cassie-row-batch-{}", uuid::Uuid::new_v4()));
         let mut config = CassieRuntimeConfig::default();
@@ -103,23 +104,28 @@ fn should_read_the_rows_of_an_index_range_in_batches() {
 }
 
 #[test]
-fn should_read_the_rows_of_a_keyed_update_in_batches() {
+fn should_find_the_rows_of_a_keyed_write_in_batches() {
     // Arrange
     let fixture = Fixture::new();
     let session = fixture.session();
-    fixture.run(&session, "BEGIN");
-    let _setup = take_row_read_calls_for_test();
+    for sql in [
+        "DELETE FROM batched WHERE grp = 5 AND n < 0",
+        "UPDATE batched SET body = 'new' WHERE grp = 5 AND n < 0",
+    ] {
+        fixture.run(&session, "BEGIN");
+        let _setup = take_row_read_calls_for_test();
 
-    // Act
-    fixture.run(&session, "DELETE FROM batched WHERE grp = 5 AND n < 0");
-    let calls = take_row_read_calls_for_test();
+        // Act
+        fixture.run(&session, sql);
+        let calls = take_row_read_calls_for_test();
 
-    // Assert
-    fixture.run(&session, "ROLLBACK");
-    assert!(
-        (1..=4).contains(&calls),
-        "{calls} calls for {GROUP_ROWS} rows"
-    );
+        // Assert
+        fixture.run(&session, "ROLLBACK");
+        assert!(
+            (1..=4).contains(&calls),
+            "{sql}: {calls} calls for {GROUP_ROWS} rows"
+        );
+    }
 }
 
 #[test]
@@ -168,7 +174,7 @@ fn should_overlay_staged_changes_on_a_batch() {
 }
 
 #[test]
-fn should_leave_truncated_rows_out_of_a_batch() {
+fn should_return_only_new_rows_after_a_truncate() {
     // Arrange
     let fixture = Fixture::new();
     let session = fixture.session();

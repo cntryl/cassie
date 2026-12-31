@@ -698,7 +698,9 @@ When several indexes qualify, each is read a little further in turn until one is
 
 ### Rows read by id
 
-An index read and an indexed `UPDATE` or `DELETE` read the rows of their entries in batches of up to 128, from one snapshot and in entry order. The first batch has 32 rows. Later batches are sized so that, at the largest row seen so far, they hold at most 4 MiB. The stored bytes of a batch are charged to query memory after the read and until its rows are returned. When the budget does not admit a batch, the statement reads the remaining rows one at a time. Rows that the transaction changed come from its staged changes. Rows of a column table, and rows read while a retained snapshot hides truncated rows, still take one storage read each.
+A `SELECT` that reads a scalar index without covering its columns, and an indexed single-table `UPDATE` or `DELETE`, read the rows of their entries in batches of up to 128, from one snapshot and in entry order. The first storage call reads one row to learn its size. Each later call reads up to eight times as many rows as the one before, and no more than 4 MiB at the largest row seen so far. That expected size is charged to query memory before the read, corrected to the stored size after it, and released row by row. Rows larger than any row before them can therefore exceed the charge until the read returns. Reading ahead is optional: when the budget does not admit a batch, the statement evicts nothing and reads the remaining rows one at a time. Cancellation and the deadline are checked between rows, not inside a storage call.
+
+Rows that the transaction changed come from its staged changes. Rows of a column table, and rows read while a retained snapshot hides truncated rows, still take one storage read each. So do the rows of vector searches, joined writes and referential actions, and the second read of each row that an `UPDATE` or `DELETE` changes.
 
 ### Index reads inside a transaction
 

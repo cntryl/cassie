@@ -73,8 +73,8 @@ impl<'a, I: Iterator<Item = &'a str>> SessionRowsById<'a, I> {
             .session
             .filter(|session| session.has_collection_changes(self.collection));
         for id in self.ids.by_ref().take(DOCUMENT_BATCH_ROWS) {
-            let changed = writer
-                .is_some_and(|session| session.read_document_change(self.collection, id).is_some());
+            let changed =
+                writer.is_some_and(|session| session.reads_document_change(self.collection, id));
             if !changed {
                 let stored = match &mut self.stored {
                     Some(stored) => stored,

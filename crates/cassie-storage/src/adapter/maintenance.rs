@@ -440,6 +440,21 @@ impl Midge {
         }
     }
 
+    /// Removes exactly the observed marker, whose change is counted.
+    pub(in crate::adapter) fn clear_counted_hash_debt(
+        &self,
+        collection: &str,
+        debt: &ObservedHashDebt,
+    ) -> Result<(), CassieError> {
+        self.clear_maintenance_debt_inner(
+            collection,
+            PROJECTION_HASH_ARTIFACT,
+            debt.generation,
+            false,
+            debt.owned_bytes(),
+        )
+    }
+
     fn clear_maintenance_debt(
         &self,
         collection: &str,
@@ -474,7 +489,7 @@ impl Midge {
         let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
         tx.assert_value(key.clone(), Some(marker.to_vec()))?;
         tx.delete(key)?;
-        let root = self.rebuild_projection_hashes(collection)?;
+        let root = self.rebuild_hashes_beside_marker(collection)?;
         if root.built_generation != generation {
             return Err(CassieError::StorageRetryable(
                 "projection generation changed while rebuilding hashes after rename".into(),

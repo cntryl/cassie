@@ -302,3 +302,5 @@ mod replay_api_durability_tests;
 mod replay_maintenance_profile_tests;
 #[cfg(test)]
 mod statement_read_tests;
+#[cfg(test)]
+mod stored_row_count_tests;

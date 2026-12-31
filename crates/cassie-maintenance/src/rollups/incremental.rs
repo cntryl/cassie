@@ -446,6 +446,26 @@ pub fn supported_aggregates<'a>(
     has_count.then_some(aggregates)
 }
 
+/// The columns that the stored aggregate expressions take, where an expression
+/// is a function of one column. Other expressions are never refreshed
+/// incrementally.
+#[must_use]
+pub fn aggregate_columns<'a>(expressions: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    expressions
+        .into_iter()
+        .filter_map(|expression| {
+            let Expr::Function(function) = cassie_sql::parser::parse_expression(expression).ok()?
+            else {
+                return None;
+            };
+            match function.args.as_slice() {
+                [Expr::Column(column)] if column != "*" => Some(column.clone()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn add_group_delta(
     groups: &mut AffectedGroups,
     group: GroupKey,

@@ -1,7 +1,9 @@
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-const MAX_ROLLUP_CHANGE_REPORT_BYTES: usize = 64 * 1024;
+/// Holds the 256 rows that one scheduled retention batch deletes, with their
+/// grouping and aggregate columns.
+const MAX_ROLLUP_CHANGE_REPORT_BYTES: usize = 128 * 1024;
 const PROJECTED_ENTRY_BYTES: usize = std::mem::size_of::<(String, Value)>();
 
 #[derive(Debug, Clone, Default)]
@@ -107,9 +109,7 @@ fn projected_payload_size(payload: Option<&Value>, fields: &[String]) -> Option<
     // nodes is deliberately excluded so admission does not depend on packing.
     let mut bytes = 0usize;
     for field in fields {
-        let Some(value) = source.get(field) else {
-            continue;
-        };
+        let value = source.get(field).unwrap_or(&Value::Null);
         bytes = bytes
             .checked_add(PROJECTED_ENTRY_BYTES)?
             .checked_add(field.len())?
@@ -118,15 +118,15 @@ fn projected_payload_size(payload: Option<&Value>, fields: &[String]) -> Option<
     Some(bytes)
 }
 
-/// Copies the selected fields. The size preflight has already rejected
+/// Copies the selected fields, as NULL where the row has no value, so that a
+/// reader can tell it from a field that was not selected. The size preflight has already rejected
 /// payloads that are not objects, so a non-object projects to an empty map.
 fn clone_projected_payload(payload: &Value, fields: &[String]) -> Map<String, Value> {
     let mut projected = Map::new();
     if let Some(source) = payload.as_object() {
         for field in fields {
-            if let Some(value) = source.get(field) {
-                projected.insert(field.clone(), value.clone());
-            }
+            let value = source.get(field).cloned().unwrap_or_default();
+            projected.insert(field.clone(), value);
         }
     }
     projected

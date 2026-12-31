@@ -273,6 +273,8 @@ mod local_test_storage;
 #[cfg(all(test, feature = "replay-benchmark-observation"))]
 mod projection_sql_durability_tests;
 #[cfg(test)]
+mod rollup_sum_type_tests;
+#[cfg(test)]
 mod row_cache_reuse_tests;
 
 #[cfg(test)]

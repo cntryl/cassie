@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::mem::size_of;
 
 use cassie_sql::ast::{AggregateQuantifier, Expr};
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 
 /// Maximum distinct source groups accepted by one incremental refresh.
 pub const MAX_AFFECTED_GROUPS: usize = 256;
@@ -424,7 +425,7 @@ pub fn supported_aggregates<'a>(
             };
             let field = fields
                 .clone()
-                .find(|field| field.name.eq_ignore_ascii_case(column))?;
+                .find(|field| ColumnIdentifierPath::reference_matches_stored(column, field.name))?;
             if !field.is_supported_integer {
                 return None;
             }

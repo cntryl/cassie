@@ -283,3 +283,93 @@ fn should_answer_each_aggregate_from_a_rollup_as_from_its_table() {
     // Assert
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+/// A daily rollup that is refreshed from the changed rows alone.
+const NAMED_BY_CASE: [&str; 4] = [
+    "CREATE TABLE sales (id INT PRIMARY KEY, \"At\" TIMESTAMP NOT NULL, at TIMESTAMP NOT NULL, \
+     \"G\" TEXT NOT NULL, g TEXT NOT NULL, \"Amount\" INT, amount INT)",
+    "CREATE INDEX sales_at ON sales USING time_series (at) WITH (bucket_width = '1 day', \
+     partition_by = g)",
+    "INSERT INTO sales VALUES (1, '2020-01-01', '2026-01-01', 'X', 'a', 100, 1)",
+    "CREATE ROLLUP daily ON sales USING time_bucket('1 day', at) GROUP BY g AGGREGATES \
+     COUNT(*) AS n, SUM(amount) AS total, MAX(amount) AS most",
+];
+
+/// Refs #2749. The other column of each pair differs only by case and is
+/// declared first.
+#[test]
+fn should_total_the_named_column_when_names_differ_only_by_case() {
+    // Arrange
+    let mut database = Database::with(&NAMED_BY_CASE);
+    let rollup = |rows: &[&str]| {
+        sql("SELECT g, n, total, most FROM __cassie_rollup_daily ORDER BY g").returns(rows)
+    };
+    // A rollup does not answer aggregates inside of an expression.
+    let source = |rows: &[&str]| {
+        sql(
+            "SELECT g, COUNT(*) + 0, SUM(amount) + 0, MAX(amount) + 0 FROM sales \
+             GROUP BY time_bucket('1 day', at), g ORDER BY g",
+        )
+        .returns(rows)
+    };
+    let script = [
+        rollup(&["a|1|1|1"]),
+        sql("INSERT INTO sales VALUES (2, '2020-01-02', '2026-01-01', 'Y', 'a', 200, 2)")
+            .succeeds(),
+        rollup(&["a|2|3|2"]),
+        source(&["a|2|3|2"]),
+        sql("UPDATE sales SET amount = 7 WHERE id = 2").succeeds(),
+        rollup(&["a|2|8|7"]),
+        source(&["a|2|8|7"]),
+        sql("UPDATE sales SET \"Amount\" = 9, \"G\" = 'Z' WHERE id = 2").succeeds(),
+        rollup(&["a|2|8|7"]),
+        sql("DELETE FROM sales WHERE id = 1").succeeds(),
+        rollup(&["a|1|7|7"]),
+        source(&["a|1|7|7"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2750. `SUM` of BIGINT is NUMERIC in PostgreSQL, and of the smaller
+/// integers BIGINT.
+#[test]
+fn should_type_a_rollup_sum_as_its_table_does_after_a_type_change() {
+    // Arrange
+    let answers = |data_type: &str, oid: i32| {
+        let mut database = Database::with(&[
+            "CREATE TABLE sales (id INT PRIMARY KEY, at TIMESTAMP, g TEXT, amount INT)",
+            "INSERT INTO sales VALUES (1, '2026-01-01', 'a', 5)",
+            "CREATE ROLLUP daily ON sales USING time_bucket('1 day', at) GROUP BY g \
+             AGGREGATES SUM(amount) AS total",
+            &format!("ALTER TABLE sales ALTER COLUMN amount TYPE {data_type}"),
+        ]);
+        let table = || {
+            sql("SELECT SUM(amount) AS total FROM sales GROUP BY time_bucket('1 day', at), g")
+                .types(&[oid])
+                .returns(&["5"])
+        };
+        let (table, refreshed_table) = (table(), table());
+        let refreshed_rollup = sql("SELECT total FROM __cassie_rollup_daily")
+            .types(&[oid])
+            .returns(&["5"]);
+        database.differences(&[
+            table,
+            sql("REFRESH ROLLUP daily").succeeds(),
+            refreshed_table,
+            refreshed_rollup,
+        ])
+    };
+
+    // Act
+    let differences = [("SMALLINT", 20), ("BIGINT", 1700)]
+        .map(|(data_type, oid)| answers(data_type, oid))
+        .concat();
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

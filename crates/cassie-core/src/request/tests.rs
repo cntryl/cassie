@@ -822,7 +822,7 @@ fn should_keep_the_tracker_alive_through_an_empty_sibling() {
 }
 
 #[test]
-fn should_limit_optional_room_by_the_request_and_its_shared_pool() {
+fn should_limit_optional_room_by_the_shared_pool() {
     // Arrange
     let pool = RequestMemory::new(1_600);
     let request = RequestMemory::with_shared_budget(16_000, &pool);

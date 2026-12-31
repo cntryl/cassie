@@ -288,8 +288,14 @@ pub(super) fn unify_case_results(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<
             ))
         )
     });
-    // An integer branch beside a `numeric` one yields `numeric` values.
-    let numeric = has_numeric && has_integer && !has_float;
+    let has_real = common == DataType::Extended(crate::types::extended::ExtendedType::Real);
+    // An integer branch beside a `numeric` or `real` one yields such values.
+    let numeric = (has_numeric || has_real) && has_integer && !has_float;
+    let exact = if has_real {
+        common.clone()
+    } else {
+        DataType::Extended(crate::types::extended::ExtendedType::Numeric(None))
+    };
     if !(numeric || has_float && has_integer) {
         if common == DataType::Null
             || !results().any(|result| result_type(result) == Some(DataType::Null))
@@ -320,7 +326,7 @@ pub(super) fn unify_case_results(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<
         } else if numeric {
             Expr::Cast {
                 expr: Box::new(result.clone()),
-                data_type: DataType::Extended(crate::types::extended::ExtendedType::Numeric(None)),
+                data_type: exact.clone(),
                 source_type: None,
                 identity: crate::sql::ast::CastIdentity::Scalar,
             }

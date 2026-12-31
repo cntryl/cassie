@@ -195,7 +195,7 @@ pub fn coerce_function<A>(
     if result == DataType::Null {
         return;
     }
-    if let DataType::Extended(ExtendedType::Numeric(_)) = &result {
+    if let DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real) = &result {
         coerce_integer_arguments(function, &types, &result);
     }
     for (argument, data_type) in function.args.iter_mut().zip(types) {
@@ -251,7 +251,7 @@ pub fn coerce_coalesce<A>(
     if result == DataType::Float {
         function.args.push(float_carrier(Expr::Null));
     }
-    if let DataType::Extended(ExtendedType::Numeric(_)) = &result {
+    if let DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real) = &result {
         coerce_integer_arguments(function, &types, &result);
     }
     if result != DataType::Null {

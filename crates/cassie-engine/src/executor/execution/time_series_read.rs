@@ -60,6 +60,16 @@ pub(super) fn try_execute_time_series_read(
     let scan_fields = scan_fields_with_index_fields(&spec.scan_fields, &index);
 
     let schema = cassie.catalog.get_schema(&spec.collection);
+    if plan
+        .filter
+        .as_ref()
+        .is_some_and(|filter| equates_invalid_text(filter, params, schema.as_ref()))
+    {
+        cassie
+            .runtime
+            .record_time_series_fallback("invalid-parameter");
+        return Ok(None);
+    }
     let range = time_series_range(
         plan.filter.as_ref(),
         &timestamp_field,
@@ -689,11 +699,42 @@ fn partition_literal(expr: &Expr, params: &[Value], column: Option<&DataType>) -
         Expr::Null => Some("null".to_string()),
         Expr::Param(index) => match params.get(*index)? {
             Value::Typed(value) if !shares_spelling(value, column?) => None,
-            // The filter reports text that is not a value of the column.
-            Value::String(text) if !is_temporal_value(text, column) => None,
             value => value_text(value),
         },
         _ => None,
+    }
+}
+
+/// Whether the filter compares a column with a text parameter that is no value
+/// of it. The filter reports that for the rows it sees, so the index must not
+/// leave any of them out.
+fn equates_invalid_text(
+    filter: &Expr,
+    params: &[Value],
+    schema: Option<&CollectionSchema>,
+) -> bool {
+    match filter {
+        Expr::Binary {
+            left,
+            op: BinaryOp::And,
+            right,
+        } => {
+            equates_invalid_text(left, params, schema)
+                || equates_invalid_text(right, params, schema)
+        }
+        Expr::Binary {
+            left,
+            op: BinaryOp::Eq,
+            right,
+        } => match (left.as_ref(), right.as_ref()) {
+            (Expr::Column(column), Expr::Param(index))
+            | (Expr::Param(index), Expr::Column(column)) => {
+                matches!(params.get(*index), Some(Value::String(text))
+                    if !is_temporal_value(text, partition_column_type(column, schema)))
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 

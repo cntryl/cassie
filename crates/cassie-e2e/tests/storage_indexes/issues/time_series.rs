@@ -319,6 +319,33 @@ fn should_read_the_partition_of_a_parameter_declared_with_another_type() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2752. The error does not depend on the rows in the range of the query.
+#[test]
+fn should_report_invalid_text_of_a_partition_column_when_no_row_is_in_range() {
+    // Arrange
+    const NAME: i32 = 19;
+    let columns = [
+        ("DATE", "2026-01-02", "10:00"),
+        ("TIME", "10:00:00", "2026-01-02"),
+        ("TIMESTAMP", "2026-01-02 00:00:00", "10:00"),
+    ];
+    let query = "SELECT v FROM s WHERE k = $1 AND ts >= '2030-01-01' ORDER BY v";
+
+    // Act
+    let differences = columns
+        .map(|(data_type, valid, invalid)| {
+            let script = [
+                sql(query).declare(&[NAME]).bind(&[valid]).returns(&[]),
+                sql(query).declare(&[NAME]).bind(&[invalid]).fails("22007"),
+            ];
+            partition_differences(data_type, &format!("(1, '{valid}', '2026-01-01')"), &script)
+        })
+        .concat();
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2752. The text of a NAME parameter that is not a value of the
 /// partition column is an error, as it is without the index.
 #[test]

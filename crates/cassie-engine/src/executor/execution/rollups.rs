@@ -371,8 +371,16 @@ pub(super) fn try_execute_rollup_query(
         return Ok(None);
     }
 
+    let Some(schema) = cassie.midge.collection_schema(source) else {
+        return Ok(None);
+    };
+    if !stores_current_types(&rollup, &schema, user_functions) {
+        cassie.runtime.record_rollup_fallback("aggregate-type");
+        return Ok(None);
+    }
+
     let mut batches = scan::scan(cassie, None, &rollup.output_collection, controls)?;
-    show_bigint_sums(cassie, &rollup, user_functions, &mut batches);
+    show_bigint_sums(&rollup, &schema, user_functions, &mut batches);
     if !plan.order.is_empty() {
         let order = output_order::rollup_output_order(&rollup, plan);
         let eval = sort::EvalInput {
@@ -403,24 +411,35 @@ pub(super) fn try_execute_rollup_query(
     Ok(Some(rows))
 }
 
+/// Whether the rollup stores each aggregate as the type that it has now. An
+/// earlier version stored those of a domain as floats, which lose digits.
+fn stores_current_types(
+    rollup: &RollupMeta,
+    schema: &Schema,
+    user_functions: &HashMap<String, FunctionMeta>,
+) -> bool {
+    rollup.aggregates.iter().all(|aggregate| {
+        matching::stored_aggregate(aggregate).is_some_and(|function| {
+            aggregate_data_type(schema, &function, user_functions) == aggregate.data_type
+        })
+    })
+}
+
 /// A `SUM` of BIGINT is NUMERIC, and the rollup stores it as one. The aggregate
 /// itself answers with an integer while the sum fits one.
 fn show_bigint_sums(
-    cassie: &Cassie,
     rollup: &RollupMeta,
+    schema: &Schema,
     user_functions: &HashMap<String, FunctionMeta>,
     batches: &mut [Batch],
 ) {
-    let Some(schema) = cassie.midge.collection_schema(&rollup.source_collection) else {
-        return;
-    };
     let sums = rollup.aggregates.iter().filter(|aggregate| {
         aggregate.function == "sum"
             && matching::stored_aggregate(aggregate).is_some_and(|function| {
                 let argument = function.args.first();
                 argument.is_some_and(|argument| {
-                    crate::sql::binder::infer_expr_type(argument, &schema, user_functions, &[])
-                        == Some(DataType::BigInt)
+                    crate::sql::binder::infer_expr_type(argument, schema, user_functions, &[])
+                        .is_some_and(|data_type| *data_type.flattened() == DataType::BigInt)
                 })
             })
     });

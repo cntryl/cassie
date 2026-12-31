@@ -1,4 +1,4 @@
-use tokio::io::AsyncWrite;
+use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use super::super::response_write::write_terminal;
 use super::super::result_frames::PortalFrameOwner;
@@ -10,6 +10,10 @@ use super::{
 };
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
+
+#[cfg(test)]
+#[path = "portal_state/buffering_tests.rs"]
+mod buffering_tests;
 
 #[cfg(test)]
 #[path = "portal_state/ownership_tests.rs"]
@@ -216,6 +220,7 @@ pub(super) async fn write_materialized_result(
             result_formats: &portal.result_formats,
             row_description_already_sent: row_description_sent,
             remains_suspended: suspend_frame,
+            flush_rows: max_rows != 0 || rows_emitted != 0,
         },
         &mut frames,
         cancellation.as_ref(),
@@ -336,6 +341,7 @@ pub(super) async fn write_suspended_result(
                 result_formats: &portal.result_formats,
                 row_description_already_sent: suspended.row_description_sent,
                 remains_suspended: suspend_frame,
+                flush_rows: true,
             },
             &mut frames,
             cancellation.as_ref(),
@@ -492,6 +498,7 @@ pub(super) async fn write_streaming_result(
             result_formats: &portal.result_formats,
             row_description_already_sent: row_description_sent,
             remains_suspended: suspend_frame,
+            flush_rows: true,
         },
         cancellation.as_ref(),
     )
@@ -557,6 +564,8 @@ struct PortalPageFrames<'a> {
     result_formats: &'a [i16],
     row_description_already_sent: bool,
     remains_suspended: bool,
+    /// Keep row-level delivery on positive, resumed and streaming pages.
+    flush_rows: bool,
 }
 
 async fn write_portal_page_frames(
@@ -564,33 +573,11 @@ async fn write_portal_page_frames(
     page: PortalPageFrames<'_>,
     cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
 ) -> Result<bool, ExtendedQueryError> {
-    let PortalPageFrames {
-        result,
-        row_offset,
-        rows,
-        result_formats,
-        row_description_already_sent,
-        remains_suspended,
-    } = page;
-    let columns = result.columns();
-    ensure_row_widths(rows, columns)
+    ensure_row_widths(page.rows, page.result.columns())
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-    let mut frames = QueryResultFrames::try_new(result, rows, result_formats)
+    let mut frames = QueryResultFrames::try_new(page.result, page.rows, page.result_formats)
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    write_prepared_portal_page_frames(
-        write_half,
-        PortalPageFrames {
-            result,
-            row_offset,
-            rows,
-            result_formats,
-            row_description_already_sent,
-            remains_suspended,
-        },
-        &mut frames,
-        cancellation,
-    )
-    .await
+    write_prepared_portal_page_frames(write_half, page, &mut frames, cancellation).await
 }
 
 async fn write_prepared_portal_page_frames(
@@ -606,6 +593,7 @@ async fn write_prepared_portal_page_frames(
         result_formats,
         row_description_already_sent,
         remains_suspended,
+        flush_rows,
     } = page;
     let columns = result.columns();
     // `Execute` never sends `RowDescription`; only Describe (or a simple
@@ -616,7 +604,23 @@ async fn write_prepared_portal_page_frames(
         frames
             .row(row_offset + index, row, columns, result_formats)
             .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-        write_frame(write_half, frames.bytes()).await?;
+        if flush_rows {
+            write_frame(write_half, frames.bytes()).await?;
+        } else {
+            // Fresh, unlimited materialized results coalesce DataRows in
+            // the existing connection write buffer.
+            write_half
+                .write_all(frames.bytes())
+                .await
+                .map_err(|error| ExtendedQueryError::write_failed(&error))?;
+        }
+    }
+    if !flush_rows && !rows.is_empty() {
+        // Keep DataRow transport errors in Execute before acknowledging it.
+        write_half
+            .flush()
+            .await
+            .map_err(|error| ExtendedQueryError::write_failed(&error))?;
     }
     check_cancellation(cancellation)?;
     frames

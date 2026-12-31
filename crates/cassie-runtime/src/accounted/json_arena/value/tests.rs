@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{parse_value, ValueParseError};
+use super::{parse_value, parse_value_in_reserved_memory, ValueParseError};
 use crate::controls::ExecutionSettings;
 use crate::controls::QueryCancellationHandle;
 use crate::controls::QueryExecutionControls;
@@ -243,4 +243,85 @@ fn should_bound_clock_reads_given_many_short_numbers_and_strings() {
     );
     drop(parsed);
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2098. A small document takes the direct parser. It must answer as the
+/// arena does, for values, number spellings, duplicate keys and refusals.
+#[test]
+fn should_parse_small_documents_as_the_arena_does() {
+    // Arrange
+    let documents = [
+        r#"{"row": 1, "name": "a\nb", "list": [1.50, null, true, {}]}"#,
+        r#"{"a": 1, "b": 2, "a": {"c": [3]}}"#,
+        r"[1E5, 1e-05, -0, -0.0, 1.2300e+5, 0.10, 123456789012345678901234567890, 1e400]",
+        r#"{"$serde_json::private::Number": "x"}"#,
+        r#"{"\u0024serde_json::private::RawValue": "[1,]"}"#,
+        r#""\ud83d\ude00 \/ \b\f\r\t""#,
+        " \t\r\n [ ] \n",
+        "\"\u{e9}\u{1f600}\"",
+        "null",
+        "",
+        " ",
+        "[1,]",
+        "{\"a\" 1}",
+        "{\"a\": 1} x",
+        "01",
+        "+1",
+        "1.",
+        ".5",
+        "1e",
+        "-",
+        "NaN",
+        "nul",
+        "\"a",
+        "\"a\u{1}\"",
+        r#""\ud800""#,
+        r#""\x""#,
+        "\u{feff}1",
+        "{1: 2}",
+    ];
+    let nested = [100, 127, 128, 129, 400]
+        .map(|depth| format!("{}{}", "[".repeat(depth), "]".repeat(depth)));
+    let invalid_utf8: [&[u8]; 3] = [b"\"\xff\"", b"\"\xed\xa0\x80\"", b"\xff"];
+    let inputs = documents
+        .iter()
+        .map(|text| text.as_bytes())
+        .chain(nested.iter().map(String::as_bytes))
+        .chain(invalid_utf8);
+
+    // Act
+    let differences = inputs
+        .filter_map(|input| {
+            let controls = controls();
+            let answer = |parsed: Result<serde_json::Value, ValueParseError>| match parsed {
+                Ok(value) => format!("{value:?}"),
+                Err(error) => format!("{error:?}"),
+            };
+            let direct = answer(parse_value(input, &controls).map(|value| value.into_parts().0));
+            let arena = answer(parse_value_in_reserved_memory(input, &controls));
+            (direct != arena || controls.current_query_memory_bytes() != 0)
+                .then(|| format!("{input:?}: {direct} against {arena}"))
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(differences, Vec::<String>::new());
+}
+
+/// Refs #2098. The one lease of a small document covers its value and the
+/// scratch space of the parser, and only the value stays charged.
+#[test]
+fn should_keep_only_the_value_of_a_small_document_charged() {
+    // Arrange
+    let controls = controls();
+    let input = br#"{"row": 1, "name": "a\nb"}"#;
+    let retained = super::super::super::json::decoded_text_bytes(input).expect("bound");
+
+    // Act
+    let parsed = parse_value(input, &controls).expect("ordinary JSON parse");
+
+    // Assert
+    assert_eq!(parsed.accounted_bytes(), retained);
+    assert_eq!(controls.current_query_memory_bytes(), retained);
+    assert_eq!(controls.peak_query_memory_bytes(), retained + input.len());
 }

@@ -11,6 +11,10 @@ use super::sources::SourceStack;
 #[path = "value/tests.rs"]
 mod tests;
 
+/// The longest document that is parsed without a check for interruption.
+const SMALL_DOCUMENT_BYTES: usize = 1024;
+const RESERVED_KEY_PREFIX: &[u8] = b"$serde_json";
+
 #[doc(hidden)]
 #[derive(Debug)]
 pub enum ValueParseError {
@@ -28,11 +32,45 @@ pub fn parse_value(
         .map_err(ValueParseError::Controlled)?;
     let retained_bytes =
         super::super::json::decoded_text_bytes(input).map_err(ValueParseError::Controlled)?;
+    if let Some(parsed) = parse_small(input, retained_bytes, controls) {
+        return Ok(parsed);
+    }
     let reservation = controls
         .reserve_query_memory(retained_bytes)
         .map_err(ValueParseError::Controlled)?;
     let value = parse_value_in_reserved_memory(input, controls)?;
     Ok(Accounted::from_admitted(value, reservation))
+}
+
+/// Parses a small document under one lease. The arena charges each of its
+/// buffers, which costs more than the parse of a document this size.
+///
+/// `None` leaves the document to the arena: it is large, invalid or deeply
+/// nested, the lease was refused, or it may hold a key that `serde_json`
+/// reserves for its own carriers.
+fn parse_small(
+    input: &[u8],
+    retained_bytes: usize,
+    controls: &QueryExecutionControls,
+) -> Option<Accounted<serde_json::Value>> {
+    if input.len() > SMALL_DOCUMENT_BYTES || may_hold_reserved_key(input) {
+        return None;
+    }
+    // The parser unescapes into one buffer, which the input bounds.
+    let mut reservation = controls
+        .reserve_query_memory(retained_bytes.checked_add(input.len())?)
+        .ok()?;
+    let value = serde_json::from_slice(input).ok()?;
+    reservation.shrink_to(retained_bytes);
+    Some(Accounted::from_admitted(value, reservation))
+}
+
+fn may_hold_reserved_key(input: &[u8]) -> bool {
+    // An escape of a code point can spell any part of the key.
+    input.windows(2).any(|pair| pair == br"\u")
+        || input
+            .windows(RESERVED_KEY_PREFIX.len())
+            .any(|part| part == RESERVED_KEY_PREFIX)
 }
 
 #[doc(hidden)]

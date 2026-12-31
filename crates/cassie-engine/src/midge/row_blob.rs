@@ -49,7 +49,7 @@ pub(crate) fn decode_engine_json(bytes: &[u8]) -> Result<serde_json::Value, Cass
         bytes,
         controls.as_ref(),
     ) {
-        Ok(parsed) => Ok(parsed.get().clone()),
+        Ok(parsed) => Ok(parsed.into_parts().0),
         Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
             Err(error)
         }

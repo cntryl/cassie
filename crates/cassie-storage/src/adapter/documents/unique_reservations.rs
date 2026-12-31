@@ -1,8 +1,8 @@
 use super::super::scalar_indexes::{scalar_expression_evaluator, unique_index_violation};
 use super::super::{IndexMeta, StorageValueHooks};
 use super::{
-    key_encoding, prepare, CassieError, DocumentWriteBatchContext, FieldConstraint, Midge,
-    PreparedWrite, RowSchema,
+    key_encoding, prepare, CassieError, DocumentWriteBatchContext, ExistingRows, FieldConstraint,
+    Midge, PreparedWrite, RowSchema,
 };
 use cassie_core::catalog::declarations::UniqueNullPolicy;
 
@@ -31,10 +31,10 @@ impl Midge {
             return Ok(());
         }
 
-        for write in prepared {
-            let existing = Self::existing_document_state_for_prepared_write(
-                tx, collection, context, write.id,
-            )?;
+        let mut existing_rows = ExistingRows::new();
+        for (row, write) in prepared.iter().enumerate() {
+            let rest = &prepared[row + 1..];
+            let existing = existing_rows.next(tx, collection, context, write.id, rest)?;
             if existing.payload.is_none() {
                 continue;
             }

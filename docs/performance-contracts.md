@@ -702,6 +702,10 @@ A `SELECT` that reads the rows of a scalar index range, and an indexed single-ta
 
 Rows that the transaction changed come from its staged changes. Rows of a column table, and rows read while a retained snapshot hides truncated rows, still take one storage read each. So do the rows of vector searches, ordered first-row reads and referential actions, the rows a joined write reads one by one, and the second read of each row that an `UPDATE` or `DELETE` changes.
 
+### Rows that a write replaces
+
+A write batch looks up the stored row of each write before it changes that row, and a table with a unique value looks them up twice. After the first stored row was found, these lookups read several rows per storage call, with the same limits as rows read by id above. A call never covers two writes to the same row, so the second write sees what the first one left. Column tables, and rows until the first stored one is found, take one lookup each.
+
 ### Index reads inside a transaction
 
 A transaction that has changed a table still reads it through its scalar indexes. The scan merges the stored entries with the entries that the staged rows would have, in key order, and leaves out the stored entries of rows that the transaction changed or deleted. This serves `SELECT`, `UPDATE` and `DELETE` alike, so the cost of a read by key does not grow with the table. The merged entries are charged to query memory. Column-store tables, joins and aggregates over a changed table still read the table's rows.

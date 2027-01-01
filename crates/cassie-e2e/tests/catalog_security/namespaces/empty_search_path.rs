@@ -525,3 +525,30 @@ fn should_drop_only_the_views_that_read_a_view_of_the_domain() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2790.
+#[test]
+fn should_refuse_only_a_view_that_would_read_itself() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE TABLE s1.v AS SELECT 1 AS a",
+        "CREATE TABLE public.base AS SELECT 2 AS a",
+        "CREATE VIEW public.v AS SELECT a FROM public.base",
+        "SET search_path TO s1, public",
+        "CREATE VIEW public.w AS SELECT a FROM v",
+        "SET search_path TO public",
+    ]);
+    let script = [
+        sql("CREATE OR REPLACE VIEW public.v AS SELECT a FROM public.w").succeeds(),
+        sql("SELECT a FROM public.v").returns(&["1"]),
+        sql("CREATE OR REPLACE VIEW public.w AS SELECT a FROM public.v").fails("42P17"),
+        sql("SELECT a FROM public.w").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -51,6 +51,8 @@ pub(super) use hash_stage::{HashStageTransaction, ProjectionPut};
 mod copy_snapshot;
 #[path = "transactions/ddl_directories.rs"]
 mod ddl_directories;
+#[path = "transactions/refreshed_views.rs"]
+mod refreshed_views;
 pub use copy_snapshot::{CheckpointStorageSnapshot, CopyStorageSnapshot, StagedCheckpointChange};
 
 #[path = "transactions/index_cleanup_guard.rs"]

@@ -946,8 +946,9 @@ impl Cassie {
 }
 
 /// Whether an untracked statement stages definitions, and rows only of the
-/// tables it defines. `TRUNCATE` and the refresh commands instead replace data
-/// that a concurrent write also maintains.
+/// tables it defines. `TRUNCATE` and the refresh of a projection instead
+/// replace data that a concurrent write also maintains. A materialized view
+/// shows its query as of the refresh, whatever is written later.
 fn changes_only_definitions(statement: &QueryStatement) -> bool {
     matches!(
         statement,
@@ -956,6 +957,7 @@ fn changes_only_definitions(statement: &QueryStatement) -> bool {
             | QueryStatement::AlterIndex(_)
             | QueryStatement::AlterSchema(_)
             | QueryStatement::Type(_)
+            | QueryStatement::RefreshMaterializedView(_)
     )
 }
 

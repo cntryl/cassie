@@ -557,6 +557,8 @@ mod text_clock_defaults;
 mod text_conversion;
 #[path = "sql_queries/types/temporal/time_with_interval.rs"]
 mod time_with_interval;
+#[path = "tpch/mod.rs"]
+mod tpch;
 #[path = "sql_queries/casts/cast_promotion_evidence.rs"]
 mod type_cast_promotion_evidence;
 #[path = "executor/relational/typed_alias_bound_integration.rs"]

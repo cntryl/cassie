@@ -232,6 +232,8 @@ mod search_path_resolution;
 mod sequence_state_privileges;
 #[path = "catalog_security/sessions/session_settings.rs"]
 mod session_settings;
+#[path = "catalog_security/namespaces/stored_type_names.rs"]
+mod stored_type_names;
 #[path = "catalog_security/catalogs/types/catalog_discovery/metadata.rs"]
 mod type_catalog_discovery;
 #[path = "catalog_security/namespaces/udf_database_scope.rs"]

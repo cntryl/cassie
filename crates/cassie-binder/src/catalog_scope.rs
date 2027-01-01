@@ -103,11 +103,30 @@ pub fn parse_statement_watching_domains(
     sql: &str,
     watch: impl FnOnce(DomainResolver) -> DomainResolver,
 ) -> Result<ParsedStatement, SqlError> {
+    let domains = watch(domain_resolver(catalog, context.lookup_scope()));
+    with_types(catalog, context, domains, || parse_statement(sql))
+}
+
+/// Runs `parse` with the types of `catalog` that `context` finds in scope.
+pub fn with_catalog_types<T>(
+    catalog: &Catalog,
+    context: &BindingContext,
+    parse: impl FnOnce() -> T,
+) -> T {
+    let domains = domain_resolver(catalog, context.lookup_scope());
+    with_types(catalog, context, domains, parse)
+}
+
+fn with_types<T>(
+    catalog: &Catalog,
+    context: &BindingContext,
+    domains: DomainResolver,
+    parse: impl FnOnce() -> T,
+) -> T {
     let context = context.lookup_scope();
-    let domains = watch(domain_resolver(catalog, context));
     let types = type_resolver(catalog, context);
     let enums = enum_resolver(catalog, context);
     with_enum_scope(enums, || {
-        with_domain_scope(domains, || with_type_scope(types, || parse_statement(sql)))
+        with_domain_scope(domains, || with_type_scope(types, parse))
     })
 }

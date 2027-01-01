@@ -113,7 +113,9 @@ fn typed_literal(
         return Ok(None);
     };
     let column = data_type.flattened();
-    if !assignable(&written, column) {
+    // Every cast to an enum is explicit, also from another enum or a string.
+    let other_enum = matches!(column, DataType::Enum(_)) && written != *column;
+    if other_enum || !assignable(&written, column) {
         return Err(crate::sql::binder::unknown_coercion::assignment_type_error(
             column, &written,
         ));

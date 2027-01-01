@@ -1,5 +1,6 @@
 //! Selected SQL materialized-view rename lifecycle.
 use crate::support_sql_fixture::sql_fixture;
+use crate::support_sql_script::{sql, Database};
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
@@ -454,4 +455,30 @@ fn should_refresh_original_sources_after_repeated_quoted_materialized_renames() 
         vec![vec![Value::Int64(7)], vec![Value::Int64(13)]]
     );
     assert!(fixture.execute("SELECT value FROM \"After Name\"").is_err());
+}
+
+/// Refs #2789.
+#[test]
+fn should_rename_a_materialized_view_beside_routines_with_parameters() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE numbers (a INT)",
+        "INSERT INTO numbers VALUES (1)",
+        "CREATE MATERIALIZED VIEW old_rows AS SELECT a FROM numbers",
+        "CREATE FUNCTION plus(x INT) RETURNS INT LANGUAGE sql AS 'SELECT x + 1'",
+        "CREATE PROCEDURE step(x INT) LANGUAGE sql AS 'SELECT x + 1'",
+        "CREATE MATERIALIZED VIEW read_rows AS SELECT a FROM numbers",
+        "CREATE PROCEDURE reads(x INT) LANGUAGE sql AS 'SELECT a FROM read_rows WHERE a = x'",
+    ]);
+    let script = [
+        sql("ALTER MATERIALIZED VIEW old_rows RENAME TO new_rows").succeeds(),
+        sql("SELECT a, plus(a) FROM new_rows").returns(&["1|2"]),
+        sql("ALTER MATERIALIZED VIEW read_rows RENAME TO moved_rows").fails("2BP01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
 }

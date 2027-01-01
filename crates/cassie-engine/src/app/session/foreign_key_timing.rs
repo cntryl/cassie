@@ -335,7 +335,7 @@ impl Cassie {
         let mut found = Vec::new();
         for table in self.catalog.list_collections_canonical() {
             if !relation_belongs_to_database(&table.name, database)
-                || !relation_schema_name(&table.name).eq_ignore_ascii_case(schema)
+                || relation_schema_name(&table.name) != schema
             {
                 continue;
             }

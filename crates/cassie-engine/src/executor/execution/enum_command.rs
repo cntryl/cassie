@@ -292,7 +292,7 @@ fn set_schema(
             format!("schema \"{schema}\" does not exist"),
         ));
     }
-    if schema.eq_ignore_ascii_case(&current.schema_name()) {
+    if *schema == current.schema_name() {
         return Ok(());
     }
     let canonical = canonical_relation_name(scope.database, schema, &current.local_name());

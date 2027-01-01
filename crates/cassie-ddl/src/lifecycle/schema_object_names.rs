@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 
 use cassie_core::catalog::scope::{
-    canonical_relation_name, local_name, name_matches, parse_name, schema_database_name,
-    ParsedName, DEFAULT_SCHEMA,
+    canonical_relation_name, local_name, parse_name, schema_database_name, ParsedName,
+    DEFAULT_SCHEMA,
 };
 
 /// Whether the stored relation `name` belongs to `schema`.
@@ -22,7 +22,8 @@ pub fn object_in_schema(name: &str, schema: &str) -> bool {
         Ok(ParsedName::Unqualified(_)) => (None, DEFAULT_SCHEMA.to_owned()),
         Err(_) => return false,
     };
-    if !name_matches(&local_name(schema), &object_schema) {
+    // `s1` and `"S1"` are two schemas; stored names have their exact case.
+    if local_name(schema) != object_schema {
         return false;
     }
 

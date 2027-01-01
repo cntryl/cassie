@@ -742,12 +742,8 @@ fn rename_schema_materialized_projections(
                 materialized.query.clone(),
                 materialized.output_schema.clone(),
             );
-            let next_query = rewrite_schema_qualified_sql(
-                cassie,
-                &stored,
-                &current_local,
-                &next_local,
-            );
+            let next_query =
+                rewrite_schema_qualified_sql(cassie, &stored, &current_local, &next_local);
             changed |= materialized.query != next_query;
             materialized.query = next_query;
             for schema in &mut materialized.definition_search_path {

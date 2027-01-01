@@ -132,3 +132,65 @@ fn should_rename_what_a_view_with_casts_uses_in_another_database() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2791.
+#[test]
+fn should_leave_the_objects_of_a_schema_whose_name_differs_in_case() {
+    // Arrange
+    let unharmed = [
+        sql("SELECT a FROM \"S1\".t").returns(&["1"]),
+        sql("SELECT a FROM \"S1\".v").returns(&["1"]),
+        sql("SELECT a FROM \"S1\".m").returns(&["1"]),
+        sql("SET search_path TO \"S1\"").succeeds(),
+        sql("SELECT f()").returns(&["5"]),
+        sql("SET search_path TO public").succeeds(),
+        sql("SELECT 'x'::\"S1\".e, ROW(1)::\"S1\".c").returns(&["x|(1)"]),
+        sql("SELECT 1::\"S1\".d").fails("23514"),
+        sql("CALL \"S1\".p()").succeeds(),
+        sql("SELECT currval('\"S1\".q')").returns(&["1"]),
+        sql("INSERT INTO \"S1\".t VALUES (1)").fails("23505"),
+    ];
+    let changes: [&[&str]; 5] = [
+        &["DROP SCHEMA s1 CASCADE"],
+        &["DROP TABLE s1.t", "DROP SCHEMA s1"],
+        &["ALTER SCHEMA s1 RENAME TO s2"],
+        &["ALTER SCHEMA s1 RENAME TO s2", "DROP SCHEMA s2 CASCADE"],
+        &[
+            "CREATE SCHEMA s3",
+            "ALTER TABLE s1.t SET SCHEMA s3",
+            "DROP SCHEMA s1",
+        ],
+    ];
+    let mut harmed = Vec::new();
+
+    // Act
+    for change in changes {
+        let mut database = Database::with(&[
+            "CREATE SCHEMA s1",
+            "CREATE SCHEMA \"S1\"",
+            "CREATE TABLE s1.t (a INT)",
+            "CREATE TABLE \"S1\".t (a INT PRIMARY KEY)",
+            "INSERT INTO \"S1\".t VALUES (1)",
+            "CREATE VIEW \"S1\".v AS SELECT a FROM \"S1\".t",
+            "CREATE MATERIALIZED VIEW \"S1\".m AS SELECT a FROM \"S1\".t",
+            "CREATE FUNCTION \"S1\".f() RETURNS INT LANGUAGE SQL AS 'SELECT 5'",
+            "CREATE PROCEDURE \"S1\".p() LANGUAGE SQL AS 'SELECT 1'",
+            "CREATE TYPE \"S1\".e AS ENUM ('x')",
+            "CREATE TYPE \"S1\".c AS (n INT)",
+            "CREATE DOMAIN \"S1\".d AS INT CHECK (VALUE > 3)",
+            "CREATE SEQUENCE \"S1\".q",
+            "SELECT nextval('\"S1\".q')",
+        ]);
+        let script = change
+            .iter()
+            .map(|text| sql(text).succeeds())
+            .collect::<Vec<_>>();
+        let found = database.differences(&script) + &database.differences(&unharmed);
+        if !found.is_empty() {
+            harmed.push(format!("{change:?}: {found}"));
+        }
+    }
+
+    // Assert
+    assert!(harmed.is_empty(), "{}", harmed.join("\n"));
+}

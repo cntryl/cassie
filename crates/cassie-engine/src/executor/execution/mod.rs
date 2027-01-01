@@ -188,6 +188,7 @@ mod rollups;
 mod routine_drop;
 pub(super) mod schema_command;
 mod schema_creation;
+pub(crate) mod schema_row_reads;
 mod schema_sql_rewrite;
 mod sequence_command;
 mod sequence_default_dependents;

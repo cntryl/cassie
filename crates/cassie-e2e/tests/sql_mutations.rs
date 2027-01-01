@@ -81,6 +81,8 @@ mod ddl_beside_writes;
 mod declared_columns;
 #[path = "sql_mutations/dml/declared_star_assignments.rs"]
 mod declared_star_assignments;
+#[path = "sql_mutations/transactions/definitions_beside_writes.rs"]
+mod definitions_beside_writes;
 #[path = "sql_mutations/atomicity/dml_statement_atomicity.rs"]
 mod dml_statement_atomicity;
 #[path = "sql_mutations/sequences/drop_column_owned_sequence.rs"]

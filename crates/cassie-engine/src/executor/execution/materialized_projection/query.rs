@@ -353,6 +353,20 @@ pub(super) fn projection_binding_context(
     }
 }
 
+/// Refuses to compute the rows of a definition of an earlier version whose
+/// column alias lists read other columns now.
+pub(in crate::executor::execution) fn refuse_older_definition(
+    cassie: &Cassie,
+    metadata: &catalog::ProjectionMeta,
+) -> Result<(), QueryError> {
+    let Some(definition) = &metadata.materialized else {
+        return Ok(());
+    };
+    let context = projection_binding_context(cassie, None, Some(&metadata.collection));
+    crate::sql::binder::check_projection(definition, &cassie.catalog, &context)
+        .map_err(QueryError::Cassie)
+}
+
 pub(super) fn reject_unsupported_sources(
     cassie: &Cassie,
     sources: &[String],

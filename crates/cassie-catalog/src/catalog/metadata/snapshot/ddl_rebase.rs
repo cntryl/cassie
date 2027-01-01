@@ -46,14 +46,16 @@ impl Catalog {
         )
     }
 
-    /// Whether everything committed since `base` is row writes of tables the
-    /// staged change does not depend on. Such writes alter no definition that
+    /// Whether everything committed since `base` is new statistics or, for a
+    /// `row_independent` change, row writes of tables it does not depend on.
+    /// Such writes alter no definition that
     /// the change could have read, so it needs no tracked dependencies.
     pub fn can_rebase_over_row_writes(
         &self,
         base: &Self,
         staged: &Self,
         owner: &DatabaseMeta,
+        row_independent: bool,
         controls: &QueryExecutionControls,
     ) -> Result<bool, CassieError> {
         capture::can_rebase_over_row_writes(
@@ -61,6 +63,7 @@ impl Catalog {
             &base.state,
             &staged.state,
             owner,
+            row_independent,
             &super::SnapshotCaptureControls(controls),
         )
     }

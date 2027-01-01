@@ -286,6 +286,12 @@ pub(super) fn alter_table(
     using::comparable_foreign_keys(cassie, &statement.table, &statement.operation)?;
     // Without a transaction the change reaches storage before the catalog.
     // Keep a COMMIT that compares its rows with the catalog out of that gap.
+    super::schema_row_reads::record_alteration(
+        cassie,
+        session,
+        &statement.table,
+        &statement.operation,
+    )?;
     let _alteration = if session.is_some_and(CassieSession::is_transaction_active) {
         None
     } else {

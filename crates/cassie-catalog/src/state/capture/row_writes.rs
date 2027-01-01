@@ -3,10 +3,12 @@
 //! A committed write moves the cardinality and the maintenance state of its
 //! table. Neither is a definition, so a pending schema change keeps its
 //! meaning unless it depends on the rows or on the records of that table.
+//! New statistics of a table move no row, so they never conflict.
 
 use std::collections::{BTreeSet, HashMap};
 
 use cassie_core::catalog::scope::DatabaseMeta;
+use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
 use cassie_core::request::accounted::json::JSON_MAP_ENTRY_BYTES;
 use cassie_sql::catalog_declarations::ProjectionMeta;
 use cassie_sql::declarations::FieldConstraint;
@@ -19,11 +21,11 @@ use crate::snapshot::{
 };
 use crate::state::CatalogState;
 
-/// Reports whether the live catalog moved only by row writes of tables that
-/// the pending schema change does not depend on.
+/// Reports whether the live catalog moved only by new statistics, or by row
+/// writes of tables that the pending schema change does not depend on.
 ///
-/// The change must not hold data that it computed from rows, as `REINDEX`
-/// does. The commit itself checks staged rows, their foreign keys and the
+/// A change that holds data computed from rows, as that of `REINDEX`, is not
+/// `row_independent` and allows only new statistics. The commit itself checks staged rows, their foreign keys and the
 /// tables of a pending `TRUNCATE`, under the write gates it holds here.
 ///
 /// # Errors
@@ -34,6 +36,7 @@ pub fn can_rebase_over_row_writes<A, C>(
     base_state: &CatalogState<A>,
     staged_state: &CatalogState<A>,
     owner: &DatabaseMeta,
+    row_independent: bool,
     controls: &C,
 ) -> Result<bool, C::Error>
 where
@@ -43,19 +46,26 @@ where
     let (live, base, staged) = publication_guards(live_state, base_state, staged_state, controls)?;
     let mut written = WrittenTables::<C> {
         names: BTreeSet::new(),
+        refreshed_sources: false,
         memory: controls.reserve(0)?,
     };
-    Ok(
-        base.collect_row_writes(&live, &staged, owner, controls, &mut written)?
-            && base.keeps_records_of(&staged, owner, &written.names, controls)?
-            && base.keeps_types_and_projections(&staged, owner, controls)?
-            && base.keeps_references_of(&staged, owner, &written.names, controls)?
-            && staged.new_index_identities_are_free(&base, &live, &owner.name, controls)?,
-    )
+    if !base.collect_row_writes(&live, &staged, owner, controls, &mut written)? {
+        return Ok(false);
+    }
+    if written.names.is_empty() && !written.refreshed_sources {
+        return Ok(true);
+    }
+    Ok(row_independent
+        && base.keeps_records_of(&staged, owner, &written.names, controls)?
+        && base.keeps_types_and_projections(&staged, owner, &written.names, controls)?
+        && base.keeps_references_of(&staged, owner, &written.names, controls)?
+        && staged.new_index_identities_are_free(&base, &live, &owner.name, controls)?)
 }
 
 struct WrittenTables<C: SnapshotControls> {
     names: BTreeSet<String>,
+    /// Whether rows of a view that the change refreshes were written.
+    refreshed_sources: bool,
     memory: C::Reservation,
 }
 
@@ -120,7 +130,10 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             ExactMetadataEq::exact_eq,
             controls,
             |key, _| {
-                written.insert(key)?;
+                let (before, after) = (self.cardinality.get(key), live.cardinality.get(key));
+                if !is_recount(before, after) {
+                    written.insert(key)?;
+                }
                 Ok(self.collections.contains_key(key))
             },
         )? && visit_changed(
@@ -131,6 +144,7 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             controls,
             |key, _| {
                 if self.is_refresh_beside_stale_marks(live, staged, key, controls)? {
+                    written.refreshed_sources = true;
                     return Ok(true);
                 }
                 written.insert(key)?;
@@ -223,6 +237,7 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
         &self,
         staged: &Self,
         owner: &DatabaseMeta,
+        written: &BTreeSet<String>,
         controls: &C,
     ) -> Result<bool, C::Error>
     where
@@ -266,10 +281,19 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             controls,
             |key, _| {
                 let after = staged.projections.get(key);
-                Ok(
-                    after.is_none_or(|projection| projection.materialized.is_none())
-                        || is_view(self.projections.get(key)) && is_view(after),
-                )
+                Ok(after
+                    .and_then(|projection| projection.materialized.as_ref())
+                    .is_none_or(|materialized| {
+                        // The commit marks a new view stale when a source has moved
+                        // past the generation that it was built from.
+                        let knows_sources = || {
+                            materialized.source_collections.iter().all(|source| {
+                                !written.contains(source)
+                                    || after.is_some_and(|view| reads_generation_of(view, source))
+                            })
+                        };
+                        is_view(after) && (is_view(self.projections.get(key)) || knows_sources())
+                    }))
             },
         )
     }
@@ -362,6 +386,30 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
 /// of the last refresh and so needs no row written since.
 fn is_view(projection: Option<&ProjectionMeta>) -> bool {
     projection.is_some_and(ProjectionMeta::is_sql_materialized_view)
+}
+
+/// Whether the rows of the view tell which generation of `source` they show.
+fn reads_generation_of(view: &ProjectionMeta, source: &str) -> bool {
+    view.versions
+        .iter()
+        .filter(|version| Some(&version.version_id) == view.active_version.as_ref())
+        .filter_map(|version| version.source_generations.as_ref())
+        .any(|sources| sources.contains_key(source))
+}
+
+/// Whether the statistics of a table were only counted anew. A write moves the
+/// number of rows, and never makes statistics for a table that had none.
+fn is_recount(
+    before: Option<&CollectionCardinalityStats>,
+    after: Option<&CollectionCardinalityStats>,
+) -> bool {
+    after.is_some_and(|after| {
+        after.hydrated
+            && before.is_none_or(|before| {
+                before.row_count == after.row_count
+                    && before.row_count_carry == after.row_count_carry
+            })
+    })
 }
 
 fn same_entry<V, C>(

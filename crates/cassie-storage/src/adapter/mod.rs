@@ -79,7 +79,7 @@ mod transactions;
 pub use transactions::{
     AdapterMutationError, AdapterTransaction, CheckpointStorageSnapshot, CopyStorageSnapshot,
     IndexCleanupCommitGuard, IndexCleanupGateNames, PreparedSequenceCursorMetadata,
-    RetainedRowFence, StagedCheckpointChange, StorageOverlay,
+    RetainedRowFence, RowRead, StagedCheckpointChange, StorageOverlay,
 };
 
 #[doc(hidden)]

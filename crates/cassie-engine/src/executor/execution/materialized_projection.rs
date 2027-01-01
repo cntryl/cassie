@@ -1,6 +1,7 @@
 #[path = "materialized_projection/query.rs"]
 mod query;
 use cassie_maintenance::projections::identity;
+pub(super) use query::refuse_older_definition;
 use query::{
     capture_source_generations, plan_projection_query, prepare_definition,
     projection_binding_context, reject_nondeterministic_select, reject_unsupported_sources,
@@ -203,6 +204,7 @@ fn create_materialized_relation(
                 )));
             }
 
+            super::schema_row_reads::record_built_view(cassie, session, &metadata)?;
             if build_before_publish {
                 output = build_before_publication(cassie, &mut metadata, user_functions, controls)?;
             }
@@ -890,20 +892,6 @@ fn activate_built_version(metadata: &mut catalog::ProjectionMeta, version_id: &s
         }
     }
     metadata.active_version = Some(version_id.to_string());
-}
-
-/// Refuses to compute the rows of a definition of an earlier version whose
-/// column alias lists read other columns now.
-pub(super) fn refuse_older_definition(
-    cassie: &Cassie,
-    metadata: &catalog::ProjectionMeta,
-) -> Result<(), QueryError> {
-    let Some(definition) = &metadata.materialized else {
-        return Ok(());
-    };
-    let context = projection_binding_context(cassie, None, Some(&metadata.collection));
-    crate::sql::binder::check_projection(definition, &cassie.catalog, &context)
-        .map_err(QueryError::Cassie)
 }
 
 fn set_projection_building(

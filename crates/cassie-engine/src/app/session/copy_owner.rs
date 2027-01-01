@@ -145,7 +145,7 @@ impl CopyCommandOwner {
         };
         // Prove that the live changes are confined to row maintenance. The
         // command has no pending DDL, so the staged definitions equal the base.
-        current.can_rebase_over_row_writes(snapshot, snapshot, &database, controls)
+        current.can_rebase_over_row_writes(snapshot, snapshot, &database, true, controls)
     }
 
     fn bind_target_guarded(

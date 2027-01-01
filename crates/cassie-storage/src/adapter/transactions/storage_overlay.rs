@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use super::row_reads::RowRead;
 use super::sequence_owner;
 use super::{CassieError, ConflictPolicy, Midge, TransactionMode};
 use crate::adapter::error::StorageRetryKind;
@@ -36,6 +37,11 @@ pub struct StorageOverlay {
     pub(super) truncate_generations: BTreeMap<String, u64>,
     /// Storage identity of each table a pending `TRUNCATE` cleared (#2011).
     pub(super) truncated_relations: BTreeSet<u64>,
+    /// State of each table whose rows a pending schema change read (#2783).
+    pub(super) row_reads: BTreeMap<String, RowRead>,
+    /// The materialized views that this transaction built, by their creation
+    /// time, with the truncation mark from before they read their sources.
+    pub(super) built_views: BTreeMap<u64, u64>,
 }
 
 impl PartialEq for StorageOverlay {
@@ -47,6 +53,8 @@ impl PartialEq for StorageOverlay {
             && self.sequence_owners == other.sequence_owners
             && self.truncate_generations == other.truncate_generations
             && self.truncated_relations == other.truncated_relations
+            && self.row_reads == other.row_reads
+            && self.built_views == other.built_views
             && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)
                 == other.sequence_epochs.as_deref().map(|owner| &owner.epochs)
     }

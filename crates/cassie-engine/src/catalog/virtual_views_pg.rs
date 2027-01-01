@@ -900,7 +900,9 @@ pub(super) fn constraint_default_expression(
         return format_expression(rule.bound_expression.as_deref()?);
     }
     if let Some(sequence) = constraint.default_sequence.as_deref() {
-        return Some(crate::catalog::canonical_nextval_expression(sequence));
+        return Some(cassie_sql::sequence_default::displayed_nextval_expression(
+            sequence,
+        ));
     }
     if let Some(expression) = constraint.default_expression.as_ref() {
         return Some(expression.clone());

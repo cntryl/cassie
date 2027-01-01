@@ -111,12 +111,28 @@ pub(super) fn check_function_call(
     }
 }
 
+/// Refuses `$1` in a function body, which reads its arguments by name only. It
+/// would read a parameter of the calling statement, or NULL.
+pub(super) fn refuse_numbered_arguments(name: &str, body: &str) -> Result<(), CassieError> {
+    let number = crate::sql::parser::max_positional_parameter(body);
+    if number == 0 {
+        return Ok(());
+    }
+    Err(cassie_runtime::DiagnosticError::new(
+        "0A000",
+        format!("parameter ${number} in the body of function '{name}' is not supported"),
+    )
+    .with_hint("Use the name of the argument.")
+    .into())
+}
+
 /// Refuses `function`, or a user function that it calls in turn.
 pub(super) fn check_function(
     function: &FunctionMeta,
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    refuse_numbered_arguments(&function.name, &function.body)?;
     if !is_older(function) && !catalog.list_functions().iter().any(is_older) {
         return Ok(());
     }

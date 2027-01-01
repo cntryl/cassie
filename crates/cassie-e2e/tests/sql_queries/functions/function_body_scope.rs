@@ -132,3 +132,39 @@ fn should_read_the_table_in_a_function_that_a_write_calls() {
     assert_eq!(aliased, numbers(&[&[3, 100]]));
     assert_eq!(rows, numbers(&[&[1, 100], &[2, 101], &[3, 100]]));
 }
+
+/// Refs #2772.
+#[test]
+fn should_refuse_numbered_arguments_in_function_bodies() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "function_body_numbered",
+        &["CREATE TABLE numbered (a INT)"],
+    );
+    let create = |body: &str| {
+        fixture
+            .execute(&format!(
+                "CREATE FUNCTION twice(x INT) RETURNS INT IMMUTABLE AS '{body}'"
+            ))
+            .map_err(|error| error.to_string())
+    };
+
+    // Act
+    let errors = [
+        "$1 * 2",
+        "(SELECT count(*) FROM numbered WHERE a = $1)",
+        "length(''$1'') + $2",
+    ]
+    .map(|body| create(body).err());
+    let named = create("x * 2 + length(''$1'')").map(|_| ());
+
+    // Assert
+    for (error, number) in errors.into_iter().zip([1, 1, 2]) {
+        let error = error.expect("refused body");
+        assert!(
+            error.contains(&format!("parameter ${number} in the body")),
+            "{error}"
+        );
+    }
+    assert_eq!(named, Ok(()));
+}

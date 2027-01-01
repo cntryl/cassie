@@ -31,6 +31,28 @@ pub fn canonical_nextval_expression(sequence: &str) -> String {
     format!("nextval('{}'::regclass)", identifier.replace('\'', "''"))
 }
 
+/// Returns the expression as `pg_get_expr` shows it: without the database, which
+/// PostgreSQL never writes, and without the schema `public`.
+#[must_use]
+pub fn displayed_nextval_expression(sequence: &str) -> String {
+    let displayed = match parse_name(sequence) {
+        Ok(
+            ParsedName::DatabaseQualified { schema, name, .. }
+            | ParsedName::SchemaQualified { schema, name },
+        ) => {
+            let name = canonical_identifier_component(&name);
+            if schema == "public" {
+                name
+            } else {
+                format!("{}.{name}", canonical_identifier_component(&schema))
+            }
+        }
+        Ok(ParsedName::Unqualified(name)) => canonical_identifier_component(&name),
+        Err(_) => sequence.to_owned(),
+    };
+    canonical_nextval_expression(&displayed)
+}
+
 /// Extracts a sequence name from a supported `nextval` default expression.
 #[must_use]
 pub fn parse_nextval_default_expression(raw: &str) -> Option<String> {
@@ -95,7 +117,38 @@ fn is_identifier(raw: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical_nextval_expression, parse_nextval_default_expression};
+    use super::{
+        canonical_nextval_expression, displayed_nextval_expression,
+        parse_nextval_default_expression,
+    };
+
+    /// Refs #2771.
+    #[test]
+    fn should_show_sequence_defaults_without_the_database() {
+        // Arrange
+        let sequences = [
+            "app.public.items_id_seq",
+            "public.items_id_seq",
+            "items_id_seq",
+            "app.sales.items_id_seq",
+            "app.public.\"Items_Id_seq\"",
+        ];
+
+        // Act
+        let shown = sequences.map(displayed_nextval_expression);
+
+        // Assert
+        assert_eq!(
+            shown,
+            [
+                "nextval('items_id_seq'::regclass)",
+                "nextval('items_id_seq'::regclass)",
+                "nextval('items_id_seq'::regclass)",
+                "nextval('sales.items_id_seq'::regclass)",
+                "nextval('\"Items_Id_seq\"'::regclass)",
+            ]
+        );
+    }
 
     #[test]
     fn should_canonicalize_sequence_default_expressions() {

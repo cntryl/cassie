@@ -88,6 +88,7 @@ pub(super) fn bind_create_function(
     })?;
 
     crate::sql::definition_guard::legacy_expression(&parsed_body)?;
+    super::stored_definitions::refuse_numbered_arguments(&name, &body)?;
 
     let argument_names = statement
         .args

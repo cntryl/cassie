@@ -252,3 +252,46 @@ fn should_rename_only_the_exact_schema_in_a_stored_path() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2778.
+#[test]
+fn should_refresh_a_stored_query_from_the_tables_it_was_created_with() {
+    // Arrange
+    let queries = [
+        "WITH t AS (SELECT id, a * 100 AS a FROM t) SELECT id, a FROM t",
+        "SELECT x.id, x.a * 100 AS a FROM u, t x WHERE x.id = u.id",
+        "SELECT t.id, t.a * 100 AS a FROM (t JOIN u ON t.id = u.id)",
+        "SELECT id, a * 100 AS a FROM t WHERE extract(year FROM t) = 2020",
+        "SELECT id, a * 100 AS a FROM t WHERE a IS NOT DISTINCT FROM a",
+        "SELECT id, a * 100 AS a FROM public.t WHERE EXISTS (SELECT 1 FROM t, u)",
+    ];
+    let kinds = ["MATERIALIZED VIEW", "MATERIALIZED PROJECTION"];
+    let mut differences = String::new();
+
+    // Act
+    for (query, kind) in queries
+        .iter()
+        .flat_map(|query| kinds.map(|kind| (query, kind)))
+    {
+        let mut database = Database::with(&[
+            "CREATE SCHEMA s1",
+            "CREATE TABLE t (id INT PRIMARY KEY, a INT, t DATE)",
+            "CREATE TABLE u (id INT PRIMARY KEY)",
+            "INSERT INTO t VALUES (1, 1, '2020-05-07')",
+            "INSERT INTO u VALUES (1)",
+        ]);
+        differences += &database.differences(&[
+            sql("SET search_path TO s1, public").succeeds(),
+            sql(&format!("CREATE {kind} public.stored AS {query}")).succeeds(),
+            sql("SELECT id, a FROM stored").returns(&["1|100"]),
+            sql("CREATE TABLE s1.t (id INT PRIMARY KEY, a INT, t DATE)").succeeds(),
+            sql("INSERT INTO s1.t VALUES (1, 777, '2020-05-07')").succeeds(),
+            sql("UPDATE public.t SET a = 2").succeeds(),
+            sql(&format!("REFRESH {kind} stored")).succeeds(),
+            sql("SELECT id, a FROM stored").returns(&["1|200"]),
+        ]);
+    }
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

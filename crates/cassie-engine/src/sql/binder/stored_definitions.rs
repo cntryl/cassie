@@ -231,7 +231,8 @@ pub(super) fn projection_context(
         return BindingContext::scoped(
             relation.database,
             definition.definition_search_path.clone(),
-        );
+        )
+        .with_definition_relations(&definition.source_collections);
     }
     let mut path = vec![relation.schema.clone()];
     if !relation.schema.eq_ignore_ascii_case(DEFAULT_SCHEMA) {

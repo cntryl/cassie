@@ -401,6 +401,7 @@ fn copy_binding_context(
             older_definitions: Vec::new(),
             temporary_schema: None,
             no_schema_selected: false,
+            definition_relations: Vec::new(),
         },
         memory,
     ))

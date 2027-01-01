@@ -20,13 +20,17 @@ pub(super) fn prepare_definition(
     build: &mut ProjectionBuildPlan,
     is_view: bool,
 ) -> Result<String, QueryError> {
-    // A table that appears later in an earlier schema must not become the source.
-    let stored = stored_query(cassie, context, query, &build.schema)?;
     if !is_view {
-        return Ok(stored);
+        return Ok(query.to_owned());
     }
+    let stored = stored_query(cassie, context, query, &build.schema)?;
     if stored != query {
-        let rebound = plan_projection_query(cassie, &stored, None, context)?;
+        // The words alone do not tell every relation from a column, as in
+        // `extract(year FROM t)`. Such a query keeps its text, and its record
+        // names the relations that it reads.
+        let Ok(rebound) = plan_projection_query(cassie, &stored, None, context) else {
+            return finish_definition(cassie, context, query, listed, build, query.to_owned());
+        };
         if rebound.source_collections != build.source_collections
             || rebound.schema.fields.len() != build.schema.fields.len()
             || rebound
@@ -41,6 +45,18 @@ pub(super) fn prepare_definition(
             ));
         }
     }
+    finish_definition(cassie, context, query, listed, build, stored)
+}
+
+/// Names the output columns of the view and returns the text it is stored with.
+fn finish_definition(
+    cassie: &Cassie,
+    context: &cassie_binder::BindingContext,
+    query: &str,
+    listed: &[String],
+    build: &mut ProjectionBuildPlan,
+    stored: String,
+) -> Result<String, QueryError> {
     let names = leading_column_names(cassie, context, query, listed, &build.schema)?;
     if names.is_empty() {
         crate::sql::binder::validate_unique_output_column_names(
@@ -80,6 +96,7 @@ fn stored_query(
             || !["from", "join"]
                 .iter()
                 .any(|word| tokens[first - 1].is_keyword(sql, word))
+            || (chain.parts.len() == 1 && names_a_cte(sql, &tokens, first))
         {
             continue;
         }
@@ -131,6 +148,20 @@ fn stored_query(
     }
     replacements.sort_by_key(|(start, _, _)| *start);
     Ok(apply_relation_replacements(sql, replacements).unwrap_or_else(|| sql.to_owned()))
+}
+
+/// Whether a `WITH` may define the name at `position`, which then need not mean
+/// the relation of that name. Calls of a function of this name count too.
+fn names_a_cte(sql: &str, tokens: &[cassie_ddl::sql_text_tokens::Token], position: usize) -> bool {
+    let name = tokens[position].identifier(sql);
+    tokens.windows(3).any(|window| {
+        window[0].identifier(sql) == name
+            && (window[1].is_punct(sql, b'(')
+                || (window[1].is_keyword(sql, "as")
+                    && (window[2].is_punct(sql, b'(')
+                        || window[2].is_keyword(sql, "not")
+                        || window[2].is_keyword(sql, "materialized"))))
+    })
 }
 
 /// The names of all columns of a view with the column list `listed`. A shorter
@@ -376,6 +407,7 @@ pub(super) fn definition_binding_context(
         context
             .search_path
             .clone_from(&definition.definition_search_path);
+        context = context.with_definition_relations(&definition.source_collections);
     }
     context
 }

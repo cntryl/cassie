@@ -398,6 +398,9 @@ fn resolve_unscoped_relation_name(
                 } else {
                     canonical_relation_name(&context.database, schema, &name)
                 };
+                if !context.admits_relation(&name, &scoped_candidate) {
+                    continue;
+                }
                 if relation_exists(&scoped_candidate)
                     || crate::catalog::virtual_views::schema_exists(&scoped_candidate)
                 {
@@ -477,6 +480,9 @@ fn resolve_scoped_relation_name(
                 } else {
                     canonical_relation_name(&context.database, schema, &name)
                 };
+                if !context.admits_relation(&name, &candidate) {
+                    continue;
+                }
                 if relation_exists(&candidate)
                     || crate::catalog::virtual_views::schema_exists(&candidate)
                 {

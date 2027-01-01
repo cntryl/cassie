@@ -5,6 +5,7 @@ mod catalog_overlay;
 mod copy_owner;
 mod projection_write;
 mod publication_fence;
+use cassie_core::types::packed_document::PackedDocument;
 pub(crate) use copy_owner::CopyBindingContext;
 #[doc(hidden)]
 pub use copy_owner::CopyCommandOwner;
@@ -267,8 +268,14 @@ const MAX_SAVEPOINTS_PER_TRANSACTION: usize = 128;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TransactionRowChange {
-    Upsert(serde_json::Value),
+    Upsert(PackedDocument),
     Delete,
+}
+
+impl TransactionRowChange {
+    fn upsert(payload: &serde_json::Value) -> Result<Self, CassieError> {
+        Ok(Self::Upsert(PackedDocument::pack(payload)?))
+    }
 }
 
 type SharedCollectionChanges = Arc<CollectionChanges>;
@@ -682,7 +689,7 @@ impl CassieSession {
         id: String,
         payload: serde_json::Value,
     ) -> Result<(), CassieError> {
-        self.stage_row_change(collection, id, TransactionRowChange::Upsert(payload))
+        self.stage_row_change(collection, id, TransactionRowChange::upsert(&payload)?)
     }
 
     pub(crate) fn stage_document_delete(
@@ -786,6 +793,7 @@ impl CassieSession {
                 let Some(value) = values.of_row(id) else {
                     continue;
                 };
+                let payload = payload.unpack();
                 let Some(object) = payload.as_object() else {
                     return Err(CassieError::Execution(format!(
                         "staged row '{id}' in '{staged_collection}' is not a JSON object"
@@ -797,7 +805,7 @@ impl CassieSession {
                 let _scratch = controls
                     .as_ref()
                     .map(|controls| {
-                        write_memory::reserve_default_clone(controls, payload, field, value)
+                        write_memory::reserve_default_clone(controls, &payload, field, value)
                     })
                     .transpose()?;
                 let mut object = object.clone();
@@ -836,6 +844,7 @@ impl CassieSession {
                 let TransactionRowChange::Upsert(payload) = change else {
                     continue;
                 };
+                let payload = payload.unpack();
                 let Some(object) = payload.as_object() else {
                     continue;
                 };
@@ -849,7 +858,7 @@ impl CassieSession {
                     .as_ref()
                     .map(|controls| {
                         let null = serde_json::Value::Null;
-                        write_memory::reserve_default_clone(controls, payload, name, &null)
+                        write_memory::reserve_default_clone(controls, &payload, name, &null)
                     })
                     .transpose()?;
                 let mut object = object.clone();

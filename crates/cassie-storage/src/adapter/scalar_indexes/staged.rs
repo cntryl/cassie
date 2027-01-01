@@ -4,6 +4,7 @@
 //! A scan derives those entries and merges them with the stored ones in key
 //! order, so it answers as if they were already there.
 
+use cassie_core::types::packed_document::PackedDocument;
 use std::cmp::Ordering;
 use std::iter::Peekable;
 
@@ -38,7 +39,7 @@ pub trait StagedIndexRows {
 #[derive(Debug, Clone, Copy)]
 pub struct StagedIndexRow<'a> {
     pub key: &'a [u8],
-    pub payload: &'a serde_json::Value,
+    pub payload: &'a PackedDocument,
 }
 
 impl Midge {
@@ -148,7 +149,8 @@ where
 
     fn visit_own(&mut self, row: StagedIndexRow<'_>) -> Result<bool, E> {
         check_controls(self.controls)?;
-        let payload = scalar_index_canonical_payload(&self.row_schema, row.payload);
+        let payload = row.payload.unpack();
+        let payload = scalar_index_canonical_payload(&self.row_schema, &payload);
         let fields = Midge::scalar_index_stored_fields(self.index, &payload);
         let key = [&self.data_prefix, row.key].concat();
         self.visit_entry(&key, &encode_covering_fields(&fields))

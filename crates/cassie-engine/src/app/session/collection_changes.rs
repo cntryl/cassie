@@ -8,6 +8,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use cassie_core::types::packed_document::PackedDocument;
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::CassieError;
@@ -53,16 +54,10 @@ impl StagedRow {
     /// The row with its shared header, its id and its payload.
     fn retained_bytes(id: usize, change: &TransactionRowChange) -> Result<usize, CassieError> {
         let payload = match change {
-            TransactionRowChange::Upsert(payload) => Self::payload_bytes(payload)?,
+            TransactionRowChange::Upsert(payload) => payload.heap_bytes(),
             TransactionRowChange::Delete => 0,
         };
         sum(&[size_of::<Self>(), 2 * size_of::<usize>(), id, payload])
-    }
-
-    fn payload_bytes(payload: &serde_json::Value) -> Result<usize, CassieError> {
-        Ok(cassie_core::request::accounted::json::retained_bytes(
-            payload,
-        )?)
     }
 
     fn is_unchanged(before: &Arc<Self>, after: &Arc<Self>) -> bool {
@@ -255,7 +250,7 @@ impl CollectionChanges {
         payload: serde_json::Value,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        let row = StagedRow::new(id, TransactionRowChange::Upsert(payload), 1)?;
+        let row = StagedRow::new(id, TransactionRowChange::upsert(&payload)?, 1)?;
         self.put(row.bytes, controls, || Arc::new(row))
     }
 
@@ -343,11 +338,11 @@ impl CollectionChanges {
         let rows = self.rows.try_map(|row| {
             let row = match &row.change {
                 TransactionRowChange::Upsert(payload) => {
-                    let mut payload = payload.clone();
+                    let mut payload = payload.unpack();
                     super::rename_payload_field(&mut payload, current, next);
                     Arc::new(StagedRow::new(
                         row.id.clone(),
-                        TransactionRowChange::Upsert(payload),
+                        TransactionRowChange::upsert(&payload)?,
                         row.proposal,
                     )?)
                 }
@@ -471,7 +466,7 @@ impl StagedRowCursor {
     /// delete) to `read`.
     pub(crate) fn take_next<R>(
         &mut self,
-        read: impl FnOnce(&str, Option<&serde_json::Value>) -> R,
+        read: impl FnOnce(&str, Option<&PackedDocument>) -> R,
     ) -> Option<R> {
         let (row, next) = self.changes.get().rows.entry_from(self.next)?;
         self.next = next;

@@ -307,7 +307,7 @@ impl Context<'_> {
                 };
                 let document = DocumentRef {
                     id: id.clone(),
-                    payload: payload.clone(),
+                    payload: payload.unpack(),
                 };
                 self.convert(rewrite, document, true, &mut prepared)?;
             }

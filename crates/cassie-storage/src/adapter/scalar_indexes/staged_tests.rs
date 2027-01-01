@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
+use cassie_core::types::packed_document::PackedDocument;
 use cassie_core::types::{DataType, FieldSchema, Schema};
 use serde_json::{json, Value};
 
@@ -16,7 +17,7 @@ use crate::key_codec::{append_index_entry_id, append_scalar_value};
 type Changes = BTreeMap<String, Option<Value>>;
 
 struct StagedRows {
-    changes: Changes,
+    changes: BTreeMap<String, Option<PackedDocument>>,
     by_key: BTreeMap<Vec<u8>, String>,
 }
 
@@ -34,6 +35,11 @@ impl StagedRows {
                 append_index_entry_id(&mut key, id);
                 Some((key, id.clone()))
             })
+            .collect();
+        let pack = |change: Value| PackedDocument::pack(&change).expect("packed row");
+        let changes = changes
+            .into_iter()
+            .map(|(id, change)| (id, change.map(pack)))
             .collect();
         Self { changes, by_key }
     }

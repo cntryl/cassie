@@ -153,7 +153,7 @@ impl KeyDefinition {
         change: &TransactionRowChange,
     ) -> Result<Option<UniqueKey>, CassieError> {
         match change {
-            TransactionRowChange::Upsert(payload) => self.key_of(payload),
+            TransactionRowChange::Upsert(payload) => self.key_of(&payload.unpack()),
             TransactionRowChange::Delete => Ok(None),
         }
     }

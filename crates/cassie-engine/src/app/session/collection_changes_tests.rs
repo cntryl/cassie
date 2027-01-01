@@ -38,8 +38,12 @@ fn controls(budget: usize) -> QueryExecutionControls {
     )
 }
 
+fn upsert(payload: &serde_json::Value) -> TransactionRowChange {
+    TransactionRowChange::upsert(payload).expect("packed row")
+}
+
 fn row(code: u32) -> TransactionRowChange {
-    TransactionRowChange::Upsert(json!({"code": code, "note": "staged"}))
+    upsert(&json!({"code": code, "note": "staged"}))
 }
 
 fn staged(rows: u32, controls: Option<&QueryExecutionControls>) -> Arc<CollectionChanges> {
@@ -58,7 +62,7 @@ fn first_with_code(model: &Model, code: u32, except: &str) -> Option<String> {
         .iter()
         .find(|(id, change)| {
             id.as_str() != except
-                && matches!(change, TransactionRowChange::Upsert(payload) if payload["code"] == code)
+                && matches!(change, TransactionRowChange::Upsert(payload) if payload.unpack()["code"] == code)
         })
         .map(|(id, _)| id.clone())
 }
@@ -229,7 +233,7 @@ fn should_keep_staged_rows_when_another_one_exceeds_the_budget() {
     let controls = controls(8 * 1024);
     let mut rows = staged(2, Some(&controls));
     let reserved = controls.current_query_memory_bytes();
-    let large = TransactionRowChange::Upsert(json!({"note": "x".repeat(16 * 1024)}));
+    let large = upsert(&json!({"note": "x".repeat(16 * 1024)}));
 
     // Act
     let refused = CollectionChanges::make_mut(&mut rows, Some(&controls))
@@ -259,9 +263,7 @@ fn should_rename_a_column_only_in_the_new_version() {
     // Assert
     assert_eq!(
         after.get("row-0002"),
-        Some(&TransactionRowChange::Upsert(
-            json!({"number": 2, "note": "staged"})
-        ))
+        Some(&upsert(&json!({"number": 2, "note": "staged"})))
     );
     assert_eq!(after.get("row-0003"), Some(&TransactionRowChange::Delete));
     assert_eq!(before.get("row-0002"), Some(&row(2)));
@@ -290,7 +292,12 @@ fn should_walk_the_rows_that_were_staged_when_the_cursor_opened() {
     // Act
     let mut walked = Vec::new();
     while let Some(next) = cursor.peek_id().map(str::to_owned) {
-        let taken = cursor.take_next(|id, payload| (id.to_owned(), payload.cloned()));
+        let taken = cursor.take_next(|id, payload| {
+            (
+                id.to_owned(),
+                payload.map(cassie_core::types::packed_document::PackedDocument::unpack),
+            )
+        });
         walked.push((next, taken.expect("pending row")));
     }
 

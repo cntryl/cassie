@@ -420,7 +420,7 @@ impl Cassie {
                 return Ok(match change {
                     TransactionRowChange::Upsert(payload) => Some(DocumentRef {
                         id: id.to_string(),
-                        payload,
+                        payload: payload.unpack(),
                     }),
                     TransactionRowChange::Delete => None,
                 });
@@ -494,7 +494,7 @@ impl Cassie {
                         id.clone(),
                         DocumentRef {
                             id: id.clone(),
-                            payload: project_payload_fields(payload, fields),
+                            payload: project_payload_fields(&payload.unpack(), fields),
                         },
                     );
                 }

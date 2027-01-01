@@ -210,7 +210,12 @@ impl Cassie {
                 continue;
             };
             let mut references = ForeignKeyReferences::default();
-            references.collect(name, &table.constraints, &payload, Some(&table.schema))?;
+            references.collect(
+                name,
+                &table.constraints,
+                &payload.unpack(),
+                Some(&table.schema),
+            )?;
             if let Err(error) =
                 self.validate_foreign_key_references(Some(session), name, &references)
             {

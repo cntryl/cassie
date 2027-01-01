@@ -116,7 +116,7 @@ impl Context<'_> {
                 let staged = session.staged_write_snapshot(&child.name);
                 for (_, change) in staged.ordered_changes().iter() {
                     if let crate::app::TransactionRowChange::Upsert(payload) = change {
-                        check(payload)?;
+                        check(&payload.unpack())?;
                     }
                 }
                 continue;

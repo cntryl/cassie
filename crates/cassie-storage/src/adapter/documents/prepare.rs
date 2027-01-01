@@ -8,6 +8,7 @@ use super::super::vector_indexes::VectorFieldWrites;
 use super::{CassieError, DocumentWriteBatchContext, Midge, RowSchema};
 use crate::adapter::{NativePublicationControlScope, QueryMemoryReservation};
 use crate::embeddings::{NormalizedVectorRecord, VectorIndexRecord};
+use cassie_core::types::packed_document::PackedDocument;
 
 #[derive(Debug, Clone)]
 pub enum DocumentWriteOp {
@@ -25,11 +26,43 @@ pub enum DocumentWriteOp {
 pub enum DocumentWriteRef<'a> {
     Put {
         id: &'a str,
-        payload: &'a serde_json::Value,
+        payload: DocumentPayload<'a>,
     },
     Delete {
         id: &'a str,
     },
+}
+
+/// The document of one write, unpacked only while the write is at work on it.
+#[derive(Debug, Clone, Copy)]
+#[doc(hidden)]
+pub enum DocumentPayload<'a> {
+    Value(&'a serde_json::Value),
+    Packed(&'a PackedDocument),
+}
+
+impl<'a> DocumentPayload<'a> {
+    pub(super) fn open(self) -> Result<OpenPayload<'a>, CassieError> {
+        let (value, memory) = match self {
+            Self::Value(value) => (Cow::Borrowed(value), None),
+            Self::Packed(packed) => {
+                let memory = NativePublicationControlScope::current_request_controls()
+                    .map(|request| request.reserve_query_memory(packed.unpacked_bytes()))
+                    .transpose()?;
+                (Cow::Owned(packed.unpack()), memory)
+            }
+        };
+        Ok(OpenPayload {
+            value,
+            _memory: memory,
+        })
+    }
+}
+
+pub(super) struct OpenPayload<'a> {
+    // Keep the lease while Rust drops the preceding value.
+    pub(super) value: Cow<'a, serde_json::Value>,
+    _memory: Option<QueryMemoryReservation>,
 }
 
 pub(super) trait AsDocumentWrite {
@@ -39,7 +72,10 @@ pub(super) trait AsDocumentWrite {
 impl AsDocumentWrite for DocumentWriteOp {
     fn as_document_write(&self) -> DocumentWriteRef<'_> {
         match self {
-            Self::Put { id, payload } => DocumentWriteRef::Put { id, payload },
+            Self::Put { id, payload } => DocumentWriteRef::Put {
+                id,
+                payload: DocumentPayload::Value(payload),
+            },
             Self::Delete { id } => DocumentWriteRef::Delete { id },
         }
     }
@@ -55,7 +91,7 @@ impl AsDocumentWrite for DocumentWriteRef<'_> {
 pub(super) struct PreparedWrite<'a> {
     pub(super) id: &'a str,
     pub(super) row_blob: Option<Vec<u8>>,
-    pub(super) payload: Option<&'a serde_json::Value>,
+    pub(super) payload: Option<DocumentPayload<'a>>,
     pub(super) normalized_records: Vec<NormalizedVectorRecord>,
 }
 
@@ -128,7 +164,12 @@ impl Midge {
                 request.check_interruption()?;
             }
             match operation.as_document_write() {
-                DocumentWriteRef::Put { id, payload } => {
+                DocumentWriteRef::Put {
+                    id,
+                    payload: source,
+                } => {
+                    let open = source.open()?;
+                    let payload = open.value.as_ref();
                     super::super::row_id::reject_nul_row_id(id)?;
                     Self::validate_document(&context.schema, payload, value_hooks)?;
                     let row_blob = if context.uses_column_store {
@@ -160,7 +201,7 @@ impl Midge {
                     prepared.push(PreparedWrite {
                         id,
                         row_blob,
-                        payload: Some(payload),
+                        payload: Some(source),
                         normalized_records,
                     });
                 }

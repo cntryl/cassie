@@ -245,7 +245,7 @@ impl ConflictResolution<'_> {
         let staged = self.session.staged_write_snapshot(table);
         match staged.ordered_changes().get(id) {
             Some(TransactionRowChange::Upsert(payload)) => {
-                self.taken_key(intent, payload, |_, _| Ok(true))
+                self.taken_key(intent, &payload.unpack(), |_, _| Ok(true))
             }
             _ => Ok(None),
         }

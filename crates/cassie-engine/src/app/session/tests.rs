@@ -92,7 +92,7 @@ fn should_keep_staged_write_snapshot_immutable_when_session_changes() {
     assert!(matches!(
         snapshot.ordered_changes().get("item-a"),
         Some(TransactionRowChange::Upsert(payload))
-            if payload == &json!({"value": "before"})
+            if payload.unpack() == json!({"value": "before"})
     ));
     assert!(!snapshot.ordered_changes().contains_key("item-b"));
     assert!(matches!(

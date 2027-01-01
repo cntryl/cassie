@@ -246,7 +246,7 @@ fn pending_copy(midge: &Midge, collection: &str) -> DocumentWriteBatchReport {
         collection.to_owned(),
         vec![DocumentWriteRef::Put {
             id: "copy",
-            payload: &payload,
+            payload: crate::adapter::DocumentPayload::Value(&payload),
         }],
     )]);
     let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());

@@ -87,10 +87,11 @@ impl Cassie {
                 continue;
             }
             if let TransactionRowChange::Upsert(payload) = change {
-                let row = (Some(id.as_str()), payload);
+                let payload = payload.unpack();
+                let row = (Some(id.as_str()), &payload);
                 let keys =
                     self.keys_to_check(Some(session), collection, &constraints, row, checks)?;
-                references.collect(collection, &keys, payload, schema.as_ref())?;
+                references.collect(collection, &keys, &payload, schema.as_ref())?;
             }
         }
         self.validate_foreign_key_references(Some(session), collection, &references)
@@ -332,7 +333,8 @@ impl Cassie {
                 let key_removed = match change {
                     TransactionRowChange::Delete => true,
                     TransactionRowChange::Upsert(payload) => {
-                        row_key(schema.as_ref(), &targets, payload)?.as_ref() != Some(&old_key)
+                        row_key(schema.as_ref(), &targets, &payload.unpack())?.as_ref()
+                            != Some(&old_key)
                     }
                 };
                 if key_removed {
@@ -431,7 +433,7 @@ impl Cassie {
             let staged = session.exact_current_write_snapshot(child_table);
             for change in staged.ordered_changes().values() {
                 if let TransactionRowChange::Upsert(payload) = change {
-                    if let Some(value) = references(payload)? {
+                    if let Some(value) = references(&payload.unpack())? {
                         return Ok(Some(value));
                     }
                 }

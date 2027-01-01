@@ -299,3 +299,59 @@ fn should_return_what_each_large_value_becomes() {
     // Assert
     assert_eq!(returned, statements.map(|_| Ok(2000)));
 }
+
+/// Refs #2766.
+#[test]
+fn should_stage_wide_rows_within_a_few_times_their_size() {
+    // Arrange
+    const ROWS: usize = 2_000;
+    let columns = (0..16).map(|column| format!("c{column}"));
+    let columns = columns.collect::<Vec<_>>();
+    let declared = columns.join(" TEXT, ");
+    let csv = (0..ROWS).fold(String::new(), |csv, row| {
+        csv + &vec![format!("{row}"); columns.len()].join(",") + "\n"
+    });
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 6 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("bulk-wide-rows", &[], config);
+    let create = format!("CREATE TABLE wide ({declared} TEXT)");
+    fixture.execute(&create).expect("create table");
+    let copy = |csv: &str| {
+        let statement = cassie::sql::ast::CopyStatement {
+            table: "wide".to_owned(),
+            columns: Vec::new(),
+            format: cassie::sql::ast::CopyFormat::Csv,
+            header: false,
+        };
+        fixture
+            .cassie
+            .copy_from_csv_stdin(&fixture.session, &statement, csv.as_bytes())
+    };
+
+    // Act
+    let refused = copy(&format!("{csv}too,few\n"));
+    let after_refusal = fixture.rows("SELECT count(*) FROM wide");
+    let copied = copy(&csv);
+    let statements = [
+        "UPDATE wide SET c1 = c1 || '!'",
+        "CREATE TABLE made AS SELECT * FROM wide",
+        "INSERT INTO made SELECT * FROM wide",
+    ]
+    .map(|statement| fixture.execute(statement).map(|_| ()));
+
+    // Assert
+    assert!(refused.is_err());
+    assert_eq!(after_refusal, [[cassie::types::Value::Int64(0)]]);
+    assert_eq!(copied.expect("copy"), ROWS);
+    for statement in statements {
+        statement.expect("bulk statement within the budget");
+    }
+    assert_eq!(
+        fixture.rows("SELECT count(*), min(c1), max(c15) FROM made"),
+        [[
+            cassie::types::Value::Int64(4_000),
+            cassie::types::Value::String("0!".to_owned()),
+            cassie::types::Value::String("999".to_owned())
+        ]]
+    );
+}

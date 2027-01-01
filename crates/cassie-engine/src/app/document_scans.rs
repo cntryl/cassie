@@ -120,7 +120,7 @@ impl Cassie {
                 TransactionRowChange::Upsert(payload) => {
                     let document = DocumentRef {
                         id: id.clone(),
-                        payload: payload.clone(),
+                        payload: payload.unpack(),
                     };
                     rows.insert(id.clone(), document);
                 }

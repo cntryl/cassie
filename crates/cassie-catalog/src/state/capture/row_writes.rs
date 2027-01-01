@@ -284,14 +284,15 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
                 Ok(after
                     .and_then(|projection| projection.materialized.as_ref())
                     .is_none_or(|materialized| {
-                        // A new view reads its sources once. A write to them that it
-                        // missed has no record that it could mark stale.
-                        let unwritten = || {
+                        // The commit marks a new view stale when a source has moved
+                        // past the generation that it was built from.
+                        let knows_sources = || {
                             materialized.source_collections.iter().all(|source| {
-                                self.collections.contains_key(source) && !written.contains(source)
+                                !written.contains(source)
+                                    || after.is_some_and(|view| reads_generation_of(view, source))
                             })
                         };
-                        is_view(after) && (is_view(self.projections.get(key)) || unwritten())
+                        is_view(after) && (is_view(self.projections.get(key)) || knows_sources())
                     }))
             },
         )
@@ -385,6 +386,15 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
 /// of the last refresh and so needs no row written since.
 fn is_view(projection: Option<&ProjectionMeta>) -> bool {
     projection.is_some_and(ProjectionMeta::is_sql_materialized_view)
+}
+
+/// Whether the rows of the view tell which generation of `source` they show.
+fn reads_generation_of(view: &ProjectionMeta, source: &str) -> bool {
+    view.versions
+        .iter()
+        .filter(|version| Some(&version.version_id) == view.active_version.as_ref())
+        .filter_map(|version| version.source_generations.as_ref())
+        .any(|sources| sources.contains_key(source))
 }
 
 /// Whether the statistics of a table were only counted anew. A write moves the

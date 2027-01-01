@@ -1,6 +1,7 @@
 //! Schema changes that only change definitions commit beside row writes of
 //! tables that they do not use.
 
+use crate::support_sql::new_in_memory_cassie;
 use crate::support_sql_script::{on, sql, Database};
 
 /// The sqlstate of `COMMIT` for `change` when another session runs `write`
@@ -34,6 +35,8 @@ fn should_commit_new_definitions_beside_rows_written_to_another_table() {
         "CREATE VIEW fresh AS SELECT a FROM used",
         "CREATE VIEW fresh AS SELECT a FROM written",
         "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM used",
+        "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM written",
+        "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM old_view",
         "CREATE SEQUENCE fresh",
         "DROP VIEW old_view",
         "DROP MATERIALIZED VIEW old_rows",
@@ -55,13 +58,53 @@ fn should_commit_new_definitions_beside_rows_written_to_another_table() {
 
 /// Refs #2783.
 #[test]
-fn should_refuse_a_new_materialized_view_whose_source_was_written_since() {
+fn should_mark_a_new_materialized_view_stale_when_its_source_was_written_since() {
     // Arrange
-    let change = "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM written";
+    let writes = [
+        "SELECT 1",
+        "INSERT INTO written VALUES (1)",
+        "INSERT INTO source VALUES (3)",
+        "UPDATE source SET a = 7",
+        "DELETE FROM source",
+    ];
 
     // Act
-    let refusal = refusal(change, "INSERT INTO written VALUES (1)");
+    let states = writes.map(|write| {
+        let cassie = new_in_memory_cassie().expect("create Cassie");
+        cassie.startup().expect("start Cassie");
+        let [creator, other] = ["creator", "other"].map(|user| cassie.create_session(user, None));
+        let run = |session, sql: &str| {
+            cassie
+                .execute_sql(session, sql, vec![])
+                .unwrap_or_else(|error| panic!("{write}: {sql}: {error}"));
+        };
+        run(&creator, "CREATE TABLE source (a INT)");
+        run(&creator, "CREATE TABLE written (a INT)");
+        run(&creator, "INSERT INTO source VALUES (1)");
+        run(&creator, "BEGIN");
+        run(
+            &creator,
+            "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM source",
+        );
+        run(&other, write);
+        run(&creator, "COMMIT");
+        let view = cassie
+            .catalog
+            .get_materialized_projection("postgres.public.fresh")
+            .expect("the record of the view");
+        (view.freshness.as_str().to_owned(), view.lag)
+    });
 
     // Assert
-    assert!(refusal.is_some_and(|refusal| refusal.contains("40001")));
+    let state = |freshness: &str, lag| (freshness.to_owned(), lag);
+    assert_eq!(
+        states,
+        [
+            state("fresh", 0),
+            state("fresh", 0),
+            state("stale", 1),
+            state("stale", 1),
+            state("stale", 1),
+        ]
+    );
 }

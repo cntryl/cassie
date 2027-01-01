@@ -87,7 +87,7 @@ impl Cassie {
                     )
                 })
                 .transpose()?;
-            for view in self.midge.carry_stale_marks_to_refreshed_views(
+            for view in self.midge.carry_stale_marks_to_staged_views(
                 database,
                 storage_overlay,
                 &controls.storage_request(),

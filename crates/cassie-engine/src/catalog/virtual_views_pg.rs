@@ -1,3 +1,4 @@
+use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, schema_belongs_to_database,
@@ -529,6 +530,7 @@ pub(super) fn pg_index(
 pub(super) fn pg_attrdef(
     numbers: &ColumnNumbers<'_>,
     current_database: Option<&str>,
+    scope: &ObjectScope<'_>,
 ) -> Vec<VirtualRow> {
     let catalog = numbers.catalog();
     let mut rows = Vec::new();
@@ -546,7 +548,8 @@ pub(super) fn pg_attrdef(
             let Some(constraint) = constraint_for_field(&constraints, &field.name) else {
                 continue;
             };
-            let Some(default) = constraint_default_expression(constraint, &field.data_type) else {
+            let Some(default) = constraint_default_expression(constraint, &field.data_type, scope)
+            else {
                 continue;
             };
             let Some(number) = numbers.find(&collection.name, |name| name == field.name) else {
@@ -892,16 +895,22 @@ fn constraint_for_field<'a>(
     })
 }
 
+pub(super) fn generated_expression(constraint: &FieldConstraint) -> Option<String> {
+    format_expression(constraint.generated.as_ref()?.bound_expression.as_deref()?)
+}
+
 pub(super) fn constraint_default_expression(
     constraint: &FieldConstraint,
     data_type: &crate::types::DataType,
+    scope: &ObjectScope<'_>,
 ) -> Option<String> {
-    if let Some(rule) = &constraint.generated {
-        return format_expression(rule.bound_expression.as_deref()?);
+    if constraint.generated.is_some() {
+        return generated_expression(constraint);
     }
     if let Some(sequence) = constraint.default_sequence.as_deref() {
         return Some(cassie_sql::sequence_default::displayed_nextval_expression(
             sequence,
+            |schema, name| scope.finds_bare_relation(schema, name),
         ));
     }
     if let Some(expression) = constraint.default_expression.as_ref() {

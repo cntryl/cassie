@@ -32,25 +32,27 @@ pub fn canonical_nextval_expression(sequence: &str) -> String {
 }
 
 /// Returns the expression as `pg_get_expr` shows it: without the database, which
-/// PostgreSQL never writes, and without the schema `public`.
+/// PostgreSQL never writes, and without the schema when `is_found` tells that the
+/// bare name finds the sequence in that schema.
 #[must_use]
-pub fn displayed_nextval_expression(sequence: &str) -> String {
-    let displayed = match parse_name(sequence) {
+pub fn displayed_nextval_expression(
+    sequence: &str,
+    is_found: impl FnOnce(&str, &str) -> bool,
+) -> String {
+    let (schema, name) = match parse_name(sequence) {
         Ok(
             ParsedName::DatabaseQualified { schema, name, .. }
             | ParsedName::SchemaQualified { schema, name },
-        ) => {
-            let name = canonical_identifier_component(&name);
-            if schema == "public" {
-                name
-            } else {
-                format!("{}.{name}", canonical_identifier_component(&schema))
-            }
-        }
-        Ok(ParsedName::Unqualified(name)) => canonical_identifier_component(&name),
-        Err(_) => sequence.to_owned(),
+        ) => (schema, name),
+        Ok(ParsedName::Unqualified(name)) => ("public".to_owned(), name),
+        Err(_) => return canonical_nextval_expression(sequence),
     };
-    canonical_nextval_expression(&displayed)
+    let shown = canonical_identifier_component(&name);
+    canonical_nextval_expression(&if is_found(&schema, &name) {
+        shown
+    } else {
+        format!("{}.{shown}", canonical_identifier_component(&schema))
+    })
 }
 
 /// Extracts a sequence name from a supported `nextval` default expression.
@@ -135,7 +137,8 @@ mod tests {
         ];
 
         // Act
-        let shown = sequences.map(displayed_nextval_expression);
+        let shown = sequences
+            .map(|sequence| displayed_nextval_expression(sequence, |schema, _| schema == "public"));
 
         // Assert
         assert_eq!(

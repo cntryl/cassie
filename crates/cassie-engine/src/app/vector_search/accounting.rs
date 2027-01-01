@@ -168,11 +168,10 @@ pub(super) fn type_name_bytes(data_type: &crate::types::DataType) -> Result<usiz
         | DataType::Time
         | DataType::Json
         | DataType::Jsonb
-        | DataType::JsonPath
-        | DataType::Char { length: None } => 4,
+        | DataType::JsonPath => 4,
         DataType::SmallInt => 8,
         DataType::Int => 3,
-        DataType::BigInt | DataType::Vector(None) => 6,
+        DataType::BigInt | DataType::Vector(None) | DataType::Char { length: None } => 6,
         DataType::Float | DataType::Bytea => 5,
         DataType::Boolean | DataType::Varchar { length: None } => 7,
         DataType::Timestamp => 9,

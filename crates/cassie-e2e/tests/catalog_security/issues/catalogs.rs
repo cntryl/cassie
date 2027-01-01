@@ -955,3 +955,81 @@ fn should_describe_column_types_with_standard_names() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// The rows are those of `PostgreSQL` 19.
+///
+/// Refs #2771.
+#[test]
+fn should_show_sequence_defaults_as_the_search_path_finds_them() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE TABLE public.ser (id SERIAL)",
+        "CREATE TABLE s1.ser (id SERIAL)",
+        "CREATE SEQUENCE q START 100",
+        "CREATE SEQUENCE s1.q START 500",
+        "CREATE TABLE s1.fed (a INT DEFAULT nextval('public.q'))",
+        "ALTER TABLE s1.fed ALTER COLUMN a SET DEFAULT nextval('q'::regclass)",
+    ]);
+    let columns = "SELECT table_schema, column_default FROM information_schema.columns \
+                   WHERE table_name = 'ser' ORDER BY 1";
+    let attributes = "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d \
+                      JOIN pg_class c ON c.oid = d.adrelid WHERE c.relname = 'ser' ORDER BY 1";
+    let script = [
+        sql(columns).returns(&[
+            "public|nextval('ser_id_seq'::regclass)",
+            "s1|nextval('s1.ser_id_seq'::regclass)",
+        ]),
+        sql("INSERT INTO s1.fed DEFAULT VALUES RETURNING a").returns(&["100"]),
+        // A serial or identity column uses its own sequence, whatever `public` holds.
+        sql("CREATE SEQUENCE own_id_seq START 900").succeeds(),
+        sql("CREATE SEQUENCE own_n_seq START 900").succeeds(),
+        sql("CREATE TABLE s1.own (id SERIAL, n INT GENERATED ALWAYS AS IDENTITY)").succeeds(),
+        sql("ALTER TABLE s1.own ADD COLUMN m SERIAL").succeeds(),
+        sql("INSERT INTO s1.own DEFAULT VALUES RETURNING id, n, m").returns(&["1|1|1"]),
+        sql("SET search_path TO s1").succeeds(),
+        sql(columns).returns(&[
+            "public|nextval('public.ser_id_seq'::regclass)",
+            "s1|nextval('ser_id_seq'::regclass)",
+        ]),
+        sql("SET search_path TO pg_catalog").succeeds(),
+        sql(columns).returns(&[
+            "public|nextval('public.ser_id_seq'::regclass)",
+            "s1|nextval('s1.ser_id_seq'::regclass)",
+        ]),
+        sql(attributes).returns(&[
+            "nextval('public.ser_id_seq'::regclass)",
+            "nextval('s1.ser_id_seq'::regclass)",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2771.
+#[test]
+fn should_index_a_quoted_function_call_like_a_plain_one() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE words (a INT, b TEXT, \"lower\" TEXT, \"odd(name\" INT, \"f(a)\" INT)",
+    ]);
+    let script = [
+        sql("CREATE INDEX words_cut ON words (\"substring\"(b, 1, 2))").succeeds(),
+        sql("CREATE UNIQUE INDEX words_low ON words (\"lower\"(b) DESC)").succeeds(),
+        sql("CREATE INDEX words_name ON words (\"lower\")").succeeds(),
+        sql("CREATE INDEX words_odd ON words (\"odd(name\", \"f(a)\")").succeeds(),
+        sql("INSERT INTO words VALUES (1, 'Abc', 'x')").succeeds(),
+        sql("SELECT a FROM words WHERE substring(b, 1, 2) = 'Ab'").returns(&["1"]),
+        sql("INSERT INTO words VALUES (2, 'aBC', 'x')").fails("23505"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

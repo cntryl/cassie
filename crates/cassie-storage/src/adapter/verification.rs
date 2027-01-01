@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cassie_core::types::DataType;
+
 use super::{
     check_document_write_storage_failure_injection, check_projection_output_failure_point,
     encode_row, AdapterTransaction, CassieError, Midge, ProjectionMeta,
@@ -575,6 +577,16 @@ fn hash_algorithm_metadata() -> crate::catalog::ProjectionHashAlgorithmMeta {
     }
 }
 
+/// The name of a type in the input of a row hash. Hashes are stored, so it never
+/// changes: a character type without a length keeps its first name.
+fn hashed_type_name(data_type: &DataType) -> String {
+    match data_type {
+        DataType::Char { length: None } => "char".to_owned(),
+        DataType::Array(element) => format!("{}[]", hashed_type_name(element)),
+        other => other.type_name(),
+    }
+}
+
 fn compute_row_hash_record(
     collection: &str,
     projection_id: &str,
@@ -594,7 +606,7 @@ fn compute_row_hash_record(
     let object = payload.as_object();
     for field in row_schema.active_fields_by_id() {
         write_u64(u64::from(field.field_id), &mut input);
-        write_str(&field.data_type.type_name(), &mut input);
+        write_str(&hashed_type_name(&field.data_type), &mut input);
         match object.and_then(|object| object.get(&field.name)) {
             Some(value) if value.is_null() => input.push(b'N'),
             Some(value) => {

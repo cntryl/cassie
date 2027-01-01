@@ -205,12 +205,7 @@ impl View<'_> {
             let expression = constraints
                 .iter()
                 .find(|constraint| constraint.field == column && constraint.generated.is_some())
-                .and_then(|constraint| {
-                    virtual_views_pg::constraint_default_expression(
-                        constraint,
-                        field_type.as_ref()?,
-                    )
-                });
+                .and_then(virtual_views_pg::generated_expression);
             row.push(optional_string("generation_expression", expression));
             row.push(string("dtd_identifier", ordinal.to_string()));
             row.push(yes_or_no("is_updatable", is_updatable));

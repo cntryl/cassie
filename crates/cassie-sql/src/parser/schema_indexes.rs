@@ -444,7 +444,7 @@ pub(in crate::parser) fn parse_index_fields(raw: &str) -> Result<ParsedIndexFiel
                 );
             }
         }
-        if field.starts_with('"') || is_index_field_identifier(field) {
+        if is_index_field_identifier(field) || (field.starts_with('"') && !is_quoted_call(field)) {
             fields.push(parse_column_reference(field)?);
         } else {
             if field.contains(';') {
@@ -563,6 +563,11 @@ fn strip_trailing_operator_class(raw: &str) -> Option<(&str, String)> {
         .join(".");
     let remainder = trimmed[..split].trim_end();
     (!remainder.is_empty()).then_some((remainder, candidate))
+}
+
+/// Whether a key that starts with a quoted name is a call, as in `"lower"(name)`.
+fn is_quoted_call(raw: &str) -> bool {
+    crate::parser::clauses::find_top_level_keyword_span(raw, 0, "(").is_some()
 }
 
 pub(in crate::parser) fn is_index_field_identifier(raw: &str) -> bool {

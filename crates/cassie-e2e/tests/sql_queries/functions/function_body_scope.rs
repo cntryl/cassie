@@ -168,3 +168,40 @@ fn should_refuse_numbered_arguments_in_function_bodies() {
     }
     assert_eq!(named, Ok(()));
 }
+
+/// Versions before the refusal stored such functions. Refs #2772.
+#[test]
+fn should_refuse_a_stored_function_with_numbered_arguments_inside_another() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "function_body_stored",
+        &[
+            "CREATE TABLE numbers (v INT)",
+            "INSERT INTO numbers VALUES (7)",
+            "CREATE FUNCTION old1(x INT) RETURNS INT IMMUTABLE AS 'x * 2'",
+            "CREATE FUNCTION old2(x INT) RETURNS INT IMMUTABLE AS 'old1(x) + 1'",
+            "CREATE VIEW over_old AS SELECT old2(v) AS v FROM numbers",
+            "CREATE FUNCTION fine(x INT) RETURNS INT IMMUTABLE AS 'x + 1'",
+        ],
+    );
+    let catalog = &fixture.cassie.catalog;
+    let mut stored = catalog.get_function("old1").expect("function");
+    "$1 * 2".clone_into(&mut stored.body);
+    catalog.register_function(stored);
+
+    // Act
+    let errors = [
+        "SELECT old1(7)",
+        "SELECT old2(7)",
+        "UPDATE numbers SET v = old2(v)",
+        "SELECT * FROM over_old",
+    ]
+    .map(|sql| fixture.error(sql).to_string());
+    let fine = fixture.rows("SELECT fine(v) FROM numbers");
+
+    // Assert
+    for error in errors {
+        assert!(error.contains("parameter $1 in the body"), "{error}");
+    }
+    assert_eq!(fine, [[Value::Int64(8)]]);
+}

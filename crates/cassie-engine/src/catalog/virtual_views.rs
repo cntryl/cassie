@@ -109,12 +109,14 @@ use cassie_catalog::virtual_views::sequences as virtual_views_sequences;
 mod virtual_views_session_objects;
 #[path = "virtual_views_view_dependencies.rs"]
 mod virtual_views_view_dependencies;
+use crate::catalog::object_identity::ObjectScope;
 use cassie_catalog::virtual_views::row::{
     bool, bool_value, int, int_value, optional_i64, optional_string, string, text,
 };
 use cassie_catalog::virtual_views::shared_dependencies as virtual_views_shared_dependencies;
 use cassie_catalog::virtual_views::storage as virtual_views_storage;
 use cassie_catalog::virtual_views::timezones as virtual_views_timezones;
+use cassie_catalog::LookupScope;
 pub(super) use virtual_views_session_objects::{optional_timestamp_value, session_readable};
 
 #[cfg(test)]
@@ -332,6 +334,25 @@ fn pg_settings_rows(session: Option<&CassieSession>) -> Vec<VirtualRow> {
 }
 
 /// The views that refer to a column by its number.
+/// The search path that decides whether a shown name needs its schema.
+fn shown_search_path(session: Option<&CassieSession>) -> Vec<String> {
+    session.map_or_else(
+        || vec![crate::catalog::DEFAULT_SCHEMA.to_owned()],
+        CassieSession::cached_search_path,
+    )
+}
+
+fn lookup_scope<'a>(
+    current_database: Option<&'a str>,
+    search_path: &'a [String],
+) -> LookupScope<'a> {
+    LookupScope {
+        database: current_database.unwrap_or("postgres"),
+        search_path,
+        enforce_database_scope: current_database.is_some(),
+    }
+}
+
 fn numbered_rows(
     catalog: &Catalog,
     midge: &Midge,
@@ -350,12 +371,17 @@ fn numbered_rows(
         return None;
     }
     let numbers = ColumnNumbers::load(catalog, midge, current_database);
+    let search_path = shown_search_path(session);
     Some(numbers.map(|numbers| {
         let rows = match name {
             "information_schema.columns" => {
                 return information_schema_columns(&numbers, current_database, session);
             }
-            "pg_catalog.pg_attrdef" => virtual_views_pg::pg_attrdef(&numbers, current_database),
+            "pg_catalog.pg_attrdef" => virtual_views_pg::pg_attrdef(
+                &numbers,
+                current_database,
+                &ObjectScope::new(catalog, lookup_scope(current_database, &search_path)),
+            ),
             "pg_catalog.pg_constraint" => {
                 virtual_views_constraints::pg_constraint(&numbers, current_database)
             }
@@ -742,6 +768,8 @@ fn information_schema_columns(
     session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
     let catalog = numbers.catalog();
+    let search_path = shown_search_path(session);
+    let scope = ObjectScope::new(catalog, lookup_scope(current_database, &search_path));
     let mut rows = Vec::new();
     for collection in catalog.list_table_collections_canonical() {
         if current_database
@@ -773,6 +801,7 @@ fn information_schema_columns(
                 &field.data_type,
                 ordinal,
                 constraint_for_field(&constraints, &field.name),
+                &scope,
                 current_database,
             ));
         }
@@ -800,6 +829,7 @@ fn information_schema_columns(
                 &field.data_type,
                 ordinal,
                 None,
+                &scope,
                 current_database,
             ));
         }
@@ -814,6 +844,7 @@ fn information_schema_column_row(
     data_type: &DataType,
     ordinal: i64,
     constraint: Option<&FieldConstraint>,
+    scope: &ObjectScope<'_>,
     current_database: Option<&str>,
 ) -> VirtualRow {
     let enum_udt = virtual_views_pg::enum_catalogs::column_udt(data_type);
@@ -839,7 +870,7 @@ fn information_schema_column_row(
                     constraint.identity.is_none() && constraint.generated.is_none()
                 })
                 .and_then(|constraint| {
-                    virtual_views_pg::constraint_default_expression(constraint, data_type)
+                    virtual_views_pg::constraint_default_expression(constraint, data_type, scope)
                 }),
         ),
         string(

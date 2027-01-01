@@ -2,6 +2,10 @@
 
 use std::collections::HashSet;
 
+#[path = "plan_calls.rs"]
+mod plan_calls;
+pub(crate) use plan_calls::PlanCalls;
+
 use crate::catalog::ViewMeta;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::functions::FunctionId;
@@ -27,6 +31,11 @@ pub(super) trait PlanProbe {
 
     /// A function that produces the rows of a source.
     fn table_function(&mut self, _function: &FunctionCall) -> bool {
+        false
+    }
+
+    /// A window function of the select list.
+    fn window_function(&mut self, _name: &str) -> bool {
         false
     }
 
@@ -186,32 +195,6 @@ fn contains_clock_input(expression: &Expr) -> bool {
         }
     }
     expression.any_child(contains_clock_input)
-}
-
-/// The first dependency that makes a result unfit for another statement, as
-/// its result-cache bypass reason.
-pub(crate) fn plan_dependence_including_views(
-    plan: &LogicalPlan,
-    catalog: &crate::catalog::Catalog,
-) -> Option<&'static str> {
-    [
-        (
-            ResultCacheBypassDependency::VirtualCatalog,
-            "virtual_catalog",
-        ),
-        (ResultCacheBypassDependency::Volatile, "volatile_builtin"),
-        (
-            ResultCacheBypassDependency::ClockDependent,
-            "clock_dependent_builtin",
-        ),
-        (
-            ResultCacheBypassDependency::Connection,
-            "connection_dependent_function",
-        ),
-    ]
-    .into_iter()
-    .find(|(dependency, _)| probe_plan(plan, catalog, &mut { *dependency }))
-    .map(|(_, reason)| reason)
 }
 
 /// Whether a `WITH` query calls a volatile function, in the views it reads too.
@@ -443,13 +426,16 @@ fn item_uses_with_views(
                     .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
         }
         SelectItem::Expr { expr, .. } => expr_uses_with_views(expr, catalog, visited_views, probe),
-        SelectItem::WindowFunction { function, .. } => function
-            .args
-            .iter()
-            .chain(function.filter.as_deref())
-            .chain(&function.partition_by)
-            .chain(function.order_by.iter().map(|order| &order.expr))
-            .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe)),
+        SelectItem::WindowFunction { function, .. } => {
+            probe.window_function(&function.name)
+                || function
+                    .args
+                    .iter()
+                    .chain(function.filter.as_deref())
+                    .chain(&function.partition_by)
+                    .chain(function.order_by.iter().map(|order| &order.expr))
+                    .any(|expr| expr_uses_with_views(expr, catalog, visited_views, probe))
+        }
         SelectItem::Column { .. } | SelectItem::Wildcard => false,
     }
 }

@@ -15,7 +15,7 @@ pub(crate) use execution::plan_needs_statement_data;
 pub(crate) use execution::refresh_materialized_view_concurrently_external;
 pub(crate) use execution::{check_bound_plan_constants, check_plan_constants};
 pub(crate) use execution::{
-    cte_evaluates_volatile, depends_on_statement, plan_dependence_including_views, plan_table_reads,
+    cte_evaluates_volatile, depends_on_statement, plan_table_reads, PlanCalls,
 };
 
 pub(crate) use execution::dml::{unknown_literal_value, value_to_json_for_field};

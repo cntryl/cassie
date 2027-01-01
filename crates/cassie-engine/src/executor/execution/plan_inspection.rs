@@ -1,5 +1,5 @@
 #[cfg(test)]
-use super::volatile_plan_inspection::plan_dependence_including_views;
+use super::volatile_plan_inspection::PlanCalls;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, FunctionCall, QuerySource, QueryStatement, SelectItem,
@@ -824,7 +824,7 @@ mod tests {
         let plan = logical_plan_from_select(&query);
 
         // Act
-        let dependence = plan_dependence_including_views(&plan, &crate::catalog::Catalog::new());
+        let dependence = PlanCalls::of(&plan, &crate::catalog::Catalog::new()).dependence();
 
         // Assert
         assert_eq!(dependence, Some("volatile_builtin"));
@@ -846,7 +846,7 @@ mod tests {
         let plan = logical_plan_from_select(&query);
 
         // Act
-        let dependence = plan_dependence_including_views(&plan, &catalog);
+        let dependence = PlanCalls::of(&plan, &catalog).dependence();
 
         // Assert
         assert_eq!(dependence, None);

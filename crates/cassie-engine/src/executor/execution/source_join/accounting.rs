@@ -13,7 +13,7 @@ use cassie_runtime::memory::retained::{
 };
 use cassie_runtime::CassieError;
 
-use super::{check_timeout, BatchRow, EquiJoinKeys, QueryError};
+use super::{check_timeout, check_timeout_at, BatchRow, EquiJoinKeys, QueryError};
 
 /// Joined output owns its row directory and copied payload through finalization.
 #[derive(Debug)]
@@ -25,6 +25,8 @@ pub(super) struct JoinRows {
     slots: QueryMemoryReservation,
     memory: QueryMemoryReservation,
     controls: QueryExecutionControls,
+    /// Steps of the join so far, for the deadline cadence.
+    steps: usize,
 }
 
 impl JoinRows {
@@ -53,7 +55,16 @@ impl JoinRows {
             slots: controls.reserve_query_memory(0)?,
             memory: controls.reserve_query_memory(0)?,
             controls: controls.clone(),
+            steps: 0,
         })
+    }
+
+    /// Checks cancellation at every step of the join that fills these rows,
+    /// and the deadline at the runtime's cadence.
+    pub(super) fn check_step(&mut self) -> Result<(), QueryError> {
+        check_timeout_at(&self.controls, self.steps)?;
+        self.steps = self.steps.wrapping_add(1);
+        Ok(())
     }
 
     pub(super) fn len(&self) -> usize {
@@ -80,7 +91,7 @@ impl JoinRows {
         rows: &[&BatchRow],
         build: impl FnOnce(&mut RowCombiner) -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
-        check_timeout(&self.controls)?;
+        self.check_step()?;
         // Rows keep sharing a layout once it exists, whether or not this one stays.
         self.memory.try_grow(self.combiner.layout_bytes(rows)?)?;
         self.from_operator |= rows.iter().any(|row| row.is_operator_row());
@@ -94,7 +105,7 @@ impl JoinRows {
         bytes: usize,
         build: impl FnOnce() -> BatchRow,
     ) -> Result<(), QueryError> {
-        check_timeout(&self.controls)?;
+        self.check_step()?;
         self.push_payload(bytes, |_| Ok(Some(build())))?;
         Ok(())
     }
@@ -106,7 +117,7 @@ impl JoinRows {
     ) -> Result<bool, QueryError> {
         let candidate_memory = self.memory.try_sibling(bytes)?;
         let candidate = build(&mut self.combiner)?;
-        check_timeout(&self.controls)?;
+        self.controls.check_canceled()?;
         let Some(candidate) = candidate else {
             return Ok(false);
         };
@@ -463,5 +474,54 @@ mod tests {
         );
         drop(output);
         assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_read_the_deadline_of_a_join_once_per_batch_of_steps() {
+        // Arrange
+        let settings = cassie_runtime::controls::ExecutionSettings {
+            query_timeout_ms: 1,
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let hour = std::time::Duration::from_secs(3600);
+        let expired = QueryExecutionControls::from_limits(
+            settings,
+            started.checked_sub(hour).expect("earlier instant"),
+        );
+        let live = QueryExecutionControls::from_limits(settings, started + hour);
+        let mut joined = JoinRows::try_new(&live).expect("rows");
+        joined.check_step().expect("live step");
+        joined.controls = expired;
+
+        // Act
+        let unread = (0..1000)
+            .take_while(|_| joined.check_step().is_ok())
+            .count();
+
+        // Assert
+        assert_eq!(unread, cassie_runtime::request::DEADLINE_CHECK_LANES - 1);
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_notice_a_canceled_join_at_the_next_step() {
+        // Arrange
+        let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
+        let controls = QueryExecutionControls::with_cancellation(
+            cassie_runtime::controls::ExecutionSettings::default(),
+            Instant::now(),
+            cancellation.clone(),
+        );
+        let mut joined = JoinRows::try_new(&controls).expect("rows");
+        joined.check_step().expect("live step");
+
+        // Act
+        cancellation.cancel();
+        let next = joined.check_step();
+
+        // Assert
+        assert!(next.is_err());
     }
 }

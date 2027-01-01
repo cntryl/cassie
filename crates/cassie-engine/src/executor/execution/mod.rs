@@ -79,7 +79,7 @@ pub(crate) use constant_planning::check_plan as check_plan_constants;
 pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
 pub(crate) use table_reads::plan_table_reads;
 pub(crate) use volatile_plan_inspection::{
-    cte_evaluates_volatile, depends_on_statement, plan_dependence_including_views,
+    cte_evaluates_volatile, depends_on_statement, PlanCalls,
 };
 mod cte;
 mod dispatch;
@@ -115,7 +115,7 @@ use cte::{execute_cte, CteContext};
 use dispatch::execute_physical_plan;
 use dispatch::{
     build_logical_plan, build_logical_plan_in_context, build_logical_plan_in_session,
-    check_timeout, execute_physical_plan_with_parameter_oids, execute_plan,
+    check_timeout, check_timeout_at, execute_physical_plan_with_parameter_oids, execute_plan,
     execute_plan_with_execution_breakdown, execute_plan_with_outer_row,
     execute_plan_with_parameter_oids, plan_execution_env_with_binding_context,
     plan_execution_env_with_parameter_oids, reserve_projection_output_before_building,

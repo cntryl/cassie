@@ -6,8 +6,9 @@ use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 use super::{
-    check_timeout, BatchRow, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
-    JoinRows, PendingJoinDiagnostic, QueryError, SourceExecutionEnv, VectorizedJoinSpec,
+    check_timeout, check_timeout_at, BatchRow, JoinKind, JoinResult, JoinRetentionContext,
+    JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
+    VectorizedJoinSpec,
 };
 
 #[path = "typed/column_fact.rs"]
@@ -70,13 +71,11 @@ pub(super) fn try_execute(
         check_timeout(env.controls)?;
         batches += 1;
         for lane in 0..output.batch.len() {
-            check_timeout(env.controls)?;
             let left_row = &spec.left_rows[output.left[lane]];
             let right_row =
                 output.right[lane].map_or(spec.right_template, |index| &spec.right_rows[index]);
             joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::HashOutput)?;
-                check_timeout(env.controls)?;
                 Ok(Some(rows.combine(&[left_row, right_row])))
             })?;
             matched_rows += usize::from(output.right[lane].is_some());
@@ -178,8 +177,8 @@ fn from_rows(
             )?,
         )?;
     }
-    for row in rows {
-        check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        check_timeout_at(env.controls, lane)?;
         for (_, value) in row.entries() {
             bytes = add(bytes, value_clone_bytes(value)?)?;
         }
@@ -194,8 +193,8 @@ fn from_rows(
     let mut values = (0..width)
         .map(|_| Vec::with_capacity(rows.len()))
         .collect::<Vec<_>>();
-    for row in rows {
-        check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        check_timeout_at(env.controls, lane)?;
         for (column, (_, value)) in values.iter_mut().zip(row.entries()) {
             column.push(value.clone());
         }

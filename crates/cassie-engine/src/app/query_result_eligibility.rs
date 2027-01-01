@@ -2,10 +2,7 @@
 
 use super::{Arc, Cassie, CassieSession};
 use crate::app::StatementReadControls;
-use crate::executor::{
-    plan_dependence_including_views, plan_table_reads, plan_uses_function_including_views,
-};
-use crate::planner::logical::LogicalPlan;
+use crate::executor::{plan_table_reads, PlanCalls};
 use crate::planner::physical::PhysicalPlan;
 use crate::types::Value;
 use cassie_runtime::cache::ResultVersion;
@@ -80,9 +77,10 @@ impl Cassie {
             .database
             .as_deref()
             .unwrap_or(&self.default_database);
-        let sharing = match self.plan_bypass_reason(&physical.logical) {
+        let calls = PlanCalls::of(&physical.logical, &self.catalog);
+        let sharing = match self.plan_bypass_reason(&calls) {
             Some(reason) => ResultSharing::Bypass(reason),
-            None => plan_table_reads(&physical.logical, &self.catalog, database)
+            None => plan_table_reads(&physical.logical, &calls, &self.catalog, database)
                 .map_or(ResultSharing::Database, ResultSharing::Tables),
         };
         physical
@@ -91,9 +89,9 @@ impl Cassie {
         sharing
     }
 
-    fn plan_bypass_reason(&self, plan: &LogicalPlan) -> Option<&'static str> {
-        let uses = |name: &str| plan_uses_function_including_views(plan, name, &self.catalog);
-        if let Some(reason) = plan_dependence_including_views(plan, &self.catalog) {
+    fn plan_bypass_reason(&self, calls: &PlanCalls) -> Option<&'static str> {
+        let uses = |name: &str| calls.contains(name);
+        if let Some(reason) = calls.dependence() {
             return Some(reason);
         }
         if SESSION_MUTATING_FUNCTIONS.iter().any(|name| uses(name))

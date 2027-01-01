@@ -3,8 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::plan_inspection::plan_uses_function_including_views;
-use super::volatile_plan_inspection::{probe_plan, PlanProbe};
+use super::volatile_plan_inspection::{probe_plan, PlanCalls, PlanProbe};
 use crate::catalog::{Catalog, CollectionMeta, IndexKind};
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{FunctionCall, IdentifierPath};
@@ -15,13 +14,14 @@ use crate::sql::ast::{FunctionCall, IdentifierPath};
 /// search index or rows outside the heap.
 pub(crate) fn plan_table_reads(
     plan: &LogicalPlan,
+    calls: &PlanCalls,
     catalog: &Catalog,
     database: &str,
 ) -> Option<Arc<[u64]>> {
     if catalog
         .list_functions()
         .iter()
-        .any(|function| plan_uses_function_including_views(plan, &function.name, catalog))
+        .any(|function| calls.contains(&function.name))
     {
         return None;
     }

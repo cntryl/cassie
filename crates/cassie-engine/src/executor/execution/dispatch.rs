@@ -673,6 +673,18 @@ pub(super) fn check_timeout(controls: &QueryExecutionControls) -> Result<(), Que
     Ok(())
 }
 
+/// [`check_timeout`] for step `lane` of a loop: cancellation at every step,
+/// the clock at the runtime's cadence.
+pub(super) fn check_timeout_at(
+    controls: &QueryExecutionControls,
+    lane: usize,
+) -> Result<(), QueryError> {
+    if controls.deadline_due(lane) || controls.is_canceled() {
+        check_timeout(controls)?;
+    }
+    Ok(())
+}
+
 /// Leaves `batches` charged for exactly what they hold.
 ///
 /// Rows arrive with the leases of the operator that produced them, which also

@@ -7,7 +7,7 @@ use super::super::super::subquery_eval::is_interruption;
 use super::super::super::subquery_runs::{of_known_kinds, semantic_key, ByHash, Kind};
 use super::super::super::volatile_plan_inspection::expression_evaluates_volatile;
 use super::keys::column_belongs_to;
-use super::{check_timeout, filter, scoped, BatchRow, Expr, JoinKind, JoinRowsSpec, QueryError};
+use super::{check_timeout_at, filter, scoped, BatchRow, Expr, JoinKind, JoinRowsSpec, QueryError};
 use super::{SourceExecutionEnv, Value};
 use crate::executor::semantic::SemanticKey;
 use crate::planner::lateral_filter::conjuncts;
@@ -133,8 +133,8 @@ fn row_keys(
     let context = spec.predicate_context;
     let outer = context.and_then(|context| context.outer_scope);
     let mut found = Vec::with_capacity(rows.len());
-    for row in rows {
-        check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        check_timeout_at(env.controls, lane)?;
         let scoped_row;
         let row = if outer.is_some() {
             scoped_row = scoped(row.clone(), outer);

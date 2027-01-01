@@ -1,8 +1,8 @@
 use super::{
-    accounting, check_timeout, evaluate_scoped_join_on,
-    keys::{left_key, right_key},
-    BatchRow, EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
-    JoinRows, JoinRowsSpec, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
+    accounting, check_timeout, check_timeout_at, evaluate_scoped_join_on,
+    keys::{left_key, right_key, EqualColumns},
+    BatchRow, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows,
+    JoinRowsSpec, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
 };
 use crate::executor::semantic::SemanticKey;
 use cassie_executor::join::merge_plan::{next_step, MergeStep};
@@ -12,15 +12,16 @@ struct KeyedRow<'a> {
     row: &'a BatchRow,
 }
 
-/// Joins rows whose values in all of `keys` are equal and that pass the whole
-/// `ON` condition.
+/// Joins rows whose values in all of the `equal` columns are equal and that pass
+/// the whole `ON` condition.
 pub(super) fn execute_merge_join_with_context(
     env: &SourceExecutionEnv<'_>,
-    keys: &[EquiJoinKeys],
+    equal: &EqualColumns,
     spec: JoinRowsSpec<'_>,
     keyed_probe: impl FnOnce(),
     retention: &JoinRetentionContext<'_>,
 ) -> Result<JoinResult, QueryError> {
+    let keys = equal.keys.as_slice();
     let _keyed_memory = env
         .controls
         .reserve_query_memory(accounting::keyed_rows_bytes::<KeyedRow>(
@@ -42,10 +43,10 @@ pub(super) fn execute_merge_join_with_context(
         left_index: 0,
         right_index: 0,
         output_budget: spec.row_budget.unwrap_or(usize::MAX),
+        keys_decide: equal.decide_condition(),
     };
     state.join_keyed_rows(env, spec, &left_keyed, &right_keyed, retention)?;
     append_unmatched(
-        env,
         &mut state.joined,
         spec,
         &UnmatchedRows::Left(&left_keyed[state.left_index..]),
@@ -53,7 +54,6 @@ pub(super) fn execute_merge_join_with_context(
         retention,
     )?;
     append_unmatched(
-        env,
         &mut state.joined,
         spec,
         &UnmatchedRows::Right(&right_keyed[state.right_index..]),
@@ -77,6 +77,8 @@ struct MergeJoinState {
     left_index: usize,
     right_index: usize,
     output_budget: usize,
+    /// Whether rows with equal keys always pass the `ON` condition.
+    keys_decide: bool,
 }
 
 impl MergeJoinState {
@@ -92,13 +94,12 @@ impl MergeJoinState {
             && self.left_index < left.len()
             && self.right_index < right.len()
         {
-            check_timeout(env.controls)?;
+            self.joined.check_step()?;
             match next_step(left, self.left_index, right, self.right_index, |row| {
                 &row.key
             }) {
                 MergeStep::LeftOnly { end } => {
                     append_unmatched(
-                        env,
                         &mut self.joined,
                         spec,
                         &UnmatchedRows::Left(&left[self.left_index..end]),
@@ -109,7 +110,6 @@ impl MergeJoinState {
                 }
                 MergeStep::RightOnly { end } => {
                     append_unmatched(
-                        env,
                         &mut self.joined,
                         spec,
                         &UnmatchedRows::Right(&right[self.right_index..end]),
@@ -133,12 +133,12 @@ impl MergeJoinState {
                                 left: left_group,
                                 right: right_group,
                                 output_budget: self.output_budget,
+                                keys_decide: self.keys_decide,
                             },
                             retention,
                         )?;
                     } else {
                         append_unmatched(
-                            env,
                             &mut self.joined,
                             spec,
                             &UnmatchedRows::Left(left_group),
@@ -146,7 +146,6 @@ impl MergeJoinState {
                             retention,
                         )?;
                         append_unmatched(
-                            env,
                             &mut self.joined,
                             spec,
                             &UnmatchedRows::Right(right_group),
@@ -173,8 +172,8 @@ fn keyed_rows<'a>(
     keyed
         .try_reserve_exact(rows.len())
         .map_err(|error| allocation_error(&error))?;
-    for row in rows {
-        check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        check_timeout_at(env.controls, lane)?;
         retention.before(JoinRetentionPhase::MergeKeyed)?;
         keyed.push(KeyedRow {
             key: key(row)?,
@@ -189,6 +188,7 @@ struct MergeGroupsSpec<'a> {
     left: &'a [KeyedRow<'a>],
     right: &'a [KeyedRow<'a>],
     output_budget: usize,
+    keys_decide: bool,
 }
 
 fn merge_equal_key_groups(
@@ -204,17 +204,16 @@ fn merge_equal_key_groups(
     let mut matched_rows = 0;
     'left: for (left_index, left_row) in spec.left.iter().enumerate() {
         for (right_index, right_row) in spec.right.iter().enumerate() {
-            check_timeout(env.controls)?;
             let accepted = joined.try_push_combined(left_row.row, right_row.row, |rows| {
                 retention.before(JoinRetentionPhase::MergeOutput)?;
-                check_timeout(env.controls)?;
                 let mut combined = rows.combine(&[left_row.row, right_row.row]);
-                let passes = evaluate_scoped_join_on(
-                    env,
-                    spec.rows.predicate_context,
-                    &mut combined,
-                    spec.rows.on,
-                )?;
+                let passes = spec.keys_decide
+                    || evaluate_scoped_join_on(
+                        env,
+                        spec.rows.predicate_context,
+                        &mut combined,
+                        spec.rows.on,
+                    )?;
                 Ok(passes.then_some(combined))
             })?;
             if accepted {
@@ -231,7 +230,6 @@ fn merge_equal_key_groups(
         for (index, row) in spec.left.iter().enumerate() {
             if !left_matched[index] && joined.len() < spec.output_budget {
                 append_unmatched(
-                    env,
                     joined,
                     spec.rows,
                     &UnmatchedRows::Left(std::slice::from_ref(row)),
@@ -245,7 +243,6 @@ fn merge_equal_key_groups(
         for (index, row) in spec.right.iter().enumerate() {
             if !right_matched[index] && joined.len() < spec.output_budget {
                 append_unmatched(
-                    env,
                     joined,
                     spec.rows,
                     &UnmatchedRows::Right(std::slice::from_ref(row)),
@@ -264,7 +261,6 @@ enum UnmatchedRows<'a> {
 }
 
 fn append_unmatched(
-    env: &SourceExecutionEnv<'_>,
     joined: &mut JoinRows,
     spec: JoinRowsSpec<'_>,
     rows: &UnmatchedRows<'_>,
@@ -291,7 +287,6 @@ fn append_unmatched(
         };
         joined.try_push_combined(left, right, |rows| {
             retention.before(JoinRetentionPhase::MergeOutput)?;
-            check_timeout(env.controls)?;
             Ok(Some(rows.combine(&[left, right])))
         })?;
     }

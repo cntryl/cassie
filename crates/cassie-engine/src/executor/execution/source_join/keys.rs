@@ -174,6 +174,18 @@ pub(super) struct EqualColumns {
     pub(super) has_other_conditions: bool,
 }
 
+impl EqualColumns {
+    /// Whether rows with equal keys always pass the whole condition. Keys that
+    /// were converted to one type for the comparison do not decide it.
+    pub(super) fn decide_condition(&self) -> bool {
+        !self.has_other_conditions
+            && self
+                .keys
+                .iter()
+                .all(|key| key.domain == NumericComparisonDomain::Exact && key.temporal.is_none())
+    }
+}
+
 pub(super) fn equal_columns(
     on: &Expr,
     left_columns: &[String],
@@ -250,4 +262,56 @@ pub(super) fn column_belongs_to(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{equal_columns, TemporalKey};
+    use crate::sql::ast::Expr;
+    use crate::types::extended::ExtendedType;
+
+    fn condition(sql: &str) -> Expr {
+        crate::sql::parser::parse_expression(sql).expect("condition")
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_let_plain_equal_keys_alone_decide_a_join_condition() {
+        // Arrange
+        let left = ["l.a", "l.b"].map(str::to_owned);
+        let right = ["r.a", "r.b"].map(str::to_owned);
+        let conditions = [
+            "l.a = r.a",
+            "l.a = r.a AND r.b = l.b",
+            "l.a = r.a AND l.b > 1",
+            "l.a = r.a OR l.b = r.b",
+        ];
+
+        // Act
+        let decided = conditions
+            .map(|sql| equal_columns(&condition(sql), &left, &right))
+            .map(|equal| !equal.keys.is_empty() && equal.decide_condition());
+
+        // Assert
+        assert_eq!(decided, [true, true, false, false]);
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_check_the_condition_of_keys_converted_to_one_type() {
+        // Arrange
+        let left = ["l.a".to_owned()];
+        let right = ["r.a".to_owned()];
+        let mut equal = equal_columns(&condition("l.a = r.a"), &left, &right);
+        equal.keys[0].temporal = Some(TemporalKey {
+            target: ExtendedType::Timestamp { precision: None },
+            session: None,
+        });
+
+        // Act
+        let decided = equal.decide_condition();
+
+        // Assert
+        assert!(!decided);
+    }
 }

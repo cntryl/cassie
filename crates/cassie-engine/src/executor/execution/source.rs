@@ -55,8 +55,8 @@ use super::plan_inspection;
 #[cfg(test)]
 use super::reserve_projection_output_before_building;
 use super::{
-    aggregate, aggregate_accel, aggregate_exec, batch, catalog, check_timeout, deduce_text_fields,
-    execute_plan_with_outer_row, filter, load_fulltext_index_options,
+    aggregate, aggregate_accel, aggregate_exec, batch, catalog, check_timeout, check_timeout_at,
+    deduce_text_fields, execute_plan_with_outer_row, filter, load_fulltext_index_options,
     plan_execution_env_with_parameter_oids, projection, resolve_exists_expr, row_signature, scan,
     settle_batches, sort, virtual_views, window_exec, AnalyzerConfig, Batch, BatchRow, Cassie,
     CassieSession, CteContext, ExistsResolutionContext, Expr, FunctionMeta, HashMap, HashSet,

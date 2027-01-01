@@ -74,6 +74,8 @@ pub(crate) fn format_stored_expression(expression: &str) -> String {
 
 pub(crate) use virtual_views_pg::without_outer_parentheses;
 
+#[path = "virtual_views_column_types.rs"]
+mod column_types;
 #[path = "view_updates.rs"]
 mod view_updates;
 #[path = "virtual_views_activity.rs"]
@@ -819,7 +821,7 @@ fn information_schema_column_row(
         string("table_schema", relation_schema_name(relation)),
         string("table_name", local_name(relation)),
         string("column_name", field_name),
-        string("data_type", data_type_name(data_type)),
+        string("data_type", column_types::standard_name(data_type)),
         int_value("ordinal_position", ordinal),
         string(
             "is_nullable",
@@ -856,10 +858,19 @@ fn information_schema_column_row(
             },
         ),
         string("udt_name", udt_name(data_type)),
-        optional_i64("character_maximum_length", character_length(data_type)),
-        optional_i64("numeric_precision", numeric_precision(data_type)),
-        optional_i64("numeric_scale", numeric_scale(data_type)),
-        optional_i64("datetime_precision", datetime_precision(data_type)),
+        optional_i64(
+            "character_maximum_length",
+            column_types::character_length(data_type),
+        ),
+        optional_i64(
+            "numeric_precision",
+            column_types::numeric_precision(data_type),
+        ),
+        optional_i64("numeric_scale", column_types::numeric_scale(data_type)),
+        optional_i64(
+            "datetime_precision",
+            column_types::datetime_precision(data_type),
+        ),
         string(
             "is_identity",
             if constraint
@@ -916,82 +927,5 @@ fn udt_name(data_type: &DataType) -> String {
         },
         TypeMetadata::Composite(descriptor) => descriptor.name.clone(),
         TypeMetadata::Enum(descriptor) => descriptor.name.clone(),
-    }
-}
-
-fn character_length(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::Char { length } => Some(i64::from(length.unwrap_or(1))),
-        DataType::Varchar { length }
-        | DataType::Extended(
-            crate::types::extended::ExtendedType::Bit { length }
-            | crate::types::extended::ExtendedType::VarBit { length },
-        ) => length.map(i64::from),
-        _ => None,
-    }
-}
-
-fn numeric_precision(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::SmallInt => Some(16),
-        DataType::Int => Some(32),
-        DataType::BigInt => Some(64),
-        DataType::Float => Some(53),
-        _ => None,
-    }
-}
-
-fn numeric_scale(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::SmallInt | DataType::Int | DataType::BigInt => Some(0),
-        _ => None,
-    }
-}
-
-fn datetime_precision(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::Time | DataType::Timestamp => Some(6),
-        _ => None,
-    }
-}
-
-fn data_type_name(data_type: &DataType) -> String {
-    match data_type {
-        DataType::Null => "null".to_string(),
-        DataType::SmallInt => "smallint".to_string(),
-        DataType::Int => "integer".to_string(),
-        DataType::BigInt => "bigint".to_string(),
-        DataType::Float => "double precision".to_string(),
-        DataType::Boolean => "boolean".to_string(),
-        DataType::Name => "name".to_string(),
-        DataType::Text => "text".to_string(),
-        DataType::Char { length } => match length {
-            Some(length) => format!("char({length})"),
-            None => "char".to_string(),
-        },
-        DataType::Varchar { length } => match length {
-            Some(length) => format!("varchar({length})"),
-            None => "varchar".to_string(),
-        },
-        DataType::Bytea => "bytea".to_string(),
-        DataType::Uuid => "uuid".to_string(),
-        DataType::Date => "date".to_string(),
-        DataType::Time => "time".to_string(),
-        DataType::Timestamp => "timestamp".to_string(),
-        DataType::Vector(Some(dimensions)) => format!("vector({dimensions})"),
-        DataType::Vector(None) => "vector".to_string(),
-        DataType::Json => "json".to_string(),
-        DataType::Jsonb => "jsonb".to_string(),
-        DataType::JsonPath => "jsonpath".to_string(),
-        DataType::Array(inner)
-            if matches!(inner.as_ref(), DataType::Enum(_) | DataType::Composite(_)) =>
-        {
-            "ARRAY".to_string()
-        }
-        DataType::Array(inner) => format!("{}[]", inner.type_name()),
-        DataType::Composite(_) | DataType::Enum(_) => "USER-DEFINED".to_string(),
-        DataType::Domain(descriptor) => data_type_name(&descriptor.base),
-        DataType::ObjectId(kind) => kind.name().to_string(),
-        DataType::Extended(kind) => kind.name().to_string(),
     }
 }

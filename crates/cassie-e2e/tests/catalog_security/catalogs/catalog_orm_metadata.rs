@@ -34,7 +34,7 @@ fn assert_orm_columns(rows: &OrmMetadataRows) {
                 Value::String("code".to_string()),
                 Value::Int64(2),
                 Value::String("NO".to_string()),
-                Value::String("varchar(16)".to_string()),
+                Value::String("character varying".to_string()),
                 Value::String("varchar".to_string()),
                 Value::Null,
                 Value::Int64(16),

@@ -894,3 +894,64 @@ fn should_report_composite_dependencies_on_local_table_row_types() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// The rows are those of `PostgreSQL` 19.
+///
+/// Refs #2771.
+#[test]
+fn should_describe_column_types_with_standard_names() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TYPE mood AS ENUM ('a')",
+        "CREATE DOMAIN dd AS VARCHAR(7)",
+        "CREATE TYPE comp AS (a INT)",
+        "CREATE TABLE ty (a VARCHAR(10), b VARCHAR, c CHAR(3), e TIME, f TIMESTAMP, \
+         g TIMESTAMPTZ, h TIMETZ, i INTERVAL, j NUMERIC(5,2), k REAL, l BYTEA, m UUID, n DATE, \
+         o JSON, p JSONB, q INT[], r mood, s dd, t comp, u BIT(3), v VARBIT, w INET, x NAME, \
+         y SMALLINT, z TIMESTAMP(3), aa BIGINT, ab mood[], ac VARCHAR(10)[], ad INTERVAL(3), \
+         ae TIME(2))",
+    ]);
+    let script = [sql(
+        "SELECT column_name, data_type, character_maximum_length, numeric_precision, \
+         numeric_scale, datetime_precision, udt_name, domain_name \
+         FROM information_schema.columns WHERE table_name = 'ty' ORDER BY ordinal_position",
+    )
+    .returns(&[
+        "a|character varying|10|NULL|NULL|NULL|varchar|NULL",
+        "b|character varying|NULL|NULL|NULL|NULL|varchar|NULL",
+        "c|character|3|NULL|NULL|NULL|bpchar|NULL",
+        "e|time without time zone|NULL|NULL|NULL|6|time|NULL",
+        "f|timestamp without time zone|NULL|NULL|NULL|6|timestamp|NULL",
+        "g|timestamp with time zone|NULL|NULL|NULL|6|timestamptz|NULL",
+        "h|time with time zone|NULL|NULL|NULL|6|timetz|NULL",
+        "i|interval|NULL|NULL|NULL|6|interval|NULL",
+        "j|numeric|NULL|5|2|NULL|numeric|NULL",
+        "k|real|NULL|24|NULL|NULL|float4|NULL",
+        "l|bytea|NULL|NULL|NULL|NULL|bytea|NULL",
+        "m|uuid|NULL|NULL|NULL|NULL|uuid|NULL",
+        "n|date|NULL|NULL|NULL|0|date|NULL",
+        "o|json|NULL|NULL|NULL|NULL|json|NULL",
+        "p|jsonb|NULL|NULL|NULL|NULL|jsonb|NULL",
+        "q|ARRAY|NULL|NULL|NULL|NULL|_int4|NULL",
+        "r|USER-DEFINED|NULL|NULL|NULL|NULL|mood|NULL",
+        "s|character varying|7|NULL|NULL|NULL|varchar|dd",
+        "t|USER-DEFINED|NULL|NULL|NULL|NULL|comp|NULL",
+        "u|bit|3|NULL|NULL|NULL|bit|NULL",
+        "v|bit varying|NULL|NULL|NULL|NULL|varbit|NULL",
+        "w|inet|NULL|NULL|NULL|NULL|inet|NULL",
+        "x|name|NULL|NULL|NULL|NULL|name|NULL",
+        "y|smallint|NULL|16|0|NULL|int2|NULL",
+        "z|timestamp without time zone|NULL|NULL|NULL|3|timestamp|NULL",
+        "aa|bigint|NULL|64|0|NULL|int8|NULL",
+        "ab|ARRAY|NULL|NULL|NULL|NULL|_mood|NULL",
+        "ac|ARRAY|NULL|NULL|NULL|NULL|_varchar|NULL",
+        "ad|interval|NULL|NULL|NULL|3|interval|NULL",
+        "ae|time without time zone|NULL|NULL|NULL|2|time|NULL",
+    ])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -407,6 +407,8 @@ mod output_named_like_alias;
 mod own_qualified_references;
 #[path = "sql_exists_subqueries/subqueries/own_table.rs"]
 mod own_table;
+#[path = "pagila/mod.rs"]
+mod pagila;
 #[path = "relational_qualification/pagination.rs"]
 mod pagination;
 #[path = "sql_queries/ordering/parenthesized_query_clauses.rs"]

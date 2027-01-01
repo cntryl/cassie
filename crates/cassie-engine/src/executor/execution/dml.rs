@@ -321,7 +321,7 @@ fn fit_character_length(value: &Value, data_type: &DataType) -> Result<Option<Va
         DataType::Varchar {
             length: Some(length),
         } => (Some(*length), false),
-        DataType::Char { length } => (Some(length.unwrap_or(1)), true),
+        DataType::Char { length } => (*length, true),
         _ => return Ok(None),
     };
     let Value::String(text) = value else {

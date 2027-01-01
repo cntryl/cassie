@@ -714,7 +714,7 @@ fn should_preserve_unlimited_varchar_storage() {
 fn should_retain_explicit_character_storage_bounds() {
     // Arrange
     let cases = [
-        (DataType::Char { length: None }, "μ  ", "μx", "μ"),
+        (DataType::Char { length: Some(1) }, "μ  ", "μx", "μ"),
         (DataType::Char { length: Some(2) }, "μx  ", "μxy", "μx"),
         (DataType::Varchar { length: Some(2) }, "μx", "μxy", "μx"),
         (DataType::Varchar { length: Some(0) }, "", "x", ""),
@@ -742,6 +742,28 @@ fn should_retain_explicit_character_storage_bounds() {
         );
         assert!(invalid.is_err());
     }
+}
+
+/// Refs #2776.
+#[test]
+fn should_store_text_of_any_length_given_a_character_type_without_a_bound() {
+    // Arrange
+    let schema = RowSchema::from_schema(&Schema {
+        fields: vec![FieldSchema {
+            name: "v".into(),
+            data_type: DataType::Char { length: None },
+            nullable: true,
+        }],
+    });
+
+    // Act
+    let row = encode_row(&schema, &serde_json::json!({"v": "μxyz  "})).expect("unbounded text");
+
+    // Assert
+    assert_eq!(
+        decode_row(&schema, &row).expect("unbounded read"),
+        serde_json::json!({"v": "μxyz"})
+    );
 }
 
 #[test]

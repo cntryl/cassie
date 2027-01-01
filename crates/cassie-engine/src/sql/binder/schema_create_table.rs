@@ -402,12 +402,6 @@ pub fn resolve_default_sequence(
 ) -> Result<String, CassieError> {
     let (schema, name) = match crate::catalog::parse_name(sequence).map_err(CassieError::Planner)? {
         crate::catalog::ParsedName::Unqualified(name) => {
-            let table_schema = crate::catalog::relation_schema_name(bound_table);
-            let candidate =
-                crate::catalog::canonical_relation_name(&context.database, &table_schema, &name);
-            if catalog.sequence_exists(&candidate) {
-                return Ok(candidate);
-            }
             for schema in &context.search_path {
                 let candidate =
                     crate::catalog::canonical_relation_name(&context.database, schema, &name);
@@ -415,7 +409,13 @@ pub fn resolve_default_sequence(
                     return Ok(candidate);
                 }
             }
-            return Ok(candidate);
+            // Nothing on the path: the schema of the table, as before.
+            let table_schema = crate::catalog::relation_schema_name(bound_table);
+            return Ok(crate::catalog::canonical_relation_name(
+                &context.database,
+                &table_schema,
+                &name,
+            ));
         }
         crate::catalog::ParsedName::SchemaQualified { schema, name } => (schema, name),
         crate::catalog::ParsedName::DatabaseQualified {

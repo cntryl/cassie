@@ -5,6 +5,7 @@
 use cassie::types::Value;
 
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+use crate::support_sql_script::{sql, Database};
 
 fn scope_fixture(label: &str) -> SqlFixture {
     sql_fixture(
@@ -131,4 +132,108 @@ fn should_read_the_table_in_a_function_that_a_write_calls() {
     assert_eq!(returned, numbers(&[&[100]]));
     assert_eq!(aliased, numbers(&[&[3, 100]]));
     assert_eq!(rows, numbers(&[&[1, 100], &[2, 101], &[3, 100]]));
+}
+
+/// Refs #2772.
+#[test]
+fn should_refuse_numbered_arguments_in_function_bodies() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "function_body_numbered",
+        &["CREATE TABLE numbered (a INT)"],
+    );
+    let create = |body: &str| {
+        fixture
+            .execute(&format!(
+                "CREATE FUNCTION twice(x INT) RETURNS INT IMMUTABLE AS '{body}'"
+            ))
+            .map_err(|error| error.to_string())
+    };
+
+    // Act
+    let errors = [
+        "$1 * 2",
+        "(SELECT count(*) FROM numbered WHERE a = $1)",
+        "length(''$1'') + $2",
+    ]
+    .map(|body| create(body).err());
+    let named = create("x * 2 + length(''$1'')").map(|_| ());
+
+    // Assert
+    for (error, number) in errors.into_iter().zip([1, 1, 2]) {
+        let error = error.expect("refused body");
+        assert!(
+            error.contains(&format!("parameter ${number} in the body")),
+            "{error}"
+        );
+    }
+    assert_eq!(named, Ok(()));
+}
+
+/// Versions before the refusal stored such functions. Refs #2772.
+#[test]
+fn should_refuse_a_stored_function_with_numbered_arguments_inside_another() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "function_body_stored",
+        &[
+            "CREATE TABLE numbers (v INT)",
+            "INSERT INTO numbers VALUES (7)",
+            "CREATE FUNCTION old1(x INT) RETURNS INT IMMUTABLE AS 'x * 2'",
+            "CREATE FUNCTION old2(x INT) RETURNS INT IMMUTABLE AS 'old1(x) + 1'",
+            "CREATE VIEW over_old AS SELECT old2(v) AS v FROM numbers",
+            "CREATE FUNCTION fine(x INT) RETURNS INT IMMUTABLE AS 'x + 1'",
+        ],
+    );
+    let catalog = &fixture.cassie.catalog;
+    let mut stored = catalog.get_function("old1").expect("function");
+    "$1 * 2".clone_into(&mut stored.body);
+    catalog.register_function(stored);
+
+    // Act
+    let errors = [
+        "SELECT old1(7)",
+        "SELECT old2(7)",
+        "UPDATE numbers SET v = old2(v)",
+        "SELECT * FROM over_old",
+    ]
+    .map(|sql| fixture.error(sql).to_string());
+    let fine = fixture.rows("SELECT fine(v) FROM numbers");
+
+    // Assert
+    for error in errors {
+        assert!(error.contains("parameter $1 in the body"), "{error}");
+    }
+    assert_eq!(fine, [[Value::Int64(8)]]);
+}
+
+/// The rows are those of `PostgreSQL` 19. Refs #2771.
+#[test]
+fn should_call_a_user_function_named_like_a_keyword_by_its_quoted_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE FUNCTION "end"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 9'"#,
+        r#"CREATE FUNCTION "select"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 5'"#,
+        r#"CREATE FUNCTION outer_end(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE
+           AS 'SELECT "end"(x) + 1'"#,
+        r#"CREATE VIEW over_end AS SELECT "end"(2) AS v"#,
+    ]);
+    let script = [
+        sql(r#"SELECT "end"(1), public."end"(2), "select"(1), outer_end(1)"#)
+            .returns(&["10|11|6|11"]),
+        sql(r#"SELECT "end"($1)"#).bind(&["4"]).returns(&["13"]),
+        sql("SELECT v FROM over_end").returns(&["11"]),
+        sql(r#"SELECT q."end" FROM (SELECT "end"(1)) q"#).returns(&["10"]),
+        sql(r#"SELECT "offset"(1)"#).fails("42883"),
+        sql(r#"SELECT "End"(1)"#).fails("42883"),
+        sql(r#"CREATE FUNCTION "End"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 1'"#)
+            .succeeds(),
+        sql(r#"SELECT "End"(1), public."End"(1), "end"(1)"#).returns(&["2|2|10"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
 }

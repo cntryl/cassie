@@ -486,6 +486,15 @@ impl<'a> ObjectScope<'a> {
             .is_some_and(|found| found.oid == relation.oid)
     }
 
+    /// Whether the bare `name` finds the relation of that name in `schema`.
+    #[must_use]
+    pub fn finds_bare_relation(&self, schema: &str, name: &str) -> bool {
+        self.scope
+            .relation_search_iter()
+            .find_map(|schema| self.relation_in_schema(schema, name))
+            .is_some_and(|found| found.schema.eq_ignore_ascii_case(schema))
+    }
+
     fn relation_label(&self, oid: u32) -> Option<String> {
         let relation = self.relation_by_oid(oid)?;
         Some(if self.is_visible(&relation) {

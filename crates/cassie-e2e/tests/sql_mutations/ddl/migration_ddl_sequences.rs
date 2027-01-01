@@ -160,7 +160,7 @@ fn expected_column_rows() -> Vec<Vec<Value>> {
     vec![
         vec![
             Value::String("seq_id".to_string()),
-            Value::String("nextval('postgres.public.order_ids'::regclass)".to_string()),
+            Value::String("nextval('order_ids'::regclass)".to_string()),
             Value::String("YES".to_string()),
         ],
         vec![
@@ -175,7 +175,7 @@ fn expected_attrdef_rows() -> Vec<Vec<Value>> {
     vec![vec![
         Value::String("migration_orders".to_string()),
         Value::Int64(1),
-        Value::String("nextval('postgres.public.order_ids'::regclass)".to_string()),
+        Value::String("nextval('order_ids'::regclass)".to_string()),
     ]]
 }
 
@@ -747,8 +747,8 @@ fn should_round_trip_exported_sequence_defaults_through_information_schema() {
     );
 
     // Assert
-    assert_eq!(quoted, r#"nextval('postgres.public."a''b"'::regclass)"#);
-    assert_eq!(plain, "nextval('postgres.public.simple_seq'::regclass)");
+    assert_eq!(quoted, r#"nextval('"a''b"'::regclass)"#);
+    assert_eq!(plain, "nextval('simple_seq'::regclass)");
     assert_eq!(
         query_rows(
             &cassie,

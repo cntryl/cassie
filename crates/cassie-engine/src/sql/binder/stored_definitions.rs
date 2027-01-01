@@ -111,13 +111,28 @@ pub(super) fn check_function_call(
     }
 }
 
+/// Refuses `$1` in a function body, which reads its arguments by name only. It
+/// would read a parameter of the calling statement, or NULL.
+pub(super) fn refuse_numbered_arguments(name: &str, body: &str) -> Result<(), CassieError> {
+    let number = crate::sql::parser::max_positional_parameter(body);
+    if number == 0 {
+        return Ok(());
+    }
+    Err(cassie_runtime::DiagnosticError::new(
+        "0A000",
+        format!("parameter ${number} in the body of function '{name}' is not supported"),
+    )
+    .with_hint("Use the name of the argument.")
+    .into())
+}
+
 /// Refuses `function`, or a user function that it calls in turn.
 pub(super) fn check_function(
     function: &FunctionMeta,
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    if !is_older(function) && !catalog.list_functions().iter().any(is_older) {
+    if !may_be_refused(function) && !catalog.list_functions().iter().any(may_be_refused) {
         return Ok(());
     }
     walk_function(function, catalog, context, &mut HashSet::new())
@@ -132,6 +147,7 @@ fn walk_function(
     if !seen.insert(function.name.clone()) {
         return Ok(());
     }
+    refuse_numbered_arguments(&function.name, &function.body)?;
     let Ok(body) = crate::sql::parser::parse_expression(&function.body) else {
         return Ok(());
     };
@@ -236,6 +252,11 @@ pub(super) fn bind_stored(
     }
 }
 
+/// Whether an earlier version stored `function` in a form that is refused now.
+fn may_be_refused(function: &FunctionMeta) -> bool {
+    is_older(function) || crate::sql::parser::max_positional_parameter(&function.body) > 0
+}
+
 fn is_older(function: &FunctionMeta) -> bool {
     function.definition_semantics_version < DECLARED_COLUMN_LISTS_VERSION
 }
@@ -307,8 +328,8 @@ fn user_function(
     context: &BindingContext,
 ) -> Option<FunctionMeta> {
     let functions = catalog.list_functions();
-    // Without an older function there is nothing that a call could refuse.
-    if !functions.iter().any(is_older) {
+    // Without such a function there is nothing that a call could refuse.
+    if !functions.iter().any(may_be_refused) {
         return None;
     }
     crate::catalog::function_resolution::functions_for_scope(

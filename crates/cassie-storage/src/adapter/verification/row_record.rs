@@ -92,12 +92,39 @@ mod tests {
     use super::{decode, row_id, RowHashRecord, STATES, STORED_BYTES};
     use crate::adapter::verification::compute_row_hash_record;
     use crate::adapter::RowSchema;
-    use cassie_core::types::Schema;
+    use cassie_core::types::{DataType, FieldSchema, Schema};
 
     fn record() -> RowHashRecord {
         let table = "postgres.public.items";
         let schema = RowSchema::from_schema(&Schema { fields: Vec::new() });
         compute_row_hash_record(table, table, None, &schema, "one", &serde_json::json!({}))
+    }
+
+    /// Stored hashes must still match after an update. Refs #2776.
+    #[test]
+    fn should_keep_the_hash_of_a_character_column_without_a_length() {
+        // Arrange
+        let table = "postgres.public.items";
+        let unbounded = DataType::Char { length: None };
+        let schema = RowSchema::from_schema(&Schema {
+            fields: [
+                ("a", unbounded.clone()),
+                ("b", DataType::Array(Box::new(unbounded))),
+            ]
+            .map(|(name, data_type)| FieldSchema {
+                name: name.into(),
+                data_type,
+                nullable: true,
+            })
+            .to_vec(),
+        });
+        let row = serde_json::json!({"a": "x", "b": ["y"]});
+
+        // Act
+        let record = compute_row_hash_record(table, table, None, &schema, "one", &row);
+
+        // Assert
+        assert_eq!(record.digest, "6b8d790ca17753b06455dc76805ef7c1");
     }
 
     #[test]

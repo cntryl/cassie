@@ -46,7 +46,9 @@ impl LogicalType {
             "smallint" | "int" | "bigint" => Ok(Self::Int64),
             "float" => Ok(Self::Float64),
             "boolean" => Ok(Self::Boolean),
-            "text" | "char" | "varchar" | "uuid" | "date" | "time" | "timestamp" => Ok(Self::Utf8),
+            "text" | "char" | "bpchar" | "varchar" | "uuid" | "date" | "time" | "timestamp" => {
+                Ok(Self::Utf8)
+            }
             "bytea" | "json" | "array" | "vector" | "null" => Ok(Self::Complex),
             _ if name.starts_with("char(")
                 || name.starts_with("varchar(")

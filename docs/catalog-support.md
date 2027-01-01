@@ -209,15 +209,15 @@ unaliased joins remains open under [#780](https://github.com/cntryl/cassie/issue
 | `table_schema` | Schema containing the Cassie table or view. |
 | `table_name` | Local table or view name in the connected database. |
 | `column_name` | Cassie field name. |
-| `data_type` | Cassie's PostgreSQL-facing type name. |
+| `data_type` | SQL standard type name without a length or precision, as in PostgreSQL: `character varying`, `timestamp without time zone`, `ARRAY` for arrays, `USER-DEFINED` for enums and composite types, and the base type's name for a domain. Vectors show `vector(n)`. |
 | `ordinal_position` | One-based field position. |
 | `is_nullable` | `NO` for a non-null field constraint; otherwise `YES`. |
 | `column_default` | Supported default expression, or null. |
 | `udt_name` | PostgreSQL-facing underlying type name. |
 | `character_maximum_length` | Declared character bound where applicable, or null. |
-| `numeric_precision` | Declared numeric precision where applicable, or null. |
-| `numeric_scale` | Declared numeric scale where applicable, or null. |
-| `datetime_precision` | Declared timestamp precision where applicable, or null. |
+| `numeric_precision` | Declared precision of a `numeric`, or the fixed precision in bits of an integer or floating-point type; otherwise null. |
+| `numeric_scale` | Declared scale of a `numeric`, `0` for an integer type; otherwise null. |
+| `datetime_precision` | Digits of a second for a time, timestamp or interval (`6` when none is declared), `0` for a date; otherwise null. |
 
 Rows are scoped to the connected database and reflect create, rename, drop, and restart hydration.
 Repository ORM metadata tests cover the complete supported column shape. Named-client qualification is

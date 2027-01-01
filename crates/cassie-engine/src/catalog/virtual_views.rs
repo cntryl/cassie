@@ -74,6 +74,8 @@ pub(crate) fn format_stored_expression(expression: &str) -> String {
 
 pub(crate) use virtual_views_pg::without_outer_parentheses;
 
+#[path = "virtual_views_column_types.rs"]
+mod column_types;
 #[path = "view_updates.rs"]
 mod view_updates;
 #[path = "virtual_views_activity.rs"]
@@ -107,12 +109,14 @@ use cassie_catalog::virtual_views::sequences as virtual_views_sequences;
 mod virtual_views_session_objects;
 #[path = "virtual_views_view_dependencies.rs"]
 mod virtual_views_view_dependencies;
+use crate::catalog::object_identity::ObjectScope;
 use cassie_catalog::virtual_views::row::{
     bool, bool_value, int, int_value, optional_i64, optional_string, string, text,
 };
 use cassie_catalog::virtual_views::shared_dependencies as virtual_views_shared_dependencies;
 use cassie_catalog::virtual_views::storage as virtual_views_storage;
 use cassie_catalog::virtual_views::timezones as virtual_views_timezones;
+use cassie_catalog::LookupScope;
 pub(super) use virtual_views_session_objects::{optional_timestamp_value, session_readable};
 
 #[cfg(test)]
@@ -329,6 +333,32 @@ fn pg_settings_rows(session: Option<&CassieSession>) -> Vec<VirtualRow> {
         .collect()
 }
 
+/// The search path that decides whether a shown name needs its schema.
+fn shown_search_path(
+    catalog: &Catalog,
+    session: Option<&CassieSession>,
+    current_database: Option<&str>,
+) -> Vec<String> {
+    session.map_or_else(
+        || vec![crate::catalog::DEFAULT_SCHEMA.to_owned()],
+        |session| {
+            let database = current_database.unwrap_or("postgres");
+            crate::app::resolved_search_path(catalog, database, session)
+        },
+    )
+}
+
+fn lookup_scope<'a>(
+    current_database: Option<&'a str>,
+    search_path: &'a [String],
+) -> LookupScope<'a> {
+    LookupScope {
+        database: current_database.unwrap_or("postgres"),
+        search_path,
+        enforce_database_scope: current_database.is_some(),
+    }
+}
+
 /// The views that refer to a column by its number.
 fn numbered_rows(
     catalog: &Catalog,
@@ -348,12 +378,17 @@ fn numbered_rows(
         return None;
     }
     let numbers = ColumnNumbers::load(catalog, midge, current_database);
+    let search_path = shown_search_path(catalog, session, current_database);
     Some(numbers.map(|numbers| {
         let rows = match name {
             "information_schema.columns" => {
                 return information_schema_columns(&numbers, current_database, session);
             }
-            "pg_catalog.pg_attrdef" => virtual_views_pg::pg_attrdef(&numbers, current_database),
+            "pg_catalog.pg_attrdef" => virtual_views_pg::pg_attrdef(
+                &numbers,
+                current_database,
+                &ObjectScope::new(catalog, lookup_scope(current_database, &search_path)),
+            ),
             "pg_catalog.pg_constraint" => {
                 virtual_views_constraints::pg_constraint(&numbers, current_database)
             }
@@ -740,6 +775,8 @@ fn information_schema_columns(
     session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
     let catalog = numbers.catalog();
+    let search_path = shown_search_path(catalog, session, current_database);
+    let scope = ObjectScope::new(catalog, lookup_scope(current_database, &search_path));
     let mut rows = Vec::new();
     for collection in catalog.list_table_collections_canonical() {
         if current_database
@@ -771,6 +808,7 @@ fn information_schema_columns(
                 &field.data_type,
                 ordinal,
                 constraint_for_field(&constraints, &field.name),
+                &scope,
                 current_database,
             ));
         }
@@ -798,6 +836,7 @@ fn information_schema_columns(
                 &field.data_type,
                 ordinal,
                 None,
+                &scope,
                 current_database,
             ));
         }
@@ -812,6 +851,7 @@ fn information_schema_column_row(
     data_type: &DataType,
     ordinal: i64,
     constraint: Option<&FieldConstraint>,
+    scope: &ObjectScope<'_>,
     current_database: Option<&str>,
 ) -> VirtualRow {
     let enum_udt = virtual_views_pg::enum_catalogs::column_udt(data_type);
@@ -819,7 +859,7 @@ fn information_schema_column_row(
         string("table_schema", relation_schema_name(relation)),
         string("table_name", local_name(relation)),
         string("column_name", field_name),
-        string("data_type", data_type_name(data_type)),
+        string("data_type", column_types::standard_name(data_type)),
         int_value("ordinal_position", ordinal),
         string(
             "is_nullable",
@@ -837,7 +877,7 @@ fn information_schema_column_row(
                     constraint.identity.is_none() && constraint.generated.is_none()
                 })
                 .and_then(|constraint| {
-                    virtual_views_pg::constraint_default_expression(constraint, data_type)
+                    virtual_views_pg::constraint_default_expression(constraint, data_type, scope)
                 }),
         ),
         string(
@@ -856,10 +896,19 @@ fn information_schema_column_row(
             },
         ),
         string("udt_name", udt_name(data_type)),
-        optional_i64("character_maximum_length", character_length(data_type)),
-        optional_i64("numeric_precision", numeric_precision(data_type)),
-        optional_i64("numeric_scale", numeric_scale(data_type)),
-        optional_i64("datetime_precision", datetime_precision(data_type)),
+        optional_i64(
+            "character_maximum_length",
+            column_types::character_length(data_type),
+        ),
+        optional_i64(
+            "numeric_precision",
+            column_types::numeric_precision(data_type),
+        ),
+        optional_i64("numeric_scale", column_types::numeric_scale(data_type)),
+        optional_i64(
+            "datetime_precision",
+            column_types::datetime_precision(data_type),
+        ),
         string(
             "is_identity",
             if constraint
@@ -916,82 +965,5 @@ fn udt_name(data_type: &DataType) -> String {
         },
         TypeMetadata::Composite(descriptor) => descriptor.name.clone(),
         TypeMetadata::Enum(descriptor) => descriptor.name.clone(),
-    }
-}
-
-fn character_length(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::Char { length } => Some(i64::from(length.unwrap_or(1))),
-        DataType::Varchar { length }
-        | DataType::Extended(
-            crate::types::extended::ExtendedType::Bit { length }
-            | crate::types::extended::ExtendedType::VarBit { length },
-        ) => length.map(i64::from),
-        _ => None,
-    }
-}
-
-fn numeric_precision(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::SmallInt => Some(16),
-        DataType::Int => Some(32),
-        DataType::BigInt => Some(64),
-        DataType::Float => Some(53),
-        _ => None,
-    }
-}
-
-fn numeric_scale(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::SmallInt | DataType::Int | DataType::BigInt => Some(0),
-        _ => None,
-    }
-}
-
-fn datetime_precision(data_type: &DataType) -> Option<i64> {
-    match data_type {
-        DataType::Time | DataType::Timestamp => Some(6),
-        _ => None,
-    }
-}
-
-fn data_type_name(data_type: &DataType) -> String {
-    match data_type {
-        DataType::Null => "null".to_string(),
-        DataType::SmallInt => "smallint".to_string(),
-        DataType::Int => "integer".to_string(),
-        DataType::BigInt => "bigint".to_string(),
-        DataType::Float => "double precision".to_string(),
-        DataType::Boolean => "boolean".to_string(),
-        DataType::Name => "name".to_string(),
-        DataType::Text => "text".to_string(),
-        DataType::Char { length } => match length {
-            Some(length) => format!("char({length})"),
-            None => "char".to_string(),
-        },
-        DataType::Varchar { length } => match length {
-            Some(length) => format!("varchar({length})"),
-            None => "varchar".to_string(),
-        },
-        DataType::Bytea => "bytea".to_string(),
-        DataType::Uuid => "uuid".to_string(),
-        DataType::Date => "date".to_string(),
-        DataType::Time => "time".to_string(),
-        DataType::Timestamp => "timestamp".to_string(),
-        DataType::Vector(Some(dimensions)) => format!("vector({dimensions})"),
-        DataType::Vector(None) => "vector".to_string(),
-        DataType::Json => "json".to_string(),
-        DataType::Jsonb => "jsonb".to_string(),
-        DataType::JsonPath => "jsonpath".to_string(),
-        DataType::Array(inner)
-            if matches!(inner.as_ref(), DataType::Enum(_) | DataType::Composite(_)) =>
-        {
-            "ARRAY".to_string()
-        }
-        DataType::Array(inner) => format!("{}[]", inner.type_name()),
-        DataType::Composite(_) | DataType::Enum(_) => "USER-DEFINED".to_string(),
-        DataType::Domain(descriptor) => data_type_name(&descriptor.base),
-        DataType::ObjectId(kind) => kind.name().to_string(),
-        DataType::Extended(kind) => kind.name().to_string(),
     }
 }

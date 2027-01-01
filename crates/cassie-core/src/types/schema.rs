@@ -85,7 +85,7 @@ impl DataType {
             Self::Text => "text".to_string(),
             Self::Char { length } => match length {
                 Some(length) => format!("char({length})"),
-                None => "char".to_string(),
+                None => "bpchar".to_string(),
             },
             Self::Varchar { length } => match length {
                 Some(length) => format!("varchar({length})"),

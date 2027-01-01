@@ -78,6 +78,7 @@ mod session;
 pub(crate) mod session_activity;
 mod session_objects;
 mod session_schema;
+pub(crate) use session_schema::resolved_search_path;
 mod session_sequences;
 mod session_settings;
 mod state;

@@ -3,6 +3,7 @@
 use super::expr::{parse_expression, parse_order_by, split_csv};
 use super::{lexical, FunctionCall, SqlError};
 use crate::ast::AggregateQuantifier;
+use std::borrow::Cow;
 
 #[path = "text_call.rs"]
 mod text_call;
@@ -24,6 +25,52 @@ fn without_aggregate_schema(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Words that Cassie reads as syntax when they stand before parentheses.
+/// PostgreSQL has no function with these names, so a quoted one stays an unknown
+/// function.
+const SYNTAX_NAMES: [&str; 18] = [
+    "cast",
+    "coalesce",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_time",
+    "current_timestamp",
+    "greatest",
+    "grouping",
+    "json_array",
+    "json_exists",
+    "json_table",
+    "least",
+    "localtime",
+    "localtimestamp",
+    "nullif",
+    "some",
+    "trim",
+];
+
+/// A function name without quotes that it does not need: `"substring"`, as
+/// `pg_dump` writes it, is `substring`.
+fn without_needless_quotes(name: &str) -> Cow<'_, str> {
+    if !name.contains('"') {
+        return Cow::Borrowed(name);
+    }
+    let parts = name.split('.').map(|part| {
+        let part = lexical::trim_separators(part);
+        part.strip_prefix('"')
+            .and_then(|part| part.strip_suffix('"'))
+            .filter(|plain| {
+                plain.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
+                    && plain.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
+                    && !SYNTAX_NAMES.contains(plain)
+            })
+            .unwrap_or(part)
+    });
+    Cow::Owned(parts.collect::<Vec<_>>().join("."))
+}
+
 fn parse_function_with_ordered_set_validation(
     raw: &str,
     validate_ordered_set: bool,
@@ -31,7 +78,8 @@ fn parse_function_with_ordered_set_validation(
     let Some((open, _)) = super::clauses::find_top_level_keyword_span(raw, 0, "(") else {
         return Ok(None);
     };
-    let name = without_aggregate_schema(lexical::trim_separators(&raw[..open]));
+    let written = without_needless_quotes(lexical::trim_separators(&raw[..open]));
+    let name = without_aggregate_schema(&written);
     if name.is_empty() {
         return Ok(None);
     }
@@ -448,6 +496,49 @@ fn parse_filter(raw: &str) -> Result<super::Expr, SqlError> {
 mod tests {
     use super::parse_function;
     use crate::ast::{Expr, FunctionCall, NullsOrder, SortDirection};
+
+    /// Refs #2771.
+    #[test]
+    fn should_read_quoted_function_names_like_plain_ones() {
+        // Arrange
+        let calls = [
+            "\"substring\"('abc', 1, 1)",
+            "pg_catalog.\"upper\"('a')",
+            "\"pg_catalog\".\"count\"(*)",
+            "\"Upper\"('a')",
+            "\"two words\"('a')",
+            "\"coalesce\"(1, 2)",
+            "\"current_date\"()",
+            "\"current_role\"()",
+            "\"json_array\"(1)",
+            "\"some\"(1)",
+        ];
+
+        // Act
+        let names = calls.map(|sql| {
+            parse_function(sql)
+                .expect("valid call")
+                .expect("function")
+                .name
+        });
+
+        // Assert
+        assert_eq!(
+            names,
+            [
+                "substring",
+                "pg_catalog.upper",
+                "count",
+                "\"Upper\"",
+                "\"two words\"",
+                "\"coalesce\"",
+                "\"current_date\"",
+                "\"current_role\"",
+                "\"json_array\"",
+                "\"some\"",
+            ]
+        );
+    }
 
     #[test]
     fn should_retain_aggregate_clause_structure_given_distinct_filter_and_order_when_a_call_is_parsed(

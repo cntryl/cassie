@@ -67,7 +67,6 @@ pub(crate) fn encode_value(
         DataType::Char { length } => encode_bounded_string(
             value,
             *length,
-            Some(1),
             cassie_core::types::char_text::canonical_char_text,
             "char field expects string",
             "char field expects up to {length} characters",
@@ -75,7 +74,6 @@ pub(crate) fn encode_value(
         DataType::Varchar { length } => encode_bounded_string(
             value,
             *length,
-            None,
             |text| text,
             "varchar field expects string",
             "varchar field expects up to {length} characters",
@@ -205,7 +203,6 @@ fn encode_temporal_string(
 fn encode_bounded_string(
     value: &serde_json::Value,
     length: Option<u32>,
-    default_length: Option<u32>,
     canonicalize: fn(&str) -> &str,
     type_error: &str,
     length_error: &str,
@@ -215,7 +212,7 @@ fn encode_bounded_string(
             .as_str()
             .ok_or_else(|| RowBlobValueError::InvalidValue(type_error.to_string()))?,
     );
-    if let Some(length) = length.or(default_length) {
+    if let Some(length) = length {
         let max_chars = usize::try_from(length).expect("string length limits fit in usize");
         if value.chars().count() > max_chars {
             return Err(RowBlobValueError::InvalidValue(

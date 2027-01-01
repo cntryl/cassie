@@ -167,7 +167,7 @@ impl Cassie {
         let bindings =
             BindingContext::scoped(database, view.function_dependency_search_path.clone());
         Ok(
-            match self.parse_statement_in_context(session, &view.query, bindings)? {
+            match self.parse_statement_in_context(session, &view.query, &bindings)? {
                 Reused::Cached(entry) => entry.parsed().clone(),
                 Reused::Uncached(parsed) => *parsed,
             },
@@ -179,21 +179,21 @@ impl Cassie {
         session: Option<&CassieSession>,
         sql: &str,
     ) -> Result<Reused, CassieError> {
-        self.parse_statement_in_context(session, sql, self.binding_context_for_session(session))
+        self.parse_statement_in_context(session, sql, &self.binding_context_for_session(session))
     }
 
     fn parse_statement_in_context(
         &self,
         session: Option<&CassieSession>,
         sql: &str,
-        bindings: BindingContext,
+        bindings: &BindingContext,
     ) -> Result<Reused, CassieError> {
         let parse = || {
             let catalog = self.type_catalog(session);
-            crate::sql::parse_statement_in_catalog(&catalog, &bindings, sql)
+            crate::sql::parse_statement_in_catalog(&catalog, bindings, sql)
                 .map_err(|error| crate::app::sql_error(&error))
         };
-        let Some(context) = self.statement_context(session, &bindings) else {
+        let Some(context) = self.statement_context(session, bindings) else {
             return Ok(Reused::Uncached(Box::new(parse()?)));
         };
         if let Some(entry) = self.runtime.statement_cache_lookup(sql, &context) {

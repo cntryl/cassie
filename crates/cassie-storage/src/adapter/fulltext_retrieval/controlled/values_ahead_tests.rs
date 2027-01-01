@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::super::super::{PersistedFulltextCandidateSet, PersistedFulltextDocumentStats};
-use super::{CassieError, VALUE_READ_CALLS};
+use super::{CassieError, VALUES_READ, VALUE_READ_CALLS};
 use crate::adapter::documents::SINGLE_ROWS;
 use crate::adapter::request_test_support::TestRequest;
 use crate::adapter::{IndexMeta, Midge, StorageFamily};
@@ -379,4 +379,63 @@ fn should_read_the_row_markers_of_a_column_table_together() {
     assert_eq!(found, expected);
     assert_eq!(found.document_stats.len(), ROWS);
     assert!((2..=12).contains(&calls), "{calls} calls for {ROWS} rows");
+}
+
+#[test]
+fn should_read_each_value_once_when_documents_fill_most_of_the_memory() {
+    // Arrange
+    let words = (0..1_000).map(|word| format!("word{word}"));
+    let words = words.collect::<Vec<_>>().join(" ");
+    let midge = fixture_of(CollectionStorageMode::RowStore, |_| {
+        format!("{TERM} {words}")
+    });
+    let request = TestRequest::with_budget(2 * 1024 * 1024);
+    let _setup = VALUES_READ.take();
+
+    // Act
+    let found = visited(&midge, &request).expect("visit");
+    let values = VALUES_READ.take();
+
+    // Assert
+    assert_eq!(found.len(), ROWS);
+    assert!(
+        (2 * ROWS..2 * ROWS + 128).contains(&values),
+        "{values} values for {ROWS} rows"
+    );
+}
+
+#[test]
+fn should_read_one_value_at_a_time_after_a_document_needed_the_memory() {
+    // Arrange
+    let words = (0..1_000).map(|word| format!("word{word}"));
+    let words = words.collect::<Vec<_>>().join(" ");
+    let midge = fixture_of(CollectionStorageMode::RowStore, |row| {
+        let body = if row == 100 { &words } else { "" };
+        format!("{TERM} {body}")
+    });
+    let smallest = singly(|| smallest_budget(|request| visited(&midge, request).is_ok()));
+    let calls_after = |budget| {
+        let request = TestRequest::with_budget(budget);
+        let mut calls = 0;
+        let visited = midge.visit_fulltext_term_with_request::<CassieError>(
+            TABLE,
+            INDEX,
+            TERM,
+            &request.context(),
+            |_, name, _| {
+                if name == id(100) {
+                    VALUE_READ_CALLS.set(0);
+                }
+                calls = VALUE_READ_CALLS.get();
+                Ok(())
+            },
+        );
+        visited.map(|_| calls).expect("visit")
+    };
+
+    // Act
+    let calls = [smallest, smallest + 100_000].map(calls_after);
+
+    // Assert
+    assert_eq!(calls, [ROWS - 101; 2]);
 }

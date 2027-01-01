@@ -140,8 +140,7 @@ impl ReadAhead {
             .memory
             .as_ref()
             .is_some_and(|memory| memory.bytes() > 0)
-            && controls
-                .is_some_and(|controls| controls.reserve_optional_query_memory(bytes).is_none());
+            && controls.is_some_and(|controls| !controls.has_query_memory_headroom(bytes));
         if is_short {
             self.memory = None;
         }

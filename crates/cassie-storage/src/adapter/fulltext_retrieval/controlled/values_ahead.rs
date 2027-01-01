@@ -10,18 +10,27 @@ use crate::adapter::documents::{ReadAhead, DOCUMENT_BATCH_ROWS};
 #[cfg(test)]
 thread_local! {
     static VALUE_READ_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn count_value_read_call() {
+fn count_value_read_call(values: usize) {
+    #[cfg(not(test))]
+    let _ = values;
     #[cfg(test)]
-    VALUE_READ_CALLS.set(VALUE_READ_CALLS.get() + 1);
+    {
+        VALUE_READ_CALLS.set(VALUE_READ_CALLS.get() + 1);
+        VALUES_READ.set(VALUES_READ.get() + values);
+    }
 }
 
 /// Values are read ahead only while query memory admits their stored bytes.
-/// Otherwise each value is read on its own.
+/// Otherwise each value is read on its own. So are all later values once the
+/// request needed the memory of values read ahead: reading ahead again would
+/// fetch the same values again and again.
 pub(super) struct ValuesAhead {
     ahead: ReadAhead,
     fetched: VecDeque<Option<Bytes>>,
+    is_stopped: bool,
 }
 
 impl ValuesAhead {
@@ -29,6 +38,7 @@ impl ValuesAhead {
         Self {
             ahead: ReadAhead::new(),
             fetched: VecDeque::new(),
+            is_stopped: false,
         }
     }
 
@@ -43,7 +53,7 @@ impl ValuesAhead {
     ) -> Result<Option<Bytes>, CassieError> {
         let controls = Some(context.controls);
         self.give_back(context);
-        if self.fetched.is_empty() {
+        if self.fetched.is_empty() && !self.is_stopped {
             let rows = self.ahead.rows(controls, DOCUMENT_BATCH_ROWS);
             if rows > 1 {
                 let ids = std::iter::once(id).chain(rest).take(rows);
@@ -54,7 +64,7 @@ impl ValuesAhead {
             self.ahead.release(stored_bytes(value.as_ref()));
             return Ok(value);
         }
-        count_value_read_call();
+        count_value_read_call(1);
         let value = context.tx.get(&key(id)).map_err(CassieError::from)?;
         self.ahead.learn(stored_bytes(value.as_ref()));
         Ok(value)
@@ -63,7 +73,7 @@ impl ValuesAhead {
     /// Drops the values read ahead once the request needs their memory.
     pub(super) fn give_back(&mut self, context: &ControlledCandidateDocumentContext<'_>) {
         if self.ahead.give_back(Some(context.controls)) {
-            self.fetched.clear();
+            self.stop();
         }
     }
 
@@ -74,8 +84,13 @@ impl ValuesAhead {
         bytes: usize,
     ) {
         if self.ahead.make_room(Some(context.controls), bytes) {
-            self.fetched.clear();
+            self.stop();
         }
+    }
+
+    fn stop(&mut self) {
+        self.fetched.clear();
+        self.is_stopped = true;
     }
 
     fn fetch(
@@ -88,7 +103,7 @@ impl ValuesAhead {
         }
         let read = || {
             let keys = keys.iter().map(Vec::as_slice).collect::<Vec<_>>();
-            count_value_read_call();
+            count_value_read_call(keys.len());
             context.tx.batch_get(&keys).map_err(CassieError::from)
         };
         let controls = Some(context.controls);

@@ -2,9 +2,10 @@
 mod query;
 use cassie_maintenance::projections::identity;
 use query::{
-    capture_source_generations, plan_projection_query, prepare_definition,
-    projection_binding_context, reject_nondeterministic_select, reject_unsupported_sources,
-    rename_rebuilt_output, without_char_blanks,
+    capture_source_generations, definition_binding_context, definition_functions,
+    plan_projection_query, prepare_definition, projection_binding_context,
+    reject_nondeterministic_select, reject_unsupported_sources, rename_rebuilt_output,
+    without_char_blanks,
 };
 
 #[path = "materialized_projection_payload.rs"]
@@ -166,12 +167,13 @@ fn create_materialized_relation(
         query,
         output_columns,
         &mut build,
-        (!require_source_collection).then_some(name),
+        !require_source_collection,
     )?;
 
     let mut metadata = catalog::ProjectionMeta::materialized(catalog::MaterializedProjectionSpec {
         name: name.to_string(),
         query: query.clone(),
+        definition_search_path: context.search_path.clone(),
         source_collections: build.source_collections,
         output_schema: build.schema,
         options: options.clone(),
@@ -752,7 +754,9 @@ pub(super) fn build_specific_version(
             metadata.collection
         ))
     })?;
-    let context = projection_binding_context(cassie, None, Some(&metadata.collection));
+    let context = definition_binding_context(cassie, &metadata.collection, &materialized);
+    let defined_functions = definition_functions(cassie, &materialized, &context);
+    let user_functions = defined_functions.as_ref().unwrap_or(user_functions);
     let mut build = plan_projection_query(
         cassie,
         &materialized.query,
@@ -901,7 +905,7 @@ pub(super) fn refuse_older_definition(
     let Some(definition) = &metadata.materialized else {
         return Ok(());
     };
-    let context = projection_binding_context(cassie, None, Some(&metadata.collection));
+    let context = definition_binding_context(cassie, &metadata.collection, definition);
     crate::sql::binder::check_projection(definition, &cassie.catalog, &context)
         .map_err(QueryError::Cassie)
 }

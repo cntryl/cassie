@@ -698,11 +698,17 @@ fn rename_schema_materialized_projections(
     next_schema: &str,
     relation_renames: &RelationRenames,
 ) -> Result<(), QueryError> {
+    let database = crate::catalog::schema_database_name(current_schema);
     for mut projection in cassie
         .catalog
         .list_projection_metadata()
         .into_iter()
         .filter(|projection| projection.kind == catalog::ProjectionKind::Materialized)
+        .filter(|projection| {
+            database.as_deref().is_none_or(|database| {
+                crate::catalog::relation_belongs_to_database(&projection.collection, database)
+            })
+        })
     {
         let current_name = projection.collection.clone();
         let next_name = rewrite_relation_name_from_map(
@@ -718,12 +724,22 @@ fn rename_schema_materialized_projections(
         }
         if let Some(materialized) = projection.materialized.as_mut() {
             materialized.name.clone_from(&next_name);
-            materialized.query = rewrite_schema_qualified_sql(
+            let current_local = crate::catalog::local_name(current_schema);
+            let next_local = crate::catalog::local_name(next_schema);
+            let next_query = rewrite_schema_qualified_sql(
                 cassie,
                 &materialized.query,
-                &crate::catalog::local_name(current_schema),
-                &crate::catalog::local_name(next_schema),
+                &current_local,
+                &next_local,
             );
+            changed |= materialized.query != next_query;
+            materialized.query = next_query;
+            for schema in &mut materialized.definition_search_path {
+                if schema.eq_ignore_ascii_case(&current_local) {
+                    schema.clone_from(&next_local);
+                    changed = true;
+                }
+            }
             let next_output = rewrite_relation_name_from_map(
                 &materialized.output_collection,
                 relation_renames,

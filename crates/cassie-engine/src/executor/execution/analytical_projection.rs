@@ -177,7 +177,7 @@ fn covered_analytical_projection(
         if !super::materialized_projection::preserves_base_columns(
             cassie,
             &projection.collection,
-            &materialized.query,
+            materialized,
             source,
             &needed,
         ) || !covers_columns(&materialized.output_schema, &needed)

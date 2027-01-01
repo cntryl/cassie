@@ -90,6 +90,7 @@ fn projection(name: &str, source: &str) -> ProjectionMeta {
     ProjectionMeta::materialized(MaterializedProjectionSpec {
         name: name.to_owned(),
         query: format!("SELECT id FROM {source}"),
+        definition_search_path: Vec::new(),
         source_collections: vec![source.to_owned()],
         output_schema: Schema { fields: Vec::new() },
         options: std::collections::BTreeMap::new(),

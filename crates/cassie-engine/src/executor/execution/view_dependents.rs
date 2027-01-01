@@ -230,6 +230,12 @@ pub(super) fn materialized_views_reading(
                 definition.output_schema,
             );
             view.definition_semantics_version = definition.definition_semantics_version;
+            if !definition.definition_search_path.is_empty() {
+                view.function_dependency_database =
+                    crate::catalog::relation_database_name(&view.name)
+                        .unwrap_or_else(|| cassie.default_database.clone());
+                view.function_dependency_search_path = definition.definition_search_path;
+            }
             if column.is_none_or(|column| uses_column(cassie, &target, column, &view)) {
                 Some(view)
             } else {

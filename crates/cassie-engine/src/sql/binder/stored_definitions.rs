@@ -220,10 +220,19 @@ pub(super) fn view_context(view: &ViewMeta, mut context: BindingContext) -> Bind
 }
 
 /// The context in which the query of the projection `collection` resolves names.
-pub(super) fn projection_context(collection: &str) -> BindingContext {
+pub(super) fn projection_context(
+    collection: &str,
+    definition: &MaterializedProjectionMeta,
+) -> BindingContext {
     let Some(relation) = RelationId::parse_canonical(collection) else {
         return BindingContext::default();
     };
+    if !definition.definition_search_path.is_empty() {
+        return BindingContext::scoped(
+            relation.database,
+            definition.definition_search_path.clone(),
+        );
+    }
     let mut path = vec![relation.schema.clone()];
     if !relation.schema.eq_ignore_ascii_case(DEFAULT_SCHEMA) {
         path.push(DEFAULT_SCHEMA.to_string());

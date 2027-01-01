@@ -122,3 +122,44 @@ fn should_show_a_search_path_as_text_that_sets_it_again() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2778.
+#[test]
+fn should_refresh_a_materialized_view_with_the_names_it_was_created_with() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE TABLE t (a INT)",
+        "CREATE TABLE s1.t (a INT)",
+        "INSERT INTO t VALUES (1)",
+        "INSERT INTO s1.t VALUES (50)",
+        "CREATE FUNCTION h(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 1'",
+        "CREATE FUNCTION s1.h(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 100'",
+        "CREATE TYPE mood AS ENUM ('ok')",
+        "CREATE TYPE s1.mood AS ENUM ('sad')",
+        "CREATE MATERIALIZED VIEW plain AS SELECT h(a) AS b FROM t",
+        "SET search_path TO s1, public",
+        "CREATE MATERIALIZED VIEW public.m AS SELECT h(a) AS b, 'sad'::mood AS c FROM t",
+        "CREATE MATERIALIZED VIEW public.nested AS SELECT a FROM t WHERE a IN (SELECT h(a) - 100 FROM t)",
+    ]);
+    let refreshed = |path: &str| {
+        vec![
+            sql(path).succeeds(),
+            sql("REFRESH MATERIALIZED VIEW public.plain").succeeds(),
+            sql("REFRESH MATERIALIZED VIEW public.m").succeeds(),
+            sql("REFRESH MATERIALIZED VIEW public.nested").succeeds(),
+            sql("SELECT b FROM public.plain").returns(&["2"]),
+            sql("SELECT b, c FROM public.m").returns(&["150|sad"]),
+            sql("SELECT a FROM public.nested").returns(&["50"]),
+        ]
+    };
+    let mut script = refreshed("SET search_path TO public");
+    script.extend(refreshed("SET search_path TO s1"));
+    script.extend(refreshed("SET search_path TO ''"));
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

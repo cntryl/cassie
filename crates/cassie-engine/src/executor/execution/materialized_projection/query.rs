@@ -18,15 +18,14 @@ pub(super) fn prepare_definition(
     query: &str,
     listed: &[String],
     build: &mut ProjectionBuildPlan,
-    view_name: Option<&str>,
+    is_view: bool,
 ) -> Result<String, QueryError> {
-    let Some(view_name) = view_name else {
+    if !is_view {
         return Ok(query.to_owned());
-    };
+    }
     let stored = stored_query(cassie, context, query, &build.schema)?;
-    let refresh = projection_binding_context(cassie, None, Some(view_name));
-    if stored != query || refresh.search_path != context.search_path {
-        let rebound = plan_projection_query(cassie, &stored, None, &refresh)?;
+    if stored != query {
+        let rebound = plan_projection_query(cassie, &stored, None, context)?;
         if rebound.source_collections != build.source_collections
             || rebound.schema.fields.len() != build.schema.fields.len()
             || rebound
@@ -351,6 +350,39 @@ pub(super) fn projection_binding_context(
     } else {
         cassie_binder::BindingContext::unscoped(default_database, default_path)
     }
+}
+
+/// The context in which the stored query of `collection` resolves names: the one
+/// it was created in, so that the session that refreshes it has no influence.
+pub(super) fn definition_binding_context(
+    cassie: &Cassie,
+    collection: &str,
+    definition: &crate::catalog::MaterializedProjectionMeta,
+) -> cassie_binder::BindingContext {
+    let mut context = projection_binding_context(cassie, None, Some(collection));
+    if !definition.definition_search_path.is_empty() {
+        context
+            .search_path
+            .clone_from(&definition.definition_search_path);
+    }
+    context
+}
+
+/// The functions that the stored query calls, or `None` when its record does
+/// not hold the schemas it was created with.
+pub(super) fn definition_functions(
+    cassie: &Cassie,
+    definition: &crate::catalog::MaterializedProjectionMeta,
+    context: &cassie_binder::BindingContext,
+) -> Option<HashMap<String, FunctionMeta>> {
+    (!definition.definition_search_path.is_empty()).then(|| {
+        crate::catalog::function_resolution::functions_for_scope(
+            &cassie.catalog.list_functions(),
+            &context.database,
+            &context.search_path,
+            context.scopes_database_objects(),
+        )
+    })
 }
 
 pub(super) fn reject_unsupported_sources(

@@ -25,10 +25,14 @@ pub(super) fn fix(
     let given = context.params.len();
     let mut values = Vec::new();
     let fixed = terms(expression, context, &mut values);
-    // A parameter without a value has to stay without one.
-    let lacks_value = expression
-        .any_descendant_or_self(&mut |expr| matches!(expr, Expr::Param(index) if *index >= given));
-    if values.is_empty() || lacks_value {
+    // A parameter without a value has to stay without one, and the body of a user
+    // function can hold such a parameter too.
+    let reads_other_params = expression.any_descendant_or_self(&mut |expr| match expr {
+        Expr::Param(index) => *index >= given,
+        Expr::Function(function) => is_user_function(&function.name, context),
+        _ => false,
+    });
+    if values.is_empty() || reads_other_params {
         return Ok(None);
     }
     let mut memory = controls.reserve_query_memory(0)?;
@@ -80,6 +84,13 @@ fn constant(side: &Expr, context: EvalContext<'_>, values: &mut Vec<Value>) -> E
         }
         _ => side.clone(),
     }
+}
+
+fn is_user_function(name: &str, context: EvalContext<'_>) -> bool {
+    context.user_functions.contains_key(name)
+        || context
+            .user_functions
+            .contains_key(&name.to_ascii_lowercase())
 }
 
 fn is_column(expr: &Expr) -> bool {

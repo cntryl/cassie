@@ -1,7 +1,8 @@
 use super::super::super::{constants, filter_batches, ControlledFilter};
+use crate::catalog::{FunctionArgMeta, FunctionMeta, Volatility};
 use crate::executor::batch::BatchRow;
 use crate::types::extended::ExtendedType;
-use crate::types::Value;
+use crate::types::{DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 
@@ -140,4 +141,44 @@ fn should_read_filter_constants_once_for_all_rows() {
     // Assert
     assert!(visits[0] > 0);
     assert_eq!(visits[0], visits[1]);
+}
+
+/// Refs #2768.
+#[test]
+fn should_keep_filter_constants_out_of_function_bodies() {
+    // Arrange
+    let expression =
+        crate::sql::parser::parse_expression("rate > 0.01 AND unbound(id) IS NOT NULL")
+            .expect("filter");
+    let functions = HashMap::from([(
+        "unbound".to_owned(),
+        FunctionMeta {
+            definition_semantics_version: 0,
+            name: "unbound".into(),
+            args: vec![FunctionArgMeta {
+                name: "x".into(),
+                data_type: DataType::Int,
+            }],
+            return_type: DataType::Extended(ExtendedType::Numeric(None)),
+            volatility: Volatility::Immutable,
+            body: "$1".into(),
+            object_id: 0,
+        },
+    )]);
+    let controls = controls();
+
+    // Act
+    let kept = filter_batches(
+        vec![rows()],
+        &expression,
+        &[],
+        None,
+        &functions,
+        None,
+        &controls,
+    )
+    .expect("filter");
+
+    // Assert
+    assert_eq!(ids(&kept.concat()), []);
 }

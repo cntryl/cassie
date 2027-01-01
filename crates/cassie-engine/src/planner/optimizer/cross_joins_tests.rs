@@ -27,7 +27,7 @@ fn should_keep_bound_cross_join_equalities_in_the_residual_filter() {
     let expected_filter = plan.filter.as_ref().expect("WHERE filter").clone();
 
     // Act
-    bind_equalities(&mut plan);
+    bind_equalities(&mut plan, &|_, _| false);
 
     // Assert
     let QuerySource::Join {
@@ -70,7 +70,7 @@ fn joined_order(sql: &str) -> Vec<String> {
         }
     }
     let mut plan = logical_plan(sql);
-    bind_equalities(&mut plan);
+    bind_equalities(&mut plan, &|_, _| false);
     let mut names = Vec::new();
     collect(&plan.source, &mut names);
     names
@@ -96,6 +96,51 @@ fn should_join_a_comma_separated_relation_after_one_that_it_is_connected_to() {
     // Assert
     assert_eq!(
         orders,
-        ["a c b", "a b c", "a b c", "a g c", "a b g c", "a b c"]
+        ["a c b", "a b c", "a b c", "a c g", "a b g c", "a b c"]
+    );
+}
+
+/// The joins of a comma-separated query over `a (a1)`, `b (b1)`, `c (c1)` and
+/// `d (d1)`, with `=` where an equality joins the two sides.
+fn joined_tree(sql: &str) -> String {
+    fn tree(source: &QuerySource) -> String {
+        match source {
+            QuerySource::Join {
+                left, right, kind, ..
+            } => {
+                let operator = if *kind == JoinKind::Inner { "=" } else { "x" };
+                format!("({} {operator} {})", tree(left), tree(right))
+            }
+            QuerySource::Collection(name) => name.to_string(),
+            _ => "?".to_owned(),
+        }
+    }
+    let mut plan = logical_plan(sql);
+    let has_column = |relation: &str, column: &str| column == format!("{relation}1");
+    for _ in 0..2 {
+        bind_equalities(&mut plan, &has_column);
+    }
+    tree(&plan.source)
+}
+
+/// Refs #2762
+#[test]
+fn should_join_relations_by_bare_column_names_before_products() {
+    // Arrange
+    let statements = [
+        "SELECT a1 FROM a, b WHERE a1 = b1",
+        "SELECT a1 FROM a, b, c WHERE b1 = c1",
+        "SELECT a1 FROM a, b, c, d WHERE a1 = c1 AND b1 = d.d1",
+        // Nothing tells whose column this is.
+        "SELECT a1 FROM a, b WHERE a1 = other",
+    ];
+
+    // Act
+    let trees = statements.map(joined_tree);
+
+    // Assert
+    assert_eq!(
+        trees,
+        ["(a = b)", "(a x (b = c))", "((a = c) x (b = d))", "(a x b)"]
     );
 }

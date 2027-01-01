@@ -284,7 +284,7 @@ pub(super) fn execute_query_source_in_scope(
             scope.enclosing,
             qualify,
         ),
-        QuerySource::SingleRow => execute_single_row_source(env),
+        QuerySource::SingleRow => source_values::execute_single_row(env),
         QuerySource::TableFunction { name, .. }
             if crate::sql::table_sources::is_graph_table(name) =>
         {
@@ -393,12 +393,6 @@ fn execute_collection_source(
     let batches =
         source_collection::scan_collection(env, name, row_budget, qualify, name, traversal)?;
     Ok((batches, env.cassie.catalog.text_fields(name)))
-}
-
-fn execute_single_row_source(env: &SourceExecutionEnv<'_>) -> SourceExecution {
-    let mut batches = batch::chunk_rows(vec![BatchRow::new(Vec::new())], batch::DEFAULT_BATCH_SIZE);
-    settle_batches(env.controls, &mut batches)?;
-    Ok((batches, Vec::new()))
 }
 
 fn execute_cte_source(
@@ -706,6 +700,9 @@ fn load_source_batches(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> SourceExecution {
+    // The planner has connected the relations of the outermost query only.
+    let connected = crate::planner::optimizer::connected(plan, &env.cassie.catalog);
+    let plan = connected.as_ref().unwrap_or(plan);
     // A lateral body keeps its own qualifiers (the binder only strips them
     // when no outer row is combined in), so its rows need qualified aliases.
     // Every plan reaches its source here, so a WHERE conjunct that guards a lateral

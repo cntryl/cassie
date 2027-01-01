@@ -29,6 +29,9 @@ pub struct BindingContext {
     pub older_definitions: Vec<String>,
     /// The schema of the session's temporary tables, also written as `pg_temp`.
     pub temporary_schema: Option<String>,
+    /// Whether the search path names no existing schema, so that an object
+    /// without a schema has no place to be created in.
+    pub no_schema_selected: bool,
 }
 
 impl Default for BindingContext {
@@ -53,6 +56,7 @@ impl BindingContext {
             temporal: None,
             older_definitions: Vec::new(),
             temporary_schema: None,
+            no_schema_selected: false,
         }
     }
 
@@ -66,6 +70,7 @@ impl BindingContext {
             temporal: None,
             older_definitions: Vec::new(),
             temporary_schema: None,
+            no_schema_selected: false,
         }
     }
 
@@ -83,6 +88,13 @@ impl BindingContext {
     #[must_use]
     pub fn with_temporary_schema(mut self, schema: Option<&str>) -> Self {
         self.temporary_schema = schema.map(str::to_owned);
+        self
+    }
+
+    /// Records whether the search path names no existing schema.
+    #[must_use]
+    pub fn with_no_schema_selected(mut self, no_schema_selected: bool) -> Self {
+        self.no_schema_selected = no_schema_selected;
         self
     }
 
@@ -120,6 +132,13 @@ impl BindingContext {
     #[must_use]
     pub fn current_schema(&self) -> &str {
         self.lookup_scope().current_schema()
+    }
+
+    /// The schema that a new object without a schema goes to, or `None` when
+    /// the search path names no existing schema.
+    #[must_use]
+    pub fn creation_schema(&self) -> Option<&str> {
+        (!self.no_schema_selected).then(|| self.current_schema())
     }
 
     #[must_use]

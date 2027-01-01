@@ -519,7 +519,9 @@ impl CassieSession {
     /// `PostgreSQL` compatibility registry.
     pub fn setting(&self, name: &str) -> Result<String, CassieError> {
         if name.trim().eq_ignore_ascii_case("search_path") {
-            return Ok(self.search_path().join(", "));
+            let path = self.search_path.lock();
+            let entries = path.iter().map(|entry| search_path::shown_entry(entry));
+            return Ok(entries.collect::<Vec<_>>().join(", "));
         }
         if let Some(value) = self.transaction_setting(name) {
             return Ok(value.to_string());

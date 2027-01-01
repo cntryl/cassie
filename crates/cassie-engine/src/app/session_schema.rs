@@ -1,4 +1,5 @@
 use super::{CassieSession, Catalog};
+use crate::sql::binder::existing_schemas;
 
 #[path = "session_schema/object_identifier.rs"]
 mod object_identifier;
@@ -26,29 +27,36 @@ impl std::fmt::Debug for SessionSchemaContext {
     }
 }
 
+/// The schemas in which the names of a session resolve. A path that names no
+/// existing schema still finds temporary tables and `pg_catalog`.
 pub(crate) fn resolved_search_path(
     catalog: &Catalog,
     database: &str,
     session: &CassieSession,
 ) -> Vec<String> {
-    let written = session.search_path();
-    let mut path =
-        crate::sql::binder::effective_search_path(catalog, database, &session.user, &written);
+    let mut path = selected_schemas(catalog, database, session);
+    if path.is_empty() {
+        path.push(crate::catalog::PG_CATALOG_SCHEMA.to_owned());
+    }
     if let Some(schema) = session.used_temporary_schema() {
         // First, unless the path gives `pg_temp` another place.
+        let written = session.search_path();
         let place = written.iter().position(|entry| entry == "pg_temp");
         let place = place.map_or(0, |place| {
-            crate::sql::binder::effective_search_path(
-                catalog,
-                database,
-                &session.user,
-                &written[..place],
-            )
-            .len()
+            existing_schemas(catalog, database, &session.user, &written[..place]).len()
         });
         path.insert(place, schema.to_owned());
     }
     path
+}
+
+/// The existing schemas that the search path of a session names.
+pub(crate) fn selected_schemas(
+    catalog: &Catalog,
+    database: &str,
+    session: &CassieSession,
+) -> Vec<String> {
+    existing_schemas(catalog, database, &session.user, &session.search_path())
 }
 
 impl CassieSession {
@@ -148,13 +156,13 @@ impl CassieSession {
                     .find(|schema| schema != super::USER_SEARCH_PATH_ENTRY)
             },
             |scope| {
-                resolved_search_path(
+                selected_schemas(
                     &scope.catalog,
                     self.current_database().unwrap_or(&scope.default_database),
                     self,
                 )
                 .into_iter()
-                .find(|schema| !crate::catalog::is_temporary_schema(schema))
+                .next()
             },
         )
     }

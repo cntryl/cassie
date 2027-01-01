@@ -252,7 +252,6 @@ use commands::{
     bind_enforce_retention_policy, bind_insert, bind_update, prepare_write_names,
 };
 use comments::bind_comment_on;
-pub(crate) use context::effective_search_path;
 pub(crate) use context::normalize_database_name;
 pub(crate) use context::normalize_new_relation_name;
 pub(crate) use context::normalize_new_relation_path;
@@ -261,6 +260,7 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
+pub(crate) use context::{creation_schema, effective_search_path, existing_schemas};
 pub(crate) use identity_origin::{historical_star, passes_no_identity};
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;

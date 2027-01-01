@@ -170,6 +170,8 @@ mod deferred_index_cleanup_rename;
 mod drop_database_pending_cleanup;
 #[path = "catalog_security/ddl/drop_recreate_deferred_cleanup.rs"]
 mod drop_recreate_deferred_cleanup;
+#[path = "catalog_security/namespaces/empty_search_path.rs"]
+mod empty_search_path;
 #[path = "catalog_security/catalogs/information_schema_restart_scope.rs"]
 mod information_schema_restart_scope;
 #[path = "catalog_security/catalogs/catalog.rs"]

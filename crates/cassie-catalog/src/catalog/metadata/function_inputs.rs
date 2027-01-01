@@ -145,9 +145,9 @@ impl Catalog {
                 }
             }
         }
-        // Both an empty raw path and a fully filtered path normalize to the current public default.
+        // A path that names no existing schema still finds `pg_catalog`.
         if schemas.is_empty() {
-            schemas.push(DEFAULT_SCHEMA);
+            schemas.push(PG_CATALOG_SCHEMA);
         }
         Ok(SearchPath {
             schemas,

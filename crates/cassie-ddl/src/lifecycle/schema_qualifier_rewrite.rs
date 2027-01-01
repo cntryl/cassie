@@ -38,7 +38,10 @@ fn qualifies_object(
         return true;
     };
     let last_prefix = &folded[..=name_part];
-    relations.contains(last_prefix)
+    // A stored relation may have its database in front, unlike its columns.
+    relations
+        .iter()
+        .any(|relation| relation.ends_with(last_prefix))
         || tokens
             .get(name_token + 1)
             .is_some_and(|next| next.is_punct(sql, b'('))

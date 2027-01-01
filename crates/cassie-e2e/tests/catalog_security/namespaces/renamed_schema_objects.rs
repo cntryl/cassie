@@ -194,3 +194,35 @@ fn should_leave_the_objects_of_a_schema_whose_name_differs_in_case() {
     // Assert
     assert!(harmed.is_empty(), "{}", harmed.join("\n"));
 }
+
+/// Refs #2785.
+#[test]
+fn should_rename_the_schema_of_columns_that_a_stored_query_names_with_it() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s2",
+        "CREATE TABLE s2.t (id INT PRIMARY KEY, a INT)",
+        "CREATE TABLE u (id INT PRIMARY KEY)",
+        "INSERT INTO s2.t VALUES (1, 2)",
+        "INSERT INTO u VALUES (1)",
+        "CREATE VIEW v AS SELECT s2.t.a FROM s2.t JOIN u ON s2.t.id = u.id",
+        "CREATE MATERIALIZED VIEW joined AS SELECT s2.t.a FROM s2.t JOIN u ON s2.t.id = u.id",
+        "CREATE MATERIALIZED VIEW inner_reference AS \
+         SELECT id FROM u WHERE EXISTS (SELECT 1 FROM s2.t WHERE s2.t.id = u.id)",
+    ]);
+    let script = [
+        sql("ALTER SCHEMA s2 RENAME TO s5").succeeds(),
+        sql("UPDATE s5.t SET a = 3").succeeds(),
+        sql("REFRESH MATERIALIZED VIEW joined").succeeds(),
+        sql("REFRESH MATERIALIZED VIEW inner_reference").succeeds(),
+        sql("SELECT a FROM v").returns(&["3"]),
+        sql("SELECT a FROM joined").returns(&["3"]),
+        sql("SELECT id FROM inner_reference").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

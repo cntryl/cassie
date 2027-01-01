@@ -238,6 +238,11 @@ impl<'a> StorageRequestContext<'a> {
         self.memory.optional_room(share)
     }
 
+    /// Whether `bytes` more appear to fit at this moment. This reserves nothing.
+    pub(super) fn has_query_memory_headroom(&self, bytes: usize) -> bool {
+        self.memory.has_headroom(bytes)
+    }
+
     /// Reserves memory that the caller can do without. It evicts no other
     /// owner, and a refusal is not reported as one.
     pub(super) fn reserve_optional_query_memory(

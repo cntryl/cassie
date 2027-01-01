@@ -40,7 +40,10 @@ pub use ordered_scan::OrderedRowScanRequest;
 #[doc(hidden)]
 pub use point_batch::take_row_read_calls_for_test;
 pub use point_batch::DocumentBatchReader;
+pub(super) use read_ahead::ReadAhead;
 pub use read_ahead::DOCUMENT_BATCH_ROWS;
+#[cfg(test)]
+pub(super) use read_ahead::SINGLE_ROWS;
 use report::stamp_copy_family;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 

@@ -40,7 +40,10 @@ impl ControlledRetrievalDocument {
 mod point_reader;
 #[path = "controlled/single_term.rs"]
 mod single_term;
+#[path = "controlled/values_ahead.rs"]
+mod values_ahead;
 pub use point_reader::{PointRow, RelationPointReader};
+use values_ahead::ValuesAhead;
 
 /// The heap row one authoritative point read targets.
 #[derive(Clone, Copy)]
@@ -162,48 +165,39 @@ fn validate_controlled_source_membership(
     context: &ControlledCandidateDocumentContext<'_>,
     source_ids: &BTreeSet<String>,
 ) -> Result<(), CassieError> {
-    for id in source_ids {
-        validate_controlled_source_row(context, id)?;
+    let mut rows = ValuesAhead::new();
+    let mut ids = source_ids.iter().map(String::as_str);
+    while let Some(id) = ids.next() {
+        validate_controlled_source_row(context, id, ids.clone(), &mut rows)?;
     }
     Ok(())
 }
 
-fn validate_controlled_source_row(
+/// Reports a candidate without a row. `rest` holds the candidates to validate
+/// after `id`.
+fn validate_controlled_source_row<'i>(
     context: &ControlledCandidateDocumentContext<'_>,
-    id: &str,
+    id: &'i str,
+    rest: impl Iterator<Item = &'i str>,
+    rows: &mut ValuesAhead,
 ) -> Result<(), CassieError> {
     context.controls.check_interruption()?;
-    let exists = if context.column_store {
-        let row_key = Midge::column_store_row_key(context.row_schema.relation_id, id);
-        let exists = context
-            .tx
-            .get(&row_key)
-            .map_err(CassieError::from)?
-            .is_some();
-        record_controlled_read(context.midge, context.controls)?;
-        exists
-    } else {
-        let row_key = Midge::row_key(context.row_schema.relation_id, id);
-        if context
-            .tx
-            .get(&row_key)
-            .map_err(CassieError::from)?
-            .is_some()
-        {
-            record_controlled_read(context.midge, context.controls)?;
-            true
+    let relation = context.row_schema.relation_id;
+    let row = rows.next(context, id, rest, |id| {
+        if context.column_store {
+            Midge::column_store_row_key(relation, id)
         } else {
-            record_controlled_read(context.midge, context.controls)?;
-            let legacy_key = Midge::doc_key(context.collection, id);
-            let exists = context
-                .tx
-                .get(&legacy_key)
-                .map_err(CassieError::from)?
-                .is_some();
-            record_controlled_read(context.midge, context.controls)?;
-            exists
+            Midge::row_key(relation, id)
         }
-    };
+    })?;
+    record_controlled_read(context.midge, context.controls)?;
+    let mut exists = row.is_some();
+    if !exists && !context.column_store {
+        let legacy_key = Midge::doc_key(context.collection, id);
+        let legacy = context.tx.get(&legacy_key).map_err(CassieError::from)?;
+        record_controlled_read(context.midge, context.controls)?;
+        exists = legacy.is_some();
+    }
     if !exists {
         return Err(CassieError::Execution(
             "fulltext fallback:missing_candidate_row".to_string(),
@@ -214,35 +208,46 @@ fn validate_controlled_source_row(
 
 fn load_controlled_document_stats(
     context: &ControlledCandidateDocumentContext<'_>,
-    ids: BTreeSet<String>,
+    ids: &BTreeSet<String>,
     memory: &mut RequestMemoryReservation,
 ) -> Result<BTreeMap<String, PersistedFulltextDocumentStats>, CassieError> {
     let mut stats = BTreeMap::new();
-    for id in ids {
-        let document = load_controlled_document_stat(context, &id, memory, false)?;
-        stats.insert(id, document);
+    let mut values = ValuesAhead::new();
+    let mut ids = ids.iter().map(String::as_str);
+    while let Some(id) = ids.next() {
+        let document =
+            load_controlled_document_stat(context, id, ids.clone(), &mut values, memory, false)?;
+        stats.insert(id.to_owned(), document);
     }
     Ok(stats)
 }
 
-fn load_controlled_document_stat(
+/// The statistics of `id`. `rest` holds the documents to load after it.
+fn load_controlled_document_stat<'i>(
     context: &ControlledCandidateDocumentContext<'_>,
-    id: &str,
+    id: &'i str,
+    rest: impl Iterator<Item = &'i str>,
+    values: &mut ValuesAhead,
     memory: &mut RequestMemoryReservation,
     precharge: bool,
 ) -> Result<PersistedFulltextDocumentStats, CassieError> {
     context.controls.check_interruption()?;
-    let key = Midge::fulltext_document_stats_key(context.relation_id, context.index_id, id);
-    let raw = context
-        .tx
-        .get(&key)
-        .map_err(CassieError::from)?
-        .ok_or_else(|| {
-            CassieError::Execution("fulltext fallback:missing-document-stats".to_string())
-        })?;
+    let stats_key =
+        |id: &str| Midge::fulltext_document_stats_key(context.relation_id, context.index_id, id);
+    let key = stats_key(id);
+    let raw = values.next(context, id, rest, stats_key)?.ok_or_else(|| {
+        CassieError::Execution("fulltext fallback:missing-document-stats".to_string())
+    })?;
     record_controlled_read(context.midge, context.controls)?;
+    // The decoded statistics need the memory more than values read ahead do.
+    let expanded = codec::document_stat_decode_bytes(&raw);
+    let decoded = expanded.as_ref().map_or(0, |bytes| *bytes);
+    values.make_room(
+        context,
+        key.len().saturating_add(raw.len()).saturating_add(decoded),
+    );
     if precharge {
-        let expanded = codec::document_stat_decode_bytes(&raw)?;
+        let expanded = expanded?;
         grow_memory(
             memory,
             key.len().saturating_add(raw.len()).saturating_add(expanded),
@@ -599,7 +604,7 @@ impl Midge {
             controls,
         };
         validate_controlled_source_membership(&document_context, &loaded.source_ids)?;
-        let stats = load_controlled_document_stats(&document_context, loaded.ids, &mut memory)?;
+        let stats = load_controlled_document_stats(&document_context, &loaded.ids, &mut memory)?;
         if metadata.built_generation != self.collection_generation(&collection)? {
             return Err(CassieError::Execution(
                 "fulltext fallback:stale-generation".to_string(),

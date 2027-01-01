@@ -8,14 +8,15 @@ use super::{
     codec, layout, load_controlled_document_stat, record_controlled_read,
     validate_controlled_source_row, CassieError, ControlledCandidateDocumentContext, Midge,
     PersistedFulltextCandidateSet, PersistedFulltextDocumentStats, Query, StorageRequestContext,
-    TermBlockValidator,
+    TermBlockValidator, ValuesAhead,
 };
 
+/// Calls `visit` with each document and the documents that follow it in its block.
 fn visit_postings<E: From<CassieError>>(
     context: &ControlledCandidateDocumentContext<'_>,
     term: &str,
     record: Option<&FulltextTermRecord>,
-    mut visit: impl FnMut(&str) -> Result<(), E>,
+    mut visit: impl for<'i> FnMut(&'i str, &mut dyn Iterator<Item = &'i str>) -> Result<(), E>,
 ) -> Result<usize, E> {
     let prefix = Midge::fulltext_term_postings_prefix(context.relation_id, context.index_id, term);
     let scan = context
@@ -42,8 +43,9 @@ fn visit_postings<E: From<CassieError>>(
         )?;
         validator.accept(&key, &postings)?;
         previous = next;
-        for posting in &postings {
-            visit(&posting.document_id)?;
+        let mut ids = postings.iter().map(|posting| posting.document_id.as_str());
+        while let Some(id) = ids.next() {
+            visit(id, &mut ids.clone())?;
         }
     }
     let count = validator.block_count();
@@ -123,9 +125,11 @@ impl Midge {
             posting_block_reads: 0,
         };
         // Keep artifact and source membership validation ahead of stats loading.
-        let inspect = visit_postings::<CassieError>(&context, term, record.as_ref(), |_| Ok(()))?;
-        let validate = visit_postings(&context, term, record.as_ref(), |id| {
-            validate_controlled_source_row(&context, id)
+        let inspect =
+            visit_postings::<CassieError>(&context, term, record.as_ref(), |_, _| Ok(()))?;
+        let mut rows = ValuesAhead::new();
+        let validate = visit_postings(&context, term, record.as_ref(), |id, rest| {
+            validate_controlled_source_row(&context, id, rest, &mut rows)
         })?;
         if metadata.built_generation != self.collection_generation(&collection)? {
             return Err(CassieError::Execution("fulltext fallback:stale-generation".into()).into());
@@ -133,9 +137,13 @@ impl Midge {
         // Read each statistics record once. A failed scorer stops private
         // ranking, but later artifacts still receive validation.
         let mut scoring_error = None;
-        let score = visit_postings::<E>(&context, term, record.as_ref(), |id| {
+        let mut values = ValuesAhead::new();
+        let score = visit_postings::<E>(&context, term, record.as_ref(), |id, rest| {
             let mut memory = controls.reserve(0)?;
-            let stats = load_controlled_document_stat(&context, id, &mut memory, true)?;
+            let stats =
+                load_controlled_document_stat(&context, id, rest, &mut values, &mut memory, true)?;
+            // The visitor reserves memory of its own.
+            values.give_back(&context);
             if scoring_error.is_none() {
                 scoring_error = visit(&header, id, &stats).err();
             }

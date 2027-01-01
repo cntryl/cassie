@@ -214,15 +214,15 @@ impl Cassie {
             .as_str()
             .ok_or_else(|| Self::type_input_error("character", value))?;
 
-        let max = length.unwrap_or(1) as usize;
-        if value.chars().count() <= max {
-            Ok(())
-        } else {
-            Err(cassie_runtime::DiagnosticError::new(
-                "22001",
-                format!("value too long for type character({max})"),
-            )
-            .into())
+        match length {
+            Some(max) if value.chars().count() > max as usize => {
+                Err(cassie_runtime::DiagnosticError::new(
+                    "22001",
+                    format!("value too long for type character({max})"),
+                )
+                .into())
+            }
+            _ => Ok(()),
         }
     }
 

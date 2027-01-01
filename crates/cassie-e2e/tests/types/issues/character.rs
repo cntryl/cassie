@@ -256,3 +256,37 @@ fn should_drop_the_padding_when_create_table_as_stores_text() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2776.
+#[test]
+fn should_store_text_of_any_length_in_a_bpchar_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE bp (id INT PRIMARY KEY, a BPCHAR, b BPCHAR[], c CHARACTER)",
+        "CREATE INDEX bp_a ON bp (a)",
+    ]);
+    let script = [
+        sql("INSERT INTO bp VALUES (1, 'abc', '{abcd,e}', 'x'), (2, 'de  ', NULL, NULL)")
+            .succeeds(),
+        sql("UPDATE bp SET a = a || 'def' WHERE id = 1").succeeds(),
+        sql("SELECT a || '', length(a), b, c FROM bp ORDER BY id")
+            .returns(&["abcdef|6|{abcd,e}|x", "de|2|NULL|NULL"]),
+        sql("SELECT id FROM bp WHERE a = 'de'").returns(&["2"]),
+        sql("SELECT id FROM bp WHERE a = 'abcdef   '").returns(&["1"]),
+        sql("INSERT INTO bp (id, c) VALUES (3, 'xy')").fails("22001"),
+        sql("INSERT INTO bp (id, a) VALUES (4, 'de')").succeeds(),
+        sql("SELECT count(*), count(DISTINCT a) FROM bp").returns(&["3|2"]),
+        sql("CREATE UNIQUE INDEX bp_u ON bp (a)").fails("23505"),
+        sql(
+            "SELECT character_maximum_length FROM information_schema.columns \
+             WHERE table_name = 'bp' AND column_name IN ('a', 'c') ORDER BY column_name",
+        )
+        .returns(&["NULL", "1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -8,8 +8,8 @@ const DEFAULT_FRACTION_DIGITS: i64 = 6;
 
 pub(super) fn character_length(data_type: &DataType) -> Option<i64> {
     match data_type {
-        DataType::Char { length } => Some(i64::from(length.unwrap_or(1))),
-        DataType::Varchar { length }
+        DataType::Char { length }
+        | DataType::Varchar { length }
         | DataType::Extended(ExtendedType::Bit { length } | ExtendedType::VarBit { length }) => {
             length.map(i64::from)
         }
@@ -77,8 +77,10 @@ pub(super) fn standard_name(data_type: &DataType) -> String {
         DataType::Bytea => "bytea",
         DataType::Uuid => "uuid",
         DataType::Date => "date",
-        DataType::Time => "time without time zone",
-        DataType::Timestamp => "timestamp without time zone",
+        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => "time without time zone",
+        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => {
+            "timestamp without time zone"
+        }
         DataType::Vector(Some(dimensions)) => return format!("vector({dimensions})"),
         DataType::Vector(None) => "vector",
         DataType::Json => "json",
@@ -88,8 +90,6 @@ pub(super) fn standard_name(data_type: &DataType) -> String {
         DataType::Composite(_) | DataType::Enum(_) => "USER-DEFINED",
         DataType::Domain(descriptor) => return standard_name(&descriptor.base),
         DataType::ObjectId(kind) => kind.name(),
-        DataType::Extended(ExtendedType::Time { .. }) => "time without time zone",
-        DataType::Extended(ExtendedType::Timestamp { .. }) => "timestamp without time zone",
         DataType::Extended(kind) => kind.name(),
     }
     .to_owned()

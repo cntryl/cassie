@@ -27,8 +27,25 @@ fn without_aggregate_schema(name: &str) -> &str {
 
 /// Words that start special syntax. PostgreSQL has no function with these names,
 /// so a quoted one stays an unknown function.
-const SYNTAX_NAMES: [&str; 10] = [
-    "all", "any", "array", "cast", "coalesce", "exists", "greatest", "least", "nullif", "row",
+const SYNTAX_NAMES: [&str; 18] = [
+    "all",
+    "any",
+    "array",
+    "cast",
+    "coalesce",
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "exists",
+    "greatest",
+    "grouping",
+    "least",
+    "localtime",
+    "localtimestamp",
+    "nullif",
+    "row",
+    "trim",
+    "user",
 ];
 
 /// A function name without quotes that it does not need: `"substring"`, as
@@ -490,6 +507,7 @@ mod tests {
             "\"Upper\"('a')",
             "\"two words\"('a')",
             "\"coalesce\"(1, 2)",
+            "\"current_date\"()",
         ];
 
         // Act
@@ -510,6 +528,7 @@ mod tests {
                 "\"Upper\"",
                 "\"two words\"",
                 "\"coalesce\"",
+                "\"current_date\"",
             ]
         );
     }

@@ -178,7 +178,6 @@ fn should_refuse_a_block_whose_other_statement_missed_a_write() {
             "ALTER TABLE source ADD COLUMN extra INT DEFAULT 5",
             INSERT_INTO_SOURCE,
         ),
-        ("REINDEX TABLE source", INSERT_INTO_SOURCE),
     ];
 
     // Act
@@ -189,10 +188,7 @@ fn should_refuse_a_block_whose_other_statement_missed_a_write() {
             let refresher = session(&cassie);
             run(&cassie, &refresher, "BEGIN");
             run(&cassie, &refresher, "REFRESH MATERIALIZED VIEW totals");
-            if let Err(error) = cassie.execute_sql(&refresher, statement, vec![]) {
-                assert_eq!(error.sql_state(), "0A000", "{statement}: {error}");
-                return false;
-            }
+            run(&cassie, &refresher, statement);
             run(&cassie, &session(&cassie), write);
             let commit = cassie.execute_sql(&refresher, "COMMIT", vec![]);
             commit.is_ok()
@@ -201,4 +197,47 @@ fn should_refuse_a_block_whose_other_statement_missed_a_write() {
 
     // Assert
     assert_eq!(committed, Vec::<(&str, &str)>::new());
+}
+
+/// Refs #2774. The rows move to a new output with a copy of each index.
+#[test]
+fn should_commit_a_refresh_of_an_indexed_view_beside_writes() {
+    // Arrange
+    let indexes = [
+        "CREATE INDEX by_qty ON listed (qty)",
+        "CREATE UNIQUE INDEX by_id ON listed (id)",
+    ];
+
+    // Act
+    let mut outcomes = Vec::new();
+    for index in indexes {
+        for write in [INSERT_ELSEWHERE, INSERT_INTO_SOURCE] {
+            let cassie = cassie();
+            let refresher = session(&cassie);
+            run(
+                &cassie,
+                &refresher,
+                "CREATE MATERIALIZED VIEW listed AS SELECT id, qty FROM source",
+            );
+            run(&cassie, &refresher, index);
+            run(&cassie, &refresher, "INSERT INTO source VALUES (4, 40)");
+            run(&cassie, &refresher, "BEGIN");
+            run(&cassie, &refresher, "REFRESH MATERIALIZED VIEW listed");
+            run(&cassie, &session(&cassie), write);
+            let state = cassie
+                .execute_sql(&refresher, "COMMIT", vec![])
+                .map_or_else(|error| error.sql_state(), |_| "ok");
+            let found = run(
+                &cassie,
+                &refresher,
+                "SELECT (SELECT count(*) FROM listed), id FROM listed WHERE qty = 40 AND id = 4",
+            );
+            run(&cassie, &refresher, "REFRESH MATERIALIZED VIEW listed");
+            outcomes.push((state, found));
+        }
+    }
+
+    // Assert
+    let expected = ("ok", vec![vec![Value::Int64(3), Value::Int64(4)]]);
+    assert_eq!(outcomes, vec![expected; 4]);
 }

@@ -179,11 +179,15 @@ impl CassieSession {
             } else if let Some(owner) = owner {
                 // READ COMMITTED keeps only publication dependencies as its
                 // base. It does not need to retain a second full catalog.
-                let snapshot = catalog.detached_database_transaction_base(&owner);
-                let overlay = if guarded_table {
-                    snapshot.fork_guarded_table_snapshot()
+                // Both come from one capture: what a concurrent writer changes
+                // in between would count as a change of this transaction.
+                let (snapshot, overlay) = if guarded_table {
+                    let snapshot = catalog.detached_database_transaction_base(&owner);
+                    let overlay = snapshot.fork_guarded_table_snapshot();
+                    (snapshot, overlay)
                 } else {
-                    catalog.detached_transaction_snapshot_at(snapshot.version())
+                    let overlay = catalog.detached_transaction_snapshot();
+                    (overlay.detached_database_transaction_base(&owner), overlay)
                 };
                 transaction.catalog_views.base =
                     Some(Arc::new(TransactionCatalogBase::ReadCommitted {

@@ -159,7 +159,9 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
 
     /// Whether every index this transaction added keeps its OID over `live`.
     /// Each block chose its index OIDs against its own base; a rebase must
-    /// not publish two indexes under one OID, so such a block retries.
+    /// not publish two indexes under one OID, so such a block retries. An OID
+    /// that an index of the base already had was kept on purpose: the refresh
+    /// of a materialized view copies its indexes to the new output.
     pub(super) fn new_index_identities_are_free<C>(
         &self,
         base: &Self,
@@ -187,9 +189,13 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             let Some(oid) = index.catalog_oid() else {
                 continue;
             };
-            for published in live.indexes.values() {
+            for (key, published) in &*live.indexes {
                 controls.check_interruption()?;
-                if published.catalog_oid() == Some(oid) {
+                let kept = base
+                    .indexes
+                    .get(key)
+                    .is_some_and(|index| index.catalog_oid() == Some(oid));
+                if published.catalog_oid() == Some(oid) && !kept {
                     return Ok(false);
                 }
             }

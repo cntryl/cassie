@@ -13,7 +13,8 @@ use cassie_runtime::CassieError;
 #[derive(Debug, Default)]
 pub(super) struct RowShape {
     aliases: RowAliases,
-    lookup: OnceLock<HashMap<ColumnName, usize>>,
+    /// Hashed with a random seed, since users choose the names.
+    lookup: OnceLock<HashMap<ColumnName, usize, foldhash::fast::RandomState>>,
     /// Built for a relation's rows, whose operator charges it once.
     shared: bool,
 }
@@ -39,7 +40,10 @@ impl RowShape {
     pub(super) fn index_of(&self, values: &[(ColumnName, Value)], name: &str) -> Option<usize> {
         self.lookup
             .get_or_init(|| {
-                let mut lookup = HashMap::with_capacity(values.len() + self.aliases.len());
+                let mut lookup = HashMap::with_capacity_and_hasher(
+                    values.len() + self.aliases.len(),
+                    foldhash::fast::RandomState::default(),
+                );
                 let entries = values
                     .iter()
                     .enumerate()

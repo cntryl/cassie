@@ -11,6 +11,7 @@ workspace = true
 test-hooks = []
 
 [dependencies]
+foldhash.workspace = true
 cassie-runtime.workspace = true
 cassie-core.workspace = true
 cassie-expressions.workspace = true

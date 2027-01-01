@@ -138,7 +138,13 @@ pub(crate) fn evaluate_projection_value_with_owners<R: RowAccess + ?Sized>(
     memory: Option<&EvaluationMemory>,
     deletion_memory: Option<&EvaluationMemory>,
 ) -> Result<Value, QueryError> {
-    controls.check_interruption()?;
+    if matches!(expression, Expr::Column(_)) {
+        // Reading a column takes no time of its own; the loop over the rows
+        // checks the deadline.
+        controls.check_canceled()?;
+    } else {
+        controls.check_interruption()?;
+    }
     evaluate_expr_value_with_context(
         row,
         expression,

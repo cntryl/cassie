@@ -734,8 +734,8 @@ fn distinct_values(
 ) -> Result<Option<Vec<Value>>, QueryError> {
     let mut keyed: Vec<(SemanticValue, &Value)> = Vec::new();
     let mut memory = env.controls.reserve_query_memory(0)?;
-    for row in rows {
-        super::check_timeout(env.controls)?;
+    for (lane, row) in rows.iter().enumerate() {
+        super::check_timeout_at(env.controls, lane)?;
         let Some(value) = row.get(column).filter(|value| !value.is_null()) else {
             continue;
         };

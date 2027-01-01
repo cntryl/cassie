@@ -1,6 +1,6 @@
 use super::expression_keys::Candidates;
 use super::{
-    accounting, check_timeout, evaluate_scoped_join_on, row_join_key_with_nulls,
+    accounting, check_timeout, check_timeout_at, evaluate_scoped_join_on, row_join_key_with_nulls,
     vectorized_join_selection, BatchRow, JoinKind, JoinResult, JoinRetentionContext,
     JoinRetentionPhase, JoinRows, JoinRowsSpec, PendingJoinDiagnostic, QueryError,
     SourceExecutionEnv, VectorizedJoinOutcome, VectorizedJoinSelection, VectorizedJoinSpec,
@@ -23,15 +23,13 @@ pub(super) fn execute_nested_loop_join(
 
     'left: for (left_index, left_row) in spec.left_rows.iter().enumerate() {
         let mut matched = false;
-        check_timeout(env.controls)?;
+        joined.check_step()?;
         let named = candidates.map(|candidates| candidates.of_left(left_index));
         for position in 0..named.map_or(spec.right_rows.len(), <[usize]>::len) {
             let right_index = named.map_or(position, |named| named[position]);
             let right_row = &spec.right_rows[right_index];
-            check_timeout(env.controls)?;
             let accepted = joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
-                check_timeout(env.controls)?;
                 let mut combined = rows.combine(&[left_row, right_row]);
                 let passes = matches!(spec.kind, JoinKind::Cross)
                     || evaluate_scoped_join_on(
@@ -54,7 +52,6 @@ pub(super) fn execute_nested_loop_join(
         if !matched && matches!(spec.kind, JoinKind::Left | JoinKind::Full) {
             joined.try_push_combined(left_row, spec.right_template, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
-                check_timeout(env.controls)?;
                 Ok(Some(rows.combine(&[left_row, spec.right_template])))
             })?;
             if joined.len() >= output_budget {
@@ -64,11 +61,10 @@ pub(super) fn execute_nested_loop_join(
     }
     if joined.len() < output_budget && matches!(spec.kind, JoinKind::Right | JoinKind::Full) {
         for (right_index, right_row) in spec.right_rows.iter().enumerate() {
-            check_timeout(env.controls)?;
+            joined.check_step()?;
             if !right_matched[right_index] {
                 joined.try_push_combined(spec.left_template, right_row, |rows| {
                     retention.before(JoinRetentionPhase::NestedOutput)?;
-                    check_timeout(env.controls)?;
                     Ok(Some(rows.combine(&[spec.left_template, right_row])))
                 })?;
                 if joined.len() >= output_budget {
@@ -128,7 +124,7 @@ pub(super) fn execute_vectorized_join(
         check_timeout(env.controls)?;
         batches += 1;
         for left in left_batch {
-            check_timeout(env.controls)?;
+            joined.check_step()?;
             probe_rows += 1;
             let _probe_memory = env.controls.reserve_query_memory(
                 accounting::join_key_bytes_with_nulls(
@@ -157,10 +153,8 @@ pub(super) fn execute_vectorized_join(
             let right_group = key.as_ref().and_then(|key| build.get(key));
             if let Some(right_group) = right_group {
                 for right in right_group {
-                    check_timeout(env.controls)?;
                     joined.try_push_combined(left, right, |rows| {
                         retention.before(JoinRetentionPhase::HashOutput)?;
-                        check_timeout(env.controls)?;
                         Ok(Some(rows.combine(&[left, right])))
                     })?;
                     matched_rows += 1;
@@ -171,7 +165,6 @@ pub(super) fn execute_vectorized_join(
             } else if matches!(spec.kind, JoinKind::Left) {
                 joined.try_push_combined(left, spec.right_template, |rows| {
                     retention.before(JoinRetentionPhase::HashOutput)?;
-                    check_timeout(env.controls)?;
                     Ok(Some(rows.combine(&[left, spec.right_template])))
                 })?;
                 if joined.len() >= output_budget {
@@ -205,8 +198,8 @@ fn build_hash_table<'a>(
             spec.keys.nulls_equal,
         ),
     )?;
-    for right in spec.right_rows {
-        check_timeout(env.controls)?;
+    for (lane, right) in spec.right_rows.iter().enumerate() {
+        check_timeout_at(env.controls, lane)?;
         retention.before(JoinRetentionPhase::HashBuild)?;
         if let Some(key) = row_join_key_with_nulls(
             right,

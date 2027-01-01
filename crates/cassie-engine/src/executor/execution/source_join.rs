@@ -1,8 +1,8 @@
 use super::{
-    batch, catalog, check_timeout, combine_rows, execute_query_source_in_scope, filter,
-    qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
-    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
-    SourceRowScope, Value,
+    batch, catalog, check_timeout, check_timeout_at, combine_rows, execute_query_source_in_scope,
+    filter, qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow,
+    CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution,
+    SourceExecutionEnv, SourceRowScope, Value,
 };
 use crate::app::CassieSession;
 #[cfg(test)]
@@ -370,19 +370,13 @@ fn execute_loaded_join_with_context(
                 }
                 VectorizedJoinAction::Fallback => {
                     debug_assert!(joined.is_none());
-                    merge::execute_merge_join_with_context(
-                        env,
-                        &equal.keys,
-                        spec,
-                        || {},
-                        retention,
-                    )?
+                    merge::execute_merge_join_with_context(env, &equal, spec, || {}, retention)?
                 }
                 VectorizedJoinAction::SwitchToMerge(state) => {
                     debug_assert!(joined.is_none());
                     match merge::execute_merge_join_with_context(
                         env,
-                        &equal.keys,
+                        &equal,
                         spec,
                         replacement_probe,
                         retention,
@@ -400,7 +394,7 @@ fn execute_loaded_join_with_context(
                 }
             }
         }
-        keys => merge::execute_merge_join_with_context(env, keys, spec, || {}, retention)?,
+        _ => merge::execute_merge_join_with_context(env, &equal, spec, || {}, retention)?,
     };
     Ok(joined)
 }
@@ -459,7 +453,7 @@ fn execute_lateral_join<'a>(
             // No right row can satisfy a failed preserved-side conjunct: an inner join drops
             // the row and a left join null-extends it, both without expanding the right side.
             if matches!(spec.kind, JoinKind::Left) {
-                push_null_extended_row(env, &mut joined, left_row, &right_template)?;
+                push_null_extended_row(&mut joined, left_row, &right_template)?;
                 if joined.len() >= output_budget {
                     break;
                 }
@@ -488,10 +482,8 @@ fn execute_lateral_join<'a>(
         };
         let mut matched = false;
         for right_row in &right_rows {
-            check_timeout(env.controls)?;
             let accepted = joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
-                check_timeout(env.controls)?;
                 let mut combined = rows.combine(&[left_row, right_row]);
                 let context = Some(JoinPredicateContext {
                     subqueries: &subqueries,
@@ -514,7 +506,7 @@ fn execute_lateral_join<'a>(
         }
 
         if !matched && matches!(spec.kind, JoinKind::Left | JoinKind::Full) {
-            push_null_extended_row(env, &mut joined, left_row, &right_template)?;
+            push_null_extended_row(&mut joined, left_row, &right_template)?;
             if joined.len() >= output_budget {
                 break;
             }
@@ -536,13 +528,11 @@ fn execute_lateral_join<'a>(
 }
 
 fn push_null_extended_row(
-    env: &SourceExecutionEnv<'_>,
     joined: &mut JoinRows,
     left_row: &BatchRow,
     right_template: &BatchRow,
 ) -> Result<(), QueryError> {
     joined.try_push_combined(left_row, right_template, |rows| {
-        check_timeout(env.controls)?;
         Ok(Some(rows.combine(&[left_row, right_template])))
     })?;
     Ok(())
@@ -578,6 +568,8 @@ fn evaluate_scoped_join_on(
     row: &mut BatchRow,
     on: &Expr,
 ) -> Result<bool, QueryError> {
+    // One condition can take long, so the batch cadence of the rows is too rare.
+    check_timeout(env.controls)?;
     row.set_outer_scope(context.and_then(|context| context.outer_scope.cloned()));
     let result = evaluate_join_on(env, context, row, on);
     row.set_outer_scope(None);
@@ -848,7 +840,7 @@ fn flatten_join_rows(
     })?;
     for batch in batches {
         for row in batch {
-            check_timeout(env.controls)?;
+            check_timeout_at(env.controls, rows.len())?;
             rows.push(row);
         }
     }

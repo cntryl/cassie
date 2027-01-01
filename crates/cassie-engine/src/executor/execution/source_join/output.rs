@@ -81,11 +81,15 @@ fn controlled_text_fields(
     let Some(longest_name) = longest_name else {
         return Ok(Vec::new());
     };
-    let _scratch = env
+    let mut scratch = env
         .controls
         .reserve_query_memory(add(512, mul(longest_name, 32)?)?)?;
     let mut keys = HashSet::<String>::new();
     let mut fields = Vec::<String>::new();
+    // The spellings so far, in the order of their columns. Rows repeat that
+    // order, so the next one is almost always the one after the last match.
+    let mut seen = Vec::<&str>::new();
+    let mut next = 0;
     let mut table_bytes = 0;
     let mut key_heap = 0;
     for (lane, row) in rows.iter().enumerate() {
@@ -98,10 +102,20 @@ fn controlled_text_fields(
             if !matches!(value, Value::String(_) | Value::Json(_)) {
                 continue;
             }
-            // The last retained spelling is already in the canonical set.
-            if fields.last().is_some_and(|field| field == name.as_str()) {
+            let name = name.as_str();
+            if let Some(found) = (next..seen.len())
+                .chain(0..next)
+                .find(|index| seen[*index] == name)
+            {
+                next = (found + 1) % seen.len();
                 continue;
             }
+            // Growing can hold the old list beside one of twice its size.
+            scratch.try_grow(3 * size_of::<&str>())?;
+            seen.try_reserve(1)
+                .map_err(|error| allocation_error(&error))?;
+            seen.push(name);
+            next = 0;
             #[cfg(test)]
             TEXT_KEYS.set(TEXT_KEYS.get() + 1);
             let key = crate::sql::ColumnIdentifierPath::stored_row_lookup_key(name);
@@ -191,6 +205,36 @@ mod tests {
 
         // Assert
         assert_eq!(fields, ["u.a", "b"]);
+        assert_eq!(TEXT_KEYS.take(), 3);
+        assert_eq!(controls.current_query_memory_bytes(), memory.bytes());
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_parse_each_of_several_text_names_once() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        let controls = cassie.runtime.query_controls(Instant::now());
+        let functions = HashMap::new();
+        let env = source_execution_env(&cassie, None, &functions, &[], &controls);
+        let mut memory = controls.reserve_query_memory(0).unwrap();
+        let rows = (0..50)
+            .map(|row| {
+                let text = |name: &str| (name.into(), Value::String("x".into()));
+                let mut entries = vec![text("t.a"), text("t.b"), text("u.a")];
+                if row % 2 == 1 {
+                    entries.swap(0, 2);
+                }
+                BatchRow::new(entries)
+            })
+            .collect::<Vec<_>>();
+        TEXT_KEYS.take();
+
+        // Act
+        let fields = controlled_text_fields(&env, &rows, &mut memory).unwrap();
+
+        // Assert
+        assert_eq!(fields, ["t.a", "t.b", "u.a"]);
         assert_eq!(TEXT_KEYS.take(), 3);
         assert_eq!(controls.current_query_memory_bytes(), memory.bytes());
     }

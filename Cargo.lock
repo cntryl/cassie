@@ -1015,6 +1015,7 @@ dependencies = [
  "cassie-runtime",
  "cassie-sql",
  "cassie-storage",
+ "foldhash",
  "num-bigint 0.5.1",
  "num-traits",
  "serde_json",

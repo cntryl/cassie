@@ -3,8 +3,8 @@ use crate::types::ColumnName;
 use std::mem::size_of;
 
 use super::{
-    check_timeout, filter, group_expr_name, state_input, AggregateExecutionContext, BatchRow, Expr,
-    QueryError, SemanticKey, Value,
+    filter, group_expr_name, state_input, AggregateExecutionContext, BatchRow, Expr, QueryError,
+    SemanticKey, Value,
 };
 use crate::executor::semantic::SemanticValue;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -40,7 +40,7 @@ pub(super) fn group_values(
         resolver: None,
     };
     for expr in &context.plan.group_by {
-        check_timeout(context.controls)?;
+        context.controls.check_canceled()?;
         let bound = match expr {
             Expr::Column(name) => name.len(),
             _ => mul(
@@ -98,7 +98,7 @@ pub(super) fn group_signature(
 ) -> Result<(QueryMemoryReservation, SemanticKey), QueryError> {
     let mut parts = KeyBuffer::<SemanticValue>::new(context)?;
     for (expr, (_, value)) in context.plan.group_by.iter().zip(&values.values) {
-        check_timeout(context.controls)?;
+        context.controls.check_canceled()?;
         let (part, memory) = crate::executor::sort::key_part::convert_group_key(
             row,
             expr,

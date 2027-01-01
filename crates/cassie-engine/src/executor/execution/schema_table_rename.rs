@@ -9,6 +9,11 @@ use cassie_ddl::lifecycle::relation_reference_text::{
     apply_relation_replacements, possible_table_reference, RelationRewriteNames,
 };
 
+use super::super::materialized_projection::query::names_a_cte;
+use super::super::view_dependents::{
+    definition_context, definition_relations, parsed_select, DefinitionNames,
+};
+
 struct Dependents {
     views: Vec<crate::catalog::ViewMeta>,
     projections: Vec<crate::catalog::ProjectionMeta>,
@@ -28,7 +33,11 @@ impl Dependents {
         };
         for view in views {
             if cassie.catalog.is_sql_materialized_view(&view.name) {
-                validate_rewritten_view_in_catalog(cassie, catalog, &view, kind)?;
+                let relations = moved_relations(cassie, &view.name, moved);
+                validate_rewritten_definition(cassie, catalog, &view, &relations, kind)?;
+                if let Some(moved) = moved {
+                    require_same_relations(cassie, catalog, &view, &relations, moved, kind)?;
+                }
                 let mut projection = cassie
                     .catalog
                     .get_materialized_projection(&view.name)
@@ -138,7 +147,81 @@ pub(super) fn validate_rewritten_view_in_catalog(
     view: &crate::catalog::ViewMeta,
     kind: &str,
 ) -> Result<(), QueryError> {
-    let context = view_binding_context(cassie, catalog, view);
+    validate_rewritten_definition(cassie, catalog, view, &[], kind)
+}
+
+/// The relations of the stored query of `view` after the rename `moved`.
+fn moved_relations(cassie: &Cassie, view: &str, moved: Option<(&str, &str)>) -> Vec<String> {
+    let mut relations = definition_relations(cassie, view);
+    if let Some((previous, next)) = moved {
+        for relation in &mut relations {
+            if same_relation(cassie, relation, previous) {
+                next.clone_into(relation);
+            }
+        }
+    }
+    relations
+}
+
+/// Refuses a rename after which the stored query of a materialized view reads
+/// other relations, because a reference in its text was not found.
+fn require_same_relations(
+    cassie: &Cassie,
+    catalog: &crate::catalog::Catalog,
+    view: &crate::catalog::ViewMeta,
+    relations: &[String],
+    (previous, next): (&str, &str),
+    kind: &str,
+) -> Result<(), QueryError> {
+    let read = |query: &str, catalog: &crate::catalog::Catalog, relations: &[String]| {
+        let mut stored = view.clone();
+        query.clone_into(&mut stored.query);
+        let context = view_binding_context(cassie, catalog, &stored, relations);
+        parsed_select(cassie, &stored).map(|select| {
+            crate::sql::binder::select_referenced_relations(&select)
+                .into_iter()
+                .map(|written| {
+                    crate::sql::binder::resolve_relation_name(&written, catalog, &context)
+                        .unwrap_or(written)
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        })
+    };
+    let before = cassie
+        .catalog
+        .get_materialized_projection(&view.name)
+        .and_then(|projection| projection.materialized)
+        .and_then(|definition| {
+            let relations = definition_relations(cassie, &view.name);
+            read(&definition.query, &cassie.catalog, &relations)
+        })
+        .map(|names| {
+            names
+                .into_iter()
+                .map(|name| {
+                    if same_relation(cassie, &name, previous) {
+                        next.to_owned()
+                    } else {
+                        name
+                    }
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+    if before.is_some() && before == read(&view.query, catalog, relations) {
+        Ok(())
+    } else {
+        Err(unsafe_dependent_view_error(&view.name, kind))
+    }
+}
+
+fn validate_rewritten_definition(
+    cassie: &Cassie,
+    catalog: &crate::catalog::Catalog,
+    view: &crate::catalog::ViewMeta,
+    relations: &[String],
+    kind: &str,
+) -> Result<(), QueryError> {
+    let context = view_binding_context(cassie, catalog, view, relations);
     let parsed = super::super::domain_view_dependents::parse_view(cassie, &view.query, None)
         .ok_or_else(|| unsafe_dependent_view_error(&view.name, kind))?;
     let bound = crate::sql::binder::bind_with_context(parsed, catalog, &context)
@@ -164,7 +247,11 @@ fn view_binding_context(
     cassie: &Cassie,
     catalog: &crate::catalog::Catalog,
     view: &crate::catalog::ViewMeta,
+    relations: &[String],
 ) -> cassie_binder::BindingContext {
+    if let Some(context) = definition_context(cassie, view, relations) {
+        return context;
+    }
     let raw_catalog_names =
         super::super::domain_view_dependents::parse_view(cassie, &view.query, None).is_some_and(
             |parsed| {
@@ -248,13 +335,16 @@ fn prepare_column_view_renames(
     );
     let mut rewritten = Vec::with_capacity(dependents.len());
     for mut view in dependents {
-        let Some(select) =
-            crate::executor::execution::view_dependents::parsed_select(cassie, &view)
-        else {
+        let Some(select) = parsed_select(cassie, &view) else {
             return Err(unsafe_dependent_view_error(&view.name, "column"));
         };
         let mut qualifiers = std::collections::BTreeSet::new();
-        collect_target_qualifiers(cassie, &select.source, &target, &mut qualifiers);
+        let reads = DefinitionTarget {
+            cassie,
+            names: DefinitionNames::new(cassie, &view),
+            target: &target,
+        };
+        reads.collect_qualifiers(&select.source, &mut qualifiers);
         // A scalar SELECT without a surrounding FROM owns its own qualifier.
         // Do not flatten aliases across sibling or shadowing query scopes.
         if let [crate::sql::ast::SelectItem::Expr { expr, .. }] = select.projection.as_slice() {
@@ -266,12 +356,15 @@ fn prepare_column_view_renames(
             if let Some(crate::sql::ast::QueryStatement::Select(inner)) =
                 scalar.map(|statement| &statement.statement)
             {
-                collect_target_qualifiers(cassie, &inner.source, &target, &mut qualifiers);
+                reads.collect_qualifiers(&inner.source, &mut qualifiers);
             }
+        }
+        if reads.shares_a_qualifier(&qualifiers) {
+            return Err(unsafe_dependent_view_error(&view.name, "column"));
         }
         let references = crate::sql::binder::select_referenced_relations(&select);
         let unqualified_safe = references.iter().all(|written| {
-            let Some(collection) = cassie.catalog.get_collection(written) else {
+            let Some(collection) = reads.collection(written) else {
                 if let Some(candidate) = cassie.catalog.get_view(written) {
                     return !candidate
                         .schema
@@ -311,9 +404,8 @@ fn prepare_column_view_renames(
                 Some(crate::sql::ast::SelectItem::Wildcard)
             )
             && references.iter().all(|written| {
-                cassie
-                    .catalog
-                    .get_collection(written)
+                reads
+                    .collection(written)
                     .is_none_or(|collection| collection.name == target)
             }) {
             expand_renamed_column_wildcard(&view, from, to)?
@@ -330,49 +422,62 @@ fn prepare_column_view_renames(
     Ok(rewritten)
 }
 
-fn collect_target_qualifiers(
-    cassie: &Cassie,
-    source: &crate::sql::ast::QuerySource,
-    target: &str,
-    qualifiers: &mut std::collections::BTreeSet<String>,
-) -> bool {
-    use crate::sql::ast::QuerySource;
+/// The table whose column is renamed, as the stored query of a view reads it.
+struct DefinitionTarget<'a> {
+    cassie: &'a Cassie,
+    names: DefinitionNames<'a>,
+    target: &'a str,
+}
 
-    match source {
-        QuerySource::Collection(path) => {
-            let written = path.to_string();
-            if cassie
-                .catalog
-                .get_collection(&written)
-                .is_some_and(|collection| collection.name == target)
-            {
-                qualifiers.insert(crate::catalog::local_name(&written).to_ascii_lowercase());
-                qualifiers.insert(written.to_ascii_lowercase());
-                true
-            } else {
-                false
+impl DefinitionTarget<'_> {
+    /// Whether `t.a` may mean the column of the table or of one with its name.
+    fn shares_a_qualifier(&self, qualifiers: &std::collections::BTreeSet<String>) -> bool {
+        self.names.reads_namesake_of(self.target)
+            && qualifiers.contains(&crate::catalog::local_name(self.target).to_ascii_lowercase())
+    }
+
+    fn collection(&self, written: &str) -> Option<crate::catalog::CollectionMeta> {
+        let name = self.names.relation(written)?;
+        self.cassie.catalog.get_collection(&name)
+    }
+
+    fn collect_qualifiers(
+        &self,
+        source: &crate::sql::ast::QuerySource,
+        qualifiers: &mut std::collections::BTreeSet<String>,
+    ) -> bool {
+        use crate::sql::ast::QuerySource;
+
+        match source {
+            QuerySource::Collection(path) => {
+                let written = path.to_string();
+                let found = self
+                    .collection(&written)
+                    .is_some_and(|collection| collection.name == self.target);
+                if found {
+                    qualifiers.insert(crate::catalog::local_name(&written).to_ascii_lowercase());
+                    qualifiers.insert(written.to_ascii_lowercase());
+                }
+                found
             }
-        }
-        QuerySource::Aliased { source, alias, .. } => {
-            let mut inner_qualifiers = std::collections::BTreeSet::new();
-            let target_found =
-                collect_target_qualifiers(cassie, source, target, &mut inner_qualifiers);
-            if target_found {
-                qualifiers.insert(alias.to_ascii_lowercase());
-            } else {
-                qualifiers.extend(inner_qualifiers);
+            QuerySource::Aliased { source, alias, .. } => {
+                let mut inner_qualifiers = std::collections::BTreeSet::new();
+                let target_found = self.collect_qualifiers(source, &mut inner_qualifiers);
+                if target_found {
+                    qualifiers.insert(alias.to_ascii_lowercase());
+                } else {
+                    qualifiers.extend(inner_qualifiers);
+                }
+                target_found
             }
-            target_found
+            QuerySource::Join { left, right, .. } => {
+                let left_found = self.collect_qualifiers(left, qualifiers);
+                let right_found = self.collect_qualifiers(right, qualifiers);
+                left_found || right_found
+            }
+            QuerySource::TableSample { source, .. } => self.collect_qualifiers(source, qualifiers),
+            _ => false,
         }
-        QuerySource::Join { left, right, .. } => {
-            let left_found = collect_target_qualifiers(cassie, left, target, qualifiers);
-            let right_found = collect_target_qualifiers(cassie, right, target, qualifiers);
-            left_found || right_found
-        }
-        QuerySource::TableSample { source, .. } => {
-            collect_target_qualifiers(cassie, source, target, qualifiers)
-        }
-        _ => false,
     }
 }
 
@@ -602,16 +707,15 @@ fn prepare_table_view_renames(
         ),
     );
     for mut view in views {
-        let Some(select) =
-            crate::executor::execution::view_dependents::parsed_select(cassie, &view)
-        else {
+        let Some(select) = parsed_select(cassie, &view) else {
             if possible_table_reference(&view.query, &crate::catalog::local_name(&target)) {
                 return Err(unsafe_dependent_view_error(&view.name, "table"));
             }
             continue;
         };
         let relation_references = crate::sql::binder::select_referenced_relations(&select);
-        let context = view_binding_context(cassie, &cassie.catalog, &view);
+        let relations = definition_relations(cassie, &view.name);
+        let context = view_binding_context(cassie, &cassie.catalog, &view, &relations);
         let resolved_target =
             crate::sql::binder::resolve_relation_name(&target, &cassie.catalog, &context)
                 .unwrap_or_else(|_| target.clone());
@@ -688,6 +792,11 @@ fn rewrite_relation_references(
                 });
             if !is_qualified_column && !is_source {
                 continue;
+            }
+            // The name may mean a common table expression in one place and the
+            // relation in another.
+            if relation.len() == 1 && names_a_cte(sql, &tokens, relation_end) {
+                return None;
             }
             let token = tokens[relation_end];
             let replacement = if relation.len() == 1 && names.schema_changed {

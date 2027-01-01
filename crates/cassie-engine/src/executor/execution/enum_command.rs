@@ -46,12 +46,12 @@ fn validate_labels(labels: &[String]) -> Result<(), QueryError> {
 pub(super) fn create(
     cassie: &Cassie,
     database: &str,
-    current_schema: &str,
+    context: &cassie_binder::BindingContext,
     raw_name: &str,
     labels: &[String],
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    let (schema, name) = creation_target(database, current_schema, raw_name)?;
+    let (schema, name) = creation_target(database, context, raw_name)?;
     if is_system_schema(&schema) {
         return Err(diagnostic(
             "42501",

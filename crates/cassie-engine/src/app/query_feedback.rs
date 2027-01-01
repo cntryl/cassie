@@ -46,6 +46,9 @@ impl Cassie {
         };
         context
             .with_temporary_schema(session.and_then(CassieSession::temporary_schema))
+            .with_no_schema_selected(session.is_some_and(|session| {
+                super::session_schema::selected_schemas(catalog, database, session).is_empty()
+            }))
             .with_unqualified_database(self.default_database.clone())
             .with_temporal_session(session.and_then(CassieSession::binding_temporal_session))
     }

@@ -413,6 +413,10 @@ pub struct MaterializedProjectionMeta {
     pub definition_semantics_version: u32,
     pub name: String,
     pub query: String,
+    /// The schemas in which the query found its names at creation. Empty in a
+    /// record written before this field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definition_search_path: Vec<String>,
     #[serde(default)]
     pub options: std::collections::BTreeMap<String, String>,
     pub output_collection: String,
@@ -562,6 +566,7 @@ impl ProjectionMeta {
                     crate::definition_guard::DECLARED_COLUMN_LISTS_VERSION,
                 name: name.clone(),
                 query: spec.query,
+                definition_search_path: spec.definition_search_path,
                 options: spec.options,
                 output_collection: output_collection.clone(),
                 source_collections: spec.source_collections,
@@ -632,6 +637,7 @@ impl ProjectionMeta {
 pub struct MaterializedProjectionSpec {
     pub name: String,
     pub query: String,
+    pub definition_search_path: Vec<String>,
     pub source_collections: Vec<String>,
     pub output_schema: cassie_core::types::Schema,
     pub options: std::collections::BTreeMap<String, String>,
@@ -738,6 +744,7 @@ mod tests {
         let materialized = ProjectionMeta::materialized(MaterializedProjectionSpec {
             name: "public.events_view".to_owned(),
             query: "SELECT id FROM public.events".to_owned(),
+            definition_search_path: Vec::new(),
             source_collections: vec!["public.events".to_owned()],
             output_schema: Schema { fields: Vec::new() },
             options: BTreeMap::new(),

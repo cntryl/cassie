@@ -30,22 +30,12 @@ pub(super) fn execute(
         .to_owned();
     let context = cassie.binding_context_for_session(session);
     match &statement.action {
-        TypeAction::Create { name, attributes } => create(
-            cassie,
-            &database,
-            context.current_schema(),
-            name,
-            attributes,
-            controls,
-        ),
-        TypeAction::CreateEnum { name, labels } => super::enum_command::create(
-            cassie,
-            &database,
-            context.current_schema(),
-            name,
-            labels,
-            controls,
-        ),
+        TypeAction::Create { name, attributes } => {
+            create(cassie, &database, &context, name, attributes, controls)
+        }
+        TypeAction::CreateEnum { name, labels } => {
+            super::enum_command::create(cassie, &database, &context, name, labels, controls)
+        }
         TypeAction::Alter { name, alteration } => super::type_alter::alter(
             cassie,
             &super::type_alter::AlterScope {
@@ -83,11 +73,14 @@ pub(super) fn diagnostic(state: &'static str, message: String) -> QueryError {
 /// Splits a requested type name into its schema and unqualified name.
 pub(super) fn creation_target(
     database: &str,
-    current_schema: &str,
+    context: &cassie_binder::BindingContext,
     raw: &str,
 ) -> Result<(String, String), QueryError> {
     match parse_name(raw).map_err(|message| diagnostic("42602", message))? {
-        ParsedName::Unqualified(name) => Ok((current_schema.to_owned(), name)),
+        ParsedName::Unqualified(name) => {
+            let schema = crate::sql::binder::creation_schema(context)?;
+            Ok((schema.to_owned(), name))
+        }
         ParsedName::SchemaQualified { schema, name } => Ok((schema, name)),
         ParsedName::DatabaseQualified {
             database: named,
@@ -109,12 +102,12 @@ pub(super) fn creation_target(
 fn create(
     cassie: &Cassie,
     database: &str,
-    current_schema: &str,
+    context: &cassie_binder::BindingContext,
     raw_name: &str,
     attributes: &[TypeAttribute],
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    let (schema, name) = creation_target(database, current_schema, raw_name)?;
+    let (schema, name) = creation_target(database, context, raw_name)?;
     if is_system_schema(&schema) {
         return Err(diagnostic(
             "42501",

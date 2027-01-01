@@ -73,7 +73,8 @@ string. This setting represents default placement and accepts only the empty
 value. `SHOW default_tablespace` reports that value.
 
 - `current_user`, `session_user`, `current_role`, `current_catalog`, `current_database()`, `current_schema()`, `pg_client_encoding()`, `SHOW search_path`, and `SET search_path` reflect session state. The selected identity helpers return PostgreSQL `name` identity (OID 19). `pg_client_encoding()` reads the validated session `client_encoding` value.
-- `current_schema()` resolves `$user`, skips missing schemas, and returns SQL NULL when no search-path schema exists. It follows the same catalog-aware resolution as unqualified names.
+- `current_schema()` resolves `$user`, skips missing schemas, and returns SQL NULL when no search-path schema exists. It follows the same catalog-aware resolution as unqualified names. With an empty path, or one whose schemas are all missing, names without a schema resolve only in `pg_catalog` and among temporary tables, and creating an object without a schema fails with `3F000`.
+- `SET search_path` takes a list of names and strings; a string names one schema. `SHOW search_path` quotes names that are no plain identifiers, and shows an empty path set by `SET search_path TO ''` as `""`.
 - Session-mutating `set_config` calls execute for every session, including qualified calls and calls through stored views; execution-result caching never substitutes a returned row for the setting change.
 - Startup parameters, `SET`, `SHOW`, `current_setting`, `set_config`, `pg_settings`, and `pg_show_all_settings()` share one validated settings contract.
 - The registered fixed `jit` setting accepts only `off` as a startup compatibility no-op. `-c jit=off` may accompany supported startup settings, while enabling JIT and other values remain errors; Cassie has no JIT execution and `pg_jit_available()` remains false.

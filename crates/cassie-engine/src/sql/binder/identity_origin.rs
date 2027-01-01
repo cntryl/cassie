@@ -68,7 +68,8 @@ pub(super) fn historical_insert_columns(
     let name = super::resolve_relation_path(path, catalog, context).ok()?;
     let projection = catalog.get_materialized_projection(&name)?;
     let definition = projection.materialized?;
-    let context = super::stored_definitions::projection_context(&projection.collection);
+    let context =
+        super::stored_definitions::projection_context(&projection.collection, &definition);
     let parsed =
         crate::sql::parse_statement_in_catalog(catalog, &context, &definition.query).ok()?;
     let QueryStatement::Select(select) = parsed.statement else {
@@ -145,7 +146,7 @@ pub(super) fn stored_positions(catalog: &Catalog, name: &str) -> Vec<usize> {
         .get_materialized_projection(name)
         .map(|projection| (projection.collection, projection.materialized))
     {
-        let context = super::stored_definitions::projection_context(&collection);
+        let context = super::stored_definitions::projection_context(&collection, &definition);
         (definition.query, definition.output_schema.fields, context)
     } else {
         return Vec::new();

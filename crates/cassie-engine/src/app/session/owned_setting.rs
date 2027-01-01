@@ -6,6 +6,7 @@ use cassie_runtime::memory::owned::allocation_error;
 use cassie_runtime::memory::retained::add;
 use cassie_runtime::CassieError;
 
+use super::search_path::shown_entry;
 use super::CassieSession;
 
 impl CassieSession {
@@ -27,7 +28,10 @@ impl CassieSession {
                 .iter()
                 .enumerate()
                 .try_fold(0, |bytes, (index, name)| {
-                    add(add(bytes, name.len())?, if index == 0 { 0 } else { 2 })
+                    add(
+                        add(bytes, shown_entry(name).len())?,
+                        if index == 0 { 0 } else { 2 },
+                    )
                 })?;
             let memory = controls.reserve_query_memory(add(bytes, size_of::<String>())?)?;
             let mut value = String::new();
@@ -38,7 +42,7 @@ impl CassieSession {
                 if index != 0 {
                     value.push_str(", ");
                 }
-                value.push_str(name);
+                value.push_str(&shown_entry(name));
             }
             return Ok(Accounted::from_admitted(value, memory));
         }

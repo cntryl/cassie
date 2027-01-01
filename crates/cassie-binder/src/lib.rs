@@ -29,6 +29,12 @@ pub struct BindingContext {
     pub older_definitions: Vec<String>,
     /// The schema of the session's temporary tables, also written as `pg_temp`.
     pub temporary_schema: Option<String>,
+    /// Whether the search path names no existing schema, so that an object
+    /// without a schema has no place to be created in.
+    pub no_schema_selected: bool,
+    /// The relations that a stored definition was created with. An unqualified
+    /// name means one of these, also when the path finds a newer one first.
+    pub definition_relations: Vec<String>,
 }
 
 impl Default for BindingContext {
@@ -53,6 +59,8 @@ impl BindingContext {
             temporal: None,
             older_definitions: Vec::new(),
             temporary_schema: None,
+            no_schema_selected: false,
+            definition_relations: Vec::new(),
         }
     }
 
@@ -66,6 +74,8 @@ impl BindingContext {
             temporal: None,
             older_definitions: Vec::new(),
             temporary_schema: None,
+            no_schema_selected: false,
+            definition_relations: Vec::new(),
         }
     }
 
@@ -84,6 +94,31 @@ impl BindingContext {
     pub fn with_temporary_schema(mut self, schema: Option<&str>) -> Self {
         self.temporary_schema = schema.map(str::to_owned);
         self
+    }
+
+    /// Records whether the search path names no existing schema.
+    #[must_use]
+    pub fn with_no_schema_selected(mut self, no_schema_selected: bool) -> Self {
+        self.no_schema_selected = no_schema_selected;
+        self
+    }
+
+    /// Records the relations that a stored definition was created with.
+    #[must_use]
+    pub fn with_definition_relations(mut self, relations: &[String]) -> Self {
+        self.definition_relations = relations.to_vec();
+        self
+    }
+
+    /// Whether the unqualified `name` can mean `relation` in this context.
+    #[must_use]
+    pub fn admits_relation(&self, name: &str, relation: &str) -> bool {
+        let mut known = self
+            .definition_relations
+            .iter()
+            .filter(|known| cassie_core::catalog::scope::local_name(known) == name)
+            .peekable();
+        known.peek().is_none() || known.any(|known| known == relation)
     }
 
     /// Records the instance default database, which bare stored names use.
@@ -120,6 +155,13 @@ impl BindingContext {
     #[must_use]
     pub fn current_schema(&self) -> &str {
         self.lookup_scope().current_schema()
+    }
+
+    /// The schema that a new object without a schema goes to, or `None` when
+    /// the search path names no existing schema.
+    #[must_use]
+    pub fn creation_schema(&self) -> Option<&str> {
+        (!self.no_schema_selected).then(|| self.current_schema())
     }
 
     #[must_use]

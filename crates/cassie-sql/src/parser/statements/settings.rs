@@ -3,7 +3,10 @@
 use crate::ast::{
     Expr, ParsedStatement, QueryStatement, SetStatement, SettingAction, ShowStatement,
 };
-use crate::parser::{expr::parse_expr_token, lexical, SqlError};
+use crate::parser::{
+    expr::{parse_expr_token, split_csv},
+    lexical, SqlError,
+};
 
 pub(in crate::parser) fn parse_show_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let sql = sql.trim().trim_end_matches(';').trim();
@@ -136,7 +139,9 @@ pub(in crate::parser) fn parse_set_statement(sql: &str) -> Result<ParsedStatemen
             "syntax error at or near \"{value}\""
         )));
     }
-    let value = if value.starts_with('\'') || lexical::dollar_quoted_content(value).is_some() {
+    let value = if variable.eq_ignore_ascii_case("search_path") {
+        schema_list(value)?
+    } else if value.starts_with('\'') || lexical::dollar_quoted_content(value).is_some() {
         let Expr::StringLiteral(value) = parse_expr_token(value)? else {
             return Err(SqlError::syntax("invalid SET value".into()));
         };
@@ -145,6 +150,29 @@ pub(in crate::parser) fn parse_set_statement(sql: &str) -> Result<ParsedStatemen
         value.to_string()
     };
     Ok(parsed(sql, variable, Some(value), SettingAction::Set))
+}
+
+/// The entries of a `search_path`, each written as an identifier. A string
+/// names one schema, whatever characters it holds.
+fn schema_list(value: &str) -> Result<String, SqlError> {
+    let entries = split_csv(value)
+        .into_iter()
+        .map(|entry| {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                return Err(SqlError::syntax("invalid SET statement".into()));
+            }
+            let is_name = entry.starts_with('"') || !entry.contains('\'');
+            if is_name && lexical::dollar_quoted_content(entry).is_none() {
+                return Ok(entry.to_owned());
+            }
+            let Expr::StringLiteral(schema) = parse_expr_token(entry)? else {
+                return Err(SqlError::syntax("invalid SET value".into()));
+            };
+            Ok(format!("\"{}\"", schema.replace('"', "\"\"")))
+        })
+        .collect::<Result<Vec<_>, SqlError>>()?;
+    Ok(entries.join(", "))
 }
 
 fn parse_session_characteristics(

@@ -35,13 +35,7 @@ pub(super) fn execute(
         .to_owned();
     let context = cassie.binding_context_for_session(session);
     match action {
-        DomainAction::Create { .. } => create(
-            cassie,
-            &database,
-            context.current_schema(),
-            action,
-            controls,
-        ),
+        DomainAction::Create { .. } => create(cassie, &database, &context, action, controls),
         DomainAction::Alter { name, alteration } => alter(
             cassie,
             session,
@@ -73,11 +67,14 @@ fn diagnostic(state: &'static str, message: String) -> QueryError {
 /// Splits a requested domain name into its schema and unqualified name.
 fn creation_target(
     database: &str,
-    current_schema: &str,
+    context: &cassie_binder::BindingContext,
     raw: &str,
 ) -> Result<(String, String), QueryError> {
     match parse_name(raw).map_err(|message| diagnostic("42602", message))? {
-        ParsedName::Unqualified(name) => Ok((current_schema.to_owned(), name)),
+        ParsedName::Unqualified(name) => {
+            let schema = crate::sql::binder::creation_schema(context)?;
+            Ok((schema.to_owned(), name))
+        }
         ParsedName::SchemaQualified { schema, name } => Ok((schema, name)),
         ParsedName::DatabaseQualified {
             database: named,
@@ -298,7 +295,7 @@ fn add_checks(
 fn create(
     cassie: &Cassie,
     database: &str,
-    current_schema: &str,
+    context: &cassie_binder::BindingContext,
     action: &DomainAction,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
@@ -312,7 +309,7 @@ fn create(
     else {
         return Err(diagnostic("XX000", "expected CREATE DOMAIN".into()));
     };
-    let (schema, name) = creation_target(database, current_schema, raw_name)?;
+    let (schema, name) = creation_target(database, context, raw_name)?;
     if is_system_schema(&schema) {
         return Err(diagnostic(
             "42501",

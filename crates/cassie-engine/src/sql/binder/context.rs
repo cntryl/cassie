@@ -6,7 +6,23 @@ use crate::sql::ast::IdentifierPath;
 use cassie_binder::BindingContext;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
+/// The schemas in which names resolve. A path that names no existing schema
+/// still finds `pg_catalog`, which every path searches.
 pub(crate) fn effective_search_path(
+    catalog: &Catalog,
+    database: &str,
+    user: &str,
+    entries: &[String],
+) -> Vec<String> {
+    let mut path = existing_schemas(catalog, database, user, entries);
+    if path.is_empty() {
+        path.push(crate::catalog::PG_CATALOG_SCHEMA.to_owned());
+    }
+    path
+}
+
+/// The schemas that a written search path names and that exist.
+pub(crate) fn existing_schemas(
     catalog: &Catalog,
     database: &str,
     user: &str,
@@ -155,7 +171,7 @@ pub fn normalize_new_relation_path(
 ) -> Result<String, CassieError> {
     let parsed = path.parsed_name().map_err(CassieError::Planner)?;
     let target_schema = match &parsed {
-        ParsedName::Unqualified(_) => Some(context.current_schema().to_string()),
+        ParsedName::Unqualified(_) => Some(creation_schema(context)?.to_string()),
         ParsedName::SchemaQualified { schema, .. }
         | ParsedName::DatabaseQualified { schema, .. } => Some(schema.clone()),
     };
@@ -181,6 +197,20 @@ pub fn normalize_new_relation_path(
     let name = normalize_relation_path(path, context)?;
     require_existing_schema(&name, catalog)?;
     Ok(name)
+}
+
+/// The schema that a new object without a schema goes to.
+///
+/// # Errors
+///
+/// Returns SQLSTATE `3F000` when the search path names no existing schema.
+pub(crate) fn creation_schema(context: &BindingContext) -> Result<&str, CassieError> {
+    context.creation_schema().ok_or_else(|| {
+        CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
+            "3F000",
+            "no schema has been selected to create in".to_owned(),
+        )))
+    })
 }
 
 /// Refuses to place a new object in a schema that does not exist, so every
@@ -368,6 +398,9 @@ fn resolve_unscoped_relation_name(
                 } else {
                     canonical_relation_name(&context.database, schema, &name)
                 };
+                if !context.admits_relation(&name, &scoped_candidate) {
+                    continue;
+                }
                 if relation_exists(&scoped_candidate)
                     || crate::catalog::virtual_views::schema_exists(&scoped_candidate)
                 {
@@ -447,6 +480,9 @@ fn resolve_scoped_relation_name(
                 } else {
                     canonical_relation_name(&context.database, schema, &name)
                 };
+                if !context.admits_relation(&name, &candidate) {
+                    continue;
+                }
                 if relation_exists(&candidate)
                     || crate::catalog::virtual_views::schema_exists(&candidate)
                 {

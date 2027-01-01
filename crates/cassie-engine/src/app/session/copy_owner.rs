@@ -260,7 +260,7 @@ fn copy_search_path(
     let temporary = session.used_temporary_schema();
     session.with_search_path(|path| {
         let first = temporary.filter(|_| path.iter().all(|entry| entry != "pg_temp"));
-        let length = path.len().max(1) + usize::from(first.is_some());
+        let length = path.len() + usize::from(first.is_some());
         let base = controls.reserve_query_memory(0)?;
         let mut memory;
         let mut copy;
@@ -269,9 +269,7 @@ fn copy_search_path(
             controls.check_interruption()?;
             let value = match (first, index) {
                 (Some(schema), 0) => schema,
-                _ => path
-                    .get(index - usize::from(first.is_some()))
-                    .map_or(crate::catalog::DEFAULT_SCHEMA, String::as_str),
+                _ => path[index - usize::from(first.is_some())].as_str(),
             };
             let value = temporary.filter(|_| value == "pg_temp").unwrap_or(value);
             let (text, lease) = copy_string(value, controls)?;
@@ -357,7 +355,7 @@ fn copy_binding_context(
     let mut memory;
     let mut search_path;
     (search_path, memory) =
-        cassie_runtime::memory::owned::try_reserve_vec(raw_path.len().max(1), &base)?;
+        cassie_runtime::memory::owned::try_reserve_vec(raw_path.len() + 1, &base)?;
     for entry in raw_path {
         controls.check_interruption()?;
         let schema = if entry == super::super::USER_SEARCH_PATH_ENTRY {
@@ -383,8 +381,11 @@ fn copy_binding_context(
         search_path.push(schema);
         memory.absorb(lease);
     }
-    if search_path.is_empty() {
-        let (schema, lease) = copy_string(crate::catalog::DEFAULT_SCHEMA, controls)?;
+    if search_path
+        .iter()
+        .all(|schema| crate::catalog::is_temporary_schema(schema))
+    {
+        let (schema, lease) = copy_string(crate::catalog::PG_CATALOG_SCHEMA, controls)?;
         search_path.push(schema);
         memory.absorb(lease);
     }
@@ -399,6 +400,8 @@ fn copy_binding_context(
             temporal: None,
             older_definitions: Vec::new(),
             temporary_schema: None,
+            no_schema_selected: false,
+            definition_relations: Vec::new(),
         },
         memory,
     ))

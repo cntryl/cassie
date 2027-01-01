@@ -346,6 +346,7 @@ metadata_heap!(
         definition_semantics_version,
         name,
         query,
+        definition_search_path,
         options,
         output_collection,
         source_collections,

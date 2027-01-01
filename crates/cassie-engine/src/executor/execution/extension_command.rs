@@ -48,15 +48,13 @@ pub(super) fn execute(
             schema,
             version,
         } => {
-            let default_schema = session.map_or_else(
-                || DEFAULT_SCHEMA.to_owned(),
-                |session| {
-                    cassie
-                        .binding_context_for_session(Some(session))
-                        .current_schema()
-                        .to_owned()
-                },
-            );
+            let default_schema = match session {
+                Some(session) if schema.is_none() => {
+                    let context = cassie.binding_context_for_session(Some(session));
+                    crate::sql::binder::creation_schema(&context)?.to_owned()
+                }
+                _ => DEFAULT_SCHEMA.to_owned(),
+            };
             create(
                 cassie,
                 &database,

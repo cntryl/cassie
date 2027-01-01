@@ -36,12 +36,7 @@ impl CassieSession {
     pub(super) fn reset_setting_locked(&self, name: &str) -> Result<(), CassieError> {
         let value = self.settings.lock().reset(name)?;
         if name.eq_ignore_ascii_case("search_path") {
-            self.set_search_path_locked(
-                value
-                    .split(',')
-                    .map(|name| name.trim().to_owned())
-                    .collect(),
-            );
+            self.set_search_path_locked(super::search_path::parse_search_path(&value));
         }
         Ok(())
     }
@@ -56,12 +51,7 @@ impl CassieSession {
                 .expect("registered search_path")
                 .to_owned();
             drop(settings);
-            self.set_search_path_locked(
-                search_path
-                    .split(',')
-                    .map(|name| name.trim().to_owned())
-                    .collect(),
-            );
+            self.set_search_path_locked(super::search_path::parse_search_path(&search_path));
             Ok(())
         })
     }

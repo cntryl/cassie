@@ -408,7 +408,7 @@ fn evaluate_current_schemas(
                 }
                 schemas
             },
-            |(_, context)| {
+            |(catalog, context)| {
                 if *include_implicit {
                     context
                         .relation_search_order()
@@ -416,9 +416,9 @@ fn evaluate_current_schemas(
                         .map(str::to_owned)
                         .collect()
                 } else {
-                    let path = context.search_path.into_iter();
-                    path.filter(|schema| !crate::catalog::is_temporary_schema(schema))
-                        .collect()
+                    session.map_or_else(Vec::new, |session| {
+                        crate::app::selected_schemas(&catalog, &context.database, session)
+                    })
                 }
             },
         );

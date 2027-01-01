@@ -3,7 +3,6 @@
 use cassie_runtime::cache::{ExecutionMode, ExecutionResultCacheKey, ResultVersion};
 use std::mem::size_of;
 
-use crate::catalog::DEFAULT_SCHEMA;
 use crate::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -63,18 +62,13 @@ fn key_bytes(
     path: &[String],
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
-    let directory_length = path.len().max(1);
     let mut bytes = add(size_of::<ExecutionResultCacheKey>(), session.user.len())?;
     bytes = add(bytes, session.database.as_deref().map_or(0, str::len))?;
-    bytes = add(bytes, mul(directory_length, size_of::<String>())?)?;
-    if path.is_empty() {
-        add(bytes, DEFAULT_SCHEMA.len())
-    } else {
-        path.iter().try_fold(bytes, |bytes, item| {
-            controls.check_interruption()?;
-            add(bytes, item.len())
-        })
-    }
+    bytes = add(bytes, mul(path.len(), size_of::<String>())?)?;
+    path.iter().try_fold(bytes, |bytes, item| {
+        controls.check_interruption()?;
+        add(bytes, item.len())
+    })
 }
 
 fn copy_path(
@@ -82,7 +76,7 @@ fn copy_path(
     controls: &QueryExecutionControls,
 ) -> Result<Vec<String>, CassieError> {
     controls.check_interruption()?;
-    let length = path.len().max(1);
+    let length = path.len();
     let mut copy = Vec::new();
     copy.try_reserve_exact(length)
         .map_err(|error| allocation_error(&error))?;
@@ -91,12 +85,8 @@ fn copy_path(
             "allocator exceeded admitted result-cache path capacity".to_owned(),
         ));
     }
-    if path.is_empty() {
-        copy.push(copy_text(DEFAULT_SCHEMA, controls)?);
-    } else {
-        for item in path {
-            copy.push(copy_text(item, controls)?);
-        }
+    for item in path {
+        copy.push(copy_text(item, controls)?);
     }
     Ok(copy)
 }

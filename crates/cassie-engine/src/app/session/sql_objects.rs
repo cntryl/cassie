@@ -309,12 +309,7 @@ impl CassieSession {
                 .expect("registered search_path")
                 .to_owned();
             drop(settings);
-            self.set_search_path_locked(
-                search_path
-                    .split(',')
-                    .map(|name| name.trim().to_owned())
-                    .collect(),
-            );
+            self.set_search_path_locked(super::search_path::parse_search_path(&search_path));
             Ok(())
         })
     }

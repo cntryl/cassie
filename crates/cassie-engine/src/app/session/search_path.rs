@@ -1,19 +1,15 @@
 //! The schema search path, kept apart from the text settings.
 
 use super::{CassieSession, SessionStateSnapshot};
-use crate::catalog::DEFAULT_SCHEMA;
 use cassie_runtime::CassieError;
 
 pub(super) const SEARCH_PATH: &str = "search_path";
 
 impl CassieSession {
+    /// The search path as it was set, which may be empty.
     #[must_use]
     pub fn search_path(&self) -> Vec<String> {
-        let mut path = self.search_path.lock().clone();
-        if path.is_empty() {
-            path.push(DEFAULT_SCHEMA.to_string());
-        }
-        path
+        self.search_path.lock().clone()
     }
 
     pub fn set_search_path(&self, path: Vec<String>) {
@@ -31,12 +27,7 @@ impl CassieSession {
     }
 
     pub(super) fn set_search_path_locked(&self, path: Vec<String>) {
-        let normalized = if path.is_empty() {
-            vec![DEFAULT_SCHEMA.to_string()]
-        } else {
-            path
-        };
-        *self.search_path.lock() = normalized;
+        *self.search_path.lock() = path;
     }
 
     /// Ends `SET LOCAL search_path`: a session-level change made in the
@@ -47,6 +38,21 @@ impl CassieSession {
         session_write: Option<Vec<String>>,
     ) {
         *self.search_path.lock() = session_write.unwrap_or_else(|| begin.search_path.clone());
+    }
+}
+
+/// How `SHOW` prints a path: entries that are no plain identifiers are quoted,
+/// so that the text can be set again.
+pub(super) fn shown_entry(entry: &str) -> std::borrow::Cow<'_, str> {
+    let plain = entry
+        .bytes()
+        .all(|byte| byte == b'_' || byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        && !entry.starts_with(|first: char| first.is_ascii_digit())
+        && !entry.is_empty();
+    if plain {
+        entry.into()
+    } else {
+        format!("\"{}\"", entry.replace('"', "\"\"")).into()
     }
 }
 
@@ -65,9 +71,6 @@ pub(super) fn parse_search_path(raw: &str) -> Vec<String> {
         }
     }
     push_search_path_entry(&mut path, &raw[start..]);
-    if path.is_empty() {
-        return vec![DEFAULT_SCHEMA.to_string()];
-    }
     path
 }
 

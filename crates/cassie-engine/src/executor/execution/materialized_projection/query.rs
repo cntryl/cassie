@@ -18,15 +18,19 @@ pub(super) fn prepare_definition(
     query: &str,
     listed: &[String],
     build: &mut ProjectionBuildPlan,
-    view_name: Option<&str>,
+    is_view: bool,
 ) -> Result<String, QueryError> {
-    let Some(view_name) = view_name else {
+    if !is_view {
         return Ok(query.to_owned());
-    };
+    }
     let stored = stored_query(cassie, context, query, &build.schema)?;
-    let refresh = projection_binding_context(cassie, None, Some(view_name));
-    if stored != query || refresh.search_path != context.search_path {
-        let rebound = plan_projection_query(cassie, &stored, None, &refresh)?;
+    if stored != query {
+        // The words alone do not tell every relation from a column, as in
+        // `extract(year FROM t)`. Such a query keeps its text, and its record
+        // names the relations that it reads.
+        let Ok(rebound) = plan_projection_query(cassie, &stored, None, context) else {
+            return finish_definition(cassie, context, query, listed, build, query.to_owned());
+        };
         if rebound.source_collections != build.source_collections
             || rebound.schema.fields.len() != build.schema.fields.len()
             || rebound
@@ -41,6 +45,18 @@ pub(super) fn prepare_definition(
             ));
         }
     }
+    finish_definition(cassie, context, query, listed, build, stored)
+}
+
+/// Names the output columns of the view and returns the text it is stored with.
+fn finish_definition(
+    cassie: &Cassie,
+    context: &cassie_binder::BindingContext,
+    query: &str,
+    listed: &[String],
+    build: &mut ProjectionBuildPlan,
+    stored: String,
+) -> Result<String, QueryError> {
     let names = leading_column_names(cassie, context, query, listed, &build.schema)?;
     if names.is_empty() {
         crate::sql::binder::validate_unique_output_column_names(
@@ -80,6 +96,7 @@ fn stored_query(
             || !["from", "join"]
                 .iter()
                 .any(|word| tokens[first - 1].is_keyword(sql, word))
+            || (chain.parts.len() == 1 && names_a_cte(sql, &tokens, first))
         {
             continue;
         }
@@ -131,6 +148,24 @@ fn stored_query(
     }
     replacements.sort_by_key(|(start, _, _)| *start);
     Ok(apply_relation_replacements(sql, replacements).unwrap_or_else(|| sql.to_owned()))
+}
+
+/// Whether a `WITH` may define the name at `position`, which then need not mean
+/// the relation of that name. Calls of a function of this name count too.
+pub(in crate::executor::execution) fn names_a_cte(
+    sql: &str,
+    tokens: &[cassie_ddl::sql_text_tokens::Token],
+    position: usize,
+) -> bool {
+    let name = tokens[position].identifier(sql);
+    tokens.windows(3).any(|window| {
+        window[0].identifier(sql) == name
+            && (window[1].is_punct(sql, b'(')
+                || (window[1].is_keyword(sql, "as")
+                    && (window[2].is_punct(sql, b'(')
+                        || window[2].is_keyword(sql, "not")
+                        || window[2].is_keyword(sql, "materialized"))))
+    })
 }
 
 /// The names of all columns of a view with the column list `listed`. A shorter
@@ -307,7 +342,7 @@ fn drop_blanks(value: &mut Value) {
     }
 }
 
-pub(super) fn projection_binding_context(
+pub(in crate::executor::execution) fn projection_binding_context(
     cassie: &Cassie,
     session: Option<&crate::app::CassieSession>,
     projection_name: Option<&str>,
@@ -362,9 +397,54 @@ pub(in crate::executor::execution) fn refuse_older_definition(
     let Some(definition) = &metadata.materialized else {
         return Ok(());
     };
-    let context = projection_binding_context(cassie, None, Some(&metadata.collection));
+    let context = definition_binding_context(cassie, &metadata.collection, definition);
     crate::sql::binder::check_projection(definition, &cassie.catalog, &context)
         .map_err(QueryError::Cassie)
+}
+
+/// The path that a stored definition keeps. A temporary schema belongs to the
+/// session, whose tables must not reach the rows of a later refresh.
+pub(super) fn definition_search_path(context: &cassie_binder::BindingContext) -> Vec<String> {
+    let mut path = context.search_path.clone();
+    path.retain(|schema| !crate::catalog::is_temporary_schema(schema));
+    if path.is_empty() {
+        path.push("pg_catalog".to_owned());
+    }
+    path
+}
+
+/// The context in which the stored query of `collection` resolves names: the one
+/// it was created in, so that the session that refreshes it has no influence.
+pub(super) fn definition_binding_context(
+    cassie: &Cassie,
+    collection: &str,
+    definition: &crate::catalog::MaterializedProjectionMeta,
+) -> cassie_binder::BindingContext {
+    let mut context = projection_binding_context(cassie, None, Some(collection));
+    if !definition.definition_search_path.is_empty() {
+        context
+            .search_path
+            .clone_from(&definition.definition_search_path);
+        context = context.with_definition_relations(&definition.source_collections);
+    }
+    context
+}
+
+/// The functions that the stored query calls, or `None` when its record does
+/// not hold the schemas it was created with.
+pub(super) fn definition_functions(
+    cassie: &Cassie,
+    definition: &crate::catalog::MaterializedProjectionMeta,
+    context: &cassie_binder::BindingContext,
+) -> Option<HashMap<String, FunctionMeta>> {
+    (!definition.definition_search_path.is_empty()).then(|| {
+        crate::catalog::function_resolution::functions_for_scope(
+            &cassie.catalog.list_functions(),
+            &context.database,
+            &context.search_path,
+            context.scopes_database_objects(),
+        )
+    })
 }
 
 pub(super) fn reject_unsupported_sources(

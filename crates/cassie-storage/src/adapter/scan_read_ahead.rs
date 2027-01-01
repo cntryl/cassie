@@ -17,8 +17,12 @@ pub(super) const PAGE_ENTRIES: usize = 256;
 /// Two entries tell a single-row range from a longer one with one scan.
 const FIRST_PAGE_ENTRIES: usize = 2;
 const PAGE_GROWTH: usize = 4;
+/// As above on cloud storage, where each scan downloads a window of several
+/// hundred KiB in front of it and drops what it has not read at its end.
+const REMOTE_PAGE_ENTRIES: usize = 16 * 1024;
 /// Wide rows end a page early instead of being held in bulk.
 pub(super) const MAX_BYTES: usize = 64 * 1024;
+const REMOTE_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// The part of a small query budget that may hold entries read ahead.
 const BUDGET_SHARE: usize = 16;
 
@@ -30,6 +34,8 @@ pub(super) struct ReadAhead {
     entries: VecDeque<RawEntry>,
     memory: Option<QueryMemoryReservation>,
     next_page: usize,
+    most_entries: usize,
+    most_bytes: usize,
     ends_range: bool,
 }
 
@@ -39,12 +45,31 @@ impl Default for ReadAhead {
             entries: VecDeque::new(),
             memory: None,
             next_page: FIRST_PAGE_ENTRIES,
+            most_entries: PAGE_ENTRIES,
+            most_bytes: MAX_BYTES,
             ends_range: false,
         }
     }
 }
 
 impl ReadAhead {
+    /// Reads as far ahead as the storage of the scans asks for.
+    pub(super) fn for_storage(is_remote: bool) -> Self {
+        if !is_remote {
+            return Self::default();
+        }
+        Self {
+            most_entries: REMOTE_PAGE_ENTRIES,
+            most_bytes: REMOTE_MAX_BYTES,
+            ..Self::default()
+        }
+    }
+
+    /// The entry that [`Self::pop`] takes.
+    pub(super) fn first(&self) -> Option<&RawEntry> {
+        self.entries.front()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -77,8 +102,8 @@ impl ReadAhead {
     /// Entries the next scan should return for a caller that wants `wanted` now.
     /// Pages grow, so a cursor dropped early has read little it did not use.
     pub(super) fn page_entries(&mut self, wanted: usize) -> usize {
-        let page = wanted.max(self.next_page).clamp(1, PAGE_ENTRIES);
-        self.next_page = self.next_page.saturating_mul(PAGE_GROWTH).min(PAGE_ENTRIES);
+        let page = wanted.max(self.next_page).clamp(1, self.most_entries);
+        self.next_page = page.saturating_mul(PAGE_GROWTH).min(self.most_entries);
         page
     }
 
@@ -96,9 +121,13 @@ impl ReadAhead {
         let room = (budget / 2)
             .saturating_sub(controls.current_query_memory_bytes())
             .min(budget / BUDGET_SHARE)
-            .min(MAX_BYTES);
+            .min(self.most_bytes);
         let mut bytes = 0usize;
         for _ in 0..limit {
+            // The caller reports the interruption.
+            if controls.is_canceled() {
+                break;
+            }
             let entry = match scan.next() {
                 Some(Ok(entry)) => entry,
                 Some(Err(_)) => break,

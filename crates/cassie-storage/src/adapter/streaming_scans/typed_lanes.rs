@@ -165,7 +165,9 @@ impl MidgeRowCursor {
         {
             return Ok(None);
         }
-        self.ahead.discard();
+        if !midge.is_remote() {
+            self.ahead.discard();
+        }
         let resolved = match std::mem::take(&mut self.lane_selection) {
             lane_proof::LaneSelection::Unresolved => {
                 lane_proof::LaneProof::resolve(&self.row_schema, fields).map_or(
@@ -246,6 +248,14 @@ impl MidgeRowCursor {
         lanes: &mut [lane_proof::LaneBuilder],
         rows: usize,
     ) -> Result<(bool, usize), CassieError> {
+        if midge.is_remote() {
+            if self.ahead.is_empty() {
+                self.read_ahead(midge, remaining, controls)?;
+            }
+            if self.exhausted || !self.ahead.is_empty() {
+                return self.take_lanes_ahead(midge, remaining, controls, proof, lanes, rows);
+            }
+        }
         let storage_limit = remaining.clamp(1, super::STORAGE_SCAN_PAGE_ENTRIES);
         let (mut query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
         let mut scanned = 0usize;
@@ -305,6 +315,69 @@ impl MidgeRowCursor {
                 self.remember_last_key(key, key_memory);
             }
         }
+        Ok((stopped, decoded))
+    }
+
+    /// Fills the buffer from one storage scan. It stays empty when the request
+    /// has no room for it.
+    fn read_ahead(
+        &mut self,
+        midge: &Midge,
+        wanted: usize,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        let limit = self.ahead.page_entries(wanted);
+        let (_query_key_memory, query) = self.query_for_next_page(controls, limit)?;
+        midge.record_query_scan_opened();
+        let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
+        self.ahead.fill(&mut scan, limit, controls);
+        check_controls(controls)?;
+        self.exhausted = self.ahead.is_empty() && self.ahead.ends_range();
+        Ok(())
+    }
+
+    /// Decodes buffered rows, with the result of [`Self::read_lane_page`].
+    fn take_lanes_ahead(
+        &mut self,
+        midge: &Midge,
+        remaining: usize,
+        controls: &StorageRequestContext<'_>,
+        proof: &lane_proof::LaneProof,
+        lanes: &mut [lane_proof::LaneBuilder],
+        rows: usize,
+    ) -> Result<(bool, usize), CassieError> {
+        let mut decoded = 0usize;
+        let mut stopped = false;
+        let mut last = None;
+        while decoded < remaining {
+            if controls.is_canceled() {
+                return Err(CassieError::QueryCanceled);
+            }
+            if decoded.is_multiple_of(DEADLINE_CHECK_ROWS) && controls.is_timed_out() {
+                return Err(CassieError::DeadlineExceeded);
+            }
+            let Some((raw_key, raw_value)) = self.ahead.first() else {
+                break;
+            };
+            if key_encoding::has_utf8_suffix_after_prefix(raw_key, &self.prefix) {
+                if !proof.push_row(raw_value, lanes, rows + decoded) {
+                    // The document cursor takes this row from the buffer.
+                    stopped = true;
+                    break;
+                }
+                decoded += 1;
+            }
+            midge.record_query_scan_entry();
+            if super::super::should_cancel_controlled_query_scan(controls) {
+                return Err(CassieError::QueryCanceled);
+            }
+            last = self.ahead.pop().map(|(key, _)| key);
+        }
+        if let Some(key) = last {
+            let memory = controls.reserve_query_memory(key.len())?;
+            self.remember_last_key(key.to_vec(), memory);
+        }
+        self.exhausted |= self.ahead.is_empty() && self.ahead.ends_range();
         Ok((stopped, decoded))
     }
 }

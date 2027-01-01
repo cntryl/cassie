@@ -568,6 +568,8 @@ fn evaluate_scoped_join_on(
     row: &mut BatchRow,
     on: &Expr,
 ) -> Result<bool, QueryError> {
+    // One condition can take long, so the batch cadence of the rows is too rare.
+    check_timeout(env.controls)?;
     row.set_outer_scope(context.and_then(|context| context.outer_scope.cloned()));
     let result = evaluate_join_on(env, context, row, on);
     row.set_outer_scope(None);

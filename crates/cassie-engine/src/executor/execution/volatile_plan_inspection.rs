@@ -515,7 +515,8 @@ fn view_uses_with_views(
     probe: &mut dyn PlanProbe,
 ) -> bool {
     let key = view.name.to_ascii_lowercase();
-    if !visited_views.insert(key.clone()) {
+    // A view that was walked before answered no, or the walk would have ended.
+    if !visited_views.insert(key) {
         return false;
     }
     // Stored view bodies resolve type names from the view's own
@@ -534,12 +535,10 @@ fn view_uses_with_views(
             QueryStatement::Select(select) => Some(select),
             _ => None,
         });
-    let found = match body {
+    match body {
         Some(select) => select_uses_with_views(&select, catalog, visited_views, probe),
         None => probe.unreadable_view(),
-    };
-    visited_views.remove(&key);
-    found
+    }
 }
 
 fn expr_uses_with_views(

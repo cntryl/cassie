@@ -100,7 +100,7 @@ impl PlanProbe for PlanCalls {
 
 #[cfg(test)]
 mod tests {
-    use super::PlanCalls;
+    use super::{probe_plan, FunctionCall, IdentifierPath, PlanCalls, PlanProbe};
     use crate::catalog::{Catalog, ViewMeta};
     use crate::types::{DataType, Schema};
 
@@ -149,6 +149,46 @@ mod tests {
         assert_eq!(
             names.map(|name| found.contains(name)),
             [true, true, true, true, true, true, true, true, false]
+        );
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_walk_a_view_that_other_views_repeat_once() {
+        // Arrange
+        struct Relations(Vec<String>);
+        impl PlanProbe for Relations {
+            fn function(&mut self, _function: &FunctionCall) -> bool {
+                false
+            }
+            fn relation(&mut self, name: &IdentifierPath) -> bool {
+                self.0.push(name.to_string());
+                false
+            }
+        }
+        let catalog = Catalog::new();
+        let register = |name: &str, body: &str| {
+            let schema = Schema::from_iter([(String::from("a"), DataType::Int)]);
+            catalog.register_view(ViewMeta::new(name, body, schema));
+        };
+        register("x0", "SELECT 1 AS a");
+        for level in 1..=4 {
+            let below = level - 1;
+            let body = format!("SELECT p.a FROM x{below} p CROSS JOIN x{below} q");
+            register(&format!("x{level}"), &body);
+        }
+        let parsed = crate::sql::parse_statement("SELECT a FROM x4").expect("query");
+        let bound = crate::sql::bind(parsed, &catalog).expect("bound query");
+        let plan = crate::planner::logical::plan(&bound).expect("plan");
+        let mut relations = Relations(Vec::new());
+
+        // Act
+        probe_plan(&plan, &catalog, &mut relations);
+
+        // Assert
+        assert_eq!(
+            relations.0,
+            ["x4", "x3", "x2", "x1", "x0", "x0", "x1", "x2", "x3"]
         );
     }
 

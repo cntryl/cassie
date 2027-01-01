@@ -266,7 +266,14 @@ pub(super) fn column_belongs_to(
 
 #[cfg(test)]
 mod tests {
-    use super::{equal_columns, TemporalKey};
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    use super::super::evaluate_scoped_join_on;
+    use super::{equal_columns, BatchRow, TemporalKey, Value};
+    use crate::app::Cassie;
+    use crate::config::CassieRuntimeConfig;
+    use crate::executor::execution::source::source_execution_env;
     use crate::sql::ast::Expr;
     use crate::types::extended::ExtendedType;
 
@@ -313,5 +320,31 @@ mod tests {
 
         // Assert
         assert!(!decided);
+    }
+
+    /// Refs #2780.
+    #[test]
+    fn should_read_the_deadline_before_each_evaluated_join_condition() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        let started = Instant::now();
+        let hour = Duration::from_secs(3600);
+        let live = cassie.runtime.query_controls(started);
+        let expired = cassie
+            .runtime
+            .query_controls(started.checked_sub(hour).expect("earlier instant"));
+        let functions = HashMap::new();
+        let on = condition("l.a = 1");
+        let mut row = BatchRow::new(vec![("l.a".into(), Value::Int64(1))]);
+
+        // Act
+        let [in_time, late] = [live, expired].map(|controls| {
+            let env = source_execution_env(&cassie, None, &functions, &[], &controls);
+            evaluate_scoped_join_on(&env, None, &mut row, &on)
+        });
+
+        // Assert
+        assert!(in_time.expect("condition in time"));
+        assert!(late.is_err());
     }
 }

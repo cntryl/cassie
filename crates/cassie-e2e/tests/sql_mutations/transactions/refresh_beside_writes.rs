@@ -159,3 +159,46 @@ fn should_refuse_a_refresh_after_another_session_changed_or_refreshed() {
     // Assert
     assert_eq!(states, ["40001"; 3]);
 }
+
+/// Refs #2774. The other statement of the block still depends on the rows.
+#[test]
+fn should_refuse_a_block_whose_other_statement_missed_a_write() {
+    // Arrange
+    let cases = [
+        (
+            "CREATE UNIQUE INDEX one_qty ON source (qty)",
+            "INSERT INTO source VALUES (3, 20)",
+        ),
+        (
+            "ALTER TABLE other ADD CONSTRAINT known FOREIGN KEY (id) REFERENCES source (id)",
+            "DELETE FROM source WHERE id = 1",
+        ),
+        ("TRUNCATE source", INSERT_INTO_SOURCE),
+        (
+            "ALTER TABLE source ADD COLUMN extra INT DEFAULT 5",
+            INSERT_INTO_SOURCE,
+        ),
+        ("REINDEX TABLE source", INSERT_INTO_SOURCE),
+    ];
+
+    // Act
+    let committed = cases
+        .into_iter()
+        .filter(|(statement, write)| {
+            let cassie = cassie();
+            let refresher = session(&cassie);
+            run(&cassie, &refresher, "BEGIN");
+            run(&cassie, &refresher, "REFRESH MATERIALIZED VIEW totals");
+            if let Err(error) = cassie.execute_sql(&refresher, statement, vec![]) {
+                assert_eq!(error.sql_state(), "0A000", "{statement}: {error}");
+                return false;
+            }
+            run(&cassie, &session(&cassie), write);
+            let commit = cassie.execute_sql(&refresher, "COMMIT", vec![]);
+            commit.is_ok()
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(committed, Vec::<(&str, &str)>::new());
+}

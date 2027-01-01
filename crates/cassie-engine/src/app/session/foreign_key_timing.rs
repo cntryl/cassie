@@ -220,21 +220,53 @@ impl Cassie {
             None => None,
         };
         if !statement.deferred {
-            let mut deferred = BTreeSet::new();
-            for table in self.catalog.list_collections_canonical() {
-                for constraint in self.catalog.get_constraints(&table.name) {
-                    let id = key_id(&table.name, &constraint);
-                    if session.defers_foreign_key(&table.name, &constraint)
-                        && keys.as_ref().is_none_or(|keys| keys.contains(&id))
-                    {
-                        deferred.insert(id);
-                    }
-                }
-            }
-            self.validate_staged_keys(session, KeyChecks::Named(&deferred))?;
+            self.validate_deferred_keys(session, keys.as_ref())?;
         }
         session.set_constraint_timing(keys, statement.deferred);
         Ok(())
+    }
+
+    /// Checks the deferred keys among `keys`, or all of them.
+    fn validate_deferred_keys(
+        &self,
+        session: &CassieSession,
+        keys: Option<&BTreeSet<KeyId>>,
+    ) -> Result<(), CassieError> {
+        let mut deferred = BTreeSet::new();
+        for table in self.catalog.list_collections_canonical() {
+            for constraint in self.catalog.get_constraints(&table.name) {
+                let id = key_id(&table.name, &constraint);
+                if session.defers_foreign_key(&table.name, &constraint)
+                    && keys.is_none_or(|keys| keys.contains(&id))
+                {
+                    deferred.insert(id);
+                }
+            }
+        }
+        if deferred.is_empty() {
+            return Ok(());
+        }
+        self.validate_staged_keys(session, KeyChecks::Named(&deferred))
+    }
+
+    /// COMMIT checks the keys that the published catalog holds. A key that this
+    /// transaction created is only in its own catalog, so it is checked here.
+    pub(in crate::app) fn validate_deferred_keys_of_staged_catalog(
+        &self,
+        session: &CassieSession,
+    ) -> Result<(), CassieError> {
+        let Some(catalog) = session.transaction_catalog_overlay() else {
+            return Ok(());
+        };
+        let mut staged = self.clone();
+        staged.catalog = catalog;
+        let database = session.current_database().unwrap_or(&self.default_database);
+        let _storage = self.midge.enter_transactional_ddl_scope(
+            database,
+            session.transaction_storage_overlay()?,
+            false,
+        )?;
+        staged.validate_deferred_keys(session, None)
     }
 
     /// The keys that `names` name. A name without a schema stands for the keys

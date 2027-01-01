@@ -522,7 +522,7 @@ fn should_commit_every_schema_change_after_statistics_were_published() {
 fn should_refuse_a_schema_change_when_the_rows_that_it_read_were_changed() {
     // Arrange
     // Every schema change that reads the rows of `copy_stats`.
-    let changes: [&[&str]; 14] = [
+    let changes: [&[&str]; 17] = [
         &["CREATE INDEX by_score ON copy_stats (score)"],
         &["CREATE UNIQUE INDEX by_score ON copy_stats (score)"],
         &["CREATE INDEX by_sum ON copy_stats ((score + id)) WHERE score > 0"],
@@ -543,6 +543,9 @@ fn should_refuse_a_schema_change_when_the_rows_that_it_read_were_changed() {
         ],
         &["ALTER DOMAIN low ADD CHECK (VALUE < 500)"],
         &["ALTER DOMAIN low SET NOT NULL"],
+        &["ALTER TABLE copy_stats ADD COLUMN twice BIGINT GENERATED ALWAYS AS (score * 2) STORED"],
+        &["ALTER TABLE copy_stats DROP CONSTRAINT copy_stats_pkey, ADD PRIMARY KEY (id, score)"],
+        &["ALTER TABLE copy_stats ALTER COLUMN score SET NOT NULL, ALTER COLUMN score ADD GENERATED ALWAYS AS IDENTITY"],
     ];
     let directory = std::env::temp_dir().join(format!("cassie-read-fence-{}", std::process::id()));
     let cassie =
@@ -607,4 +610,80 @@ fn should_refuse_a_schema_change_when_the_rows_that_it_read_were_changed() {
 
     // Assert
     assert_eq!(accepted, []);
+}
+
+/// Refs #2783.
+#[test]
+fn should_never_commit_a_row_without_its_parent_in_a_new_table() {
+    // Arrange
+    let children: [&[&str]; 5] = [
+        &[
+            "CREATE TABLE child (a BIGINT REFERENCES copy_stats (id))",
+            "INSERT INTO child VALUES (2)",
+        ],
+        &[
+            "CREATE TABLE child (a BIGINT REFERENCES copy_stats (id) DEFERRABLE INITIALLY DEFERRED)",
+            "INSERT INTO child VALUES (2)",
+        ],
+        &[
+            "CREATE TABLE child (a BIGINT REFERENCES copy_stats (id))",
+            "INSERT INTO child VALUES (3)",
+            "UPDATE child SET a = 2",
+        ],
+        &[
+            "CREATE TABLE first (a BIGINT REFERENCES copy_stats (id))",
+            "ALTER TABLE first RENAME TO child",
+            "INSERT INTO child SELECT 2",
+        ],
+        &[
+            "CREATE TABLE child (a BIGINT)",
+            "INSERT INTO child VALUES (2)",
+            "ALTER TABLE child ADD FOREIGN KEY (a) REFERENCES copy_stats (id)",
+        ],
+    ];
+    let writes = [
+        "UPDATE copy_stats SET id = 555 WHERE id = 2",
+        "DELETE FROM copy_stats WHERE id = 2",
+    ];
+    let directory = std::env::temp_dir().join(format!("cassie-new-child-{}", std::process::id()));
+    let cassie =
+        Cassie::new_local_with_data_dir_and_config(&directory, CassieRuntimeConfig::default())
+            .expect("local Cassie");
+    cassie.startup().expect("startup");
+    cassie.copy_statistics.shutdown();
+    let repair = cassie
+        .begin_deferred_projection_hash_repair()
+        .expect("repair owner");
+    let [session, other] = ["a", "b"].map(|user| cassie.create_session(user, None));
+    let mut orphans = Vec::new();
+
+    // Act
+    for (child, write) in children
+        .into_iter()
+        .flat_map(|child| writes.map(|write| (child, write)))
+    {
+        for setup in [
+            "CREATE TABLE copy_stats (id BIGINT PRIMARY KEY, score BIGINT)",
+            "INSERT INTO copy_stats VALUES (1, 1), (2, 1), (3, 2)",
+            "UPDATE copy_stats SET score = 5 WHERE id = 1",
+            "BEGIN",
+        ] {
+            sql(&cassie, &session, setup);
+        }
+        for statement in child {
+            sql(&cassie, &session, statement);
+        }
+        sql(&cassie, &other, write);
+        if cassie.execute_sql(&session, "COMMIT", vec![]).is_ok() {
+            orphans.push((child, write));
+            sql(&cassie, &session, "DROP TABLE child");
+        }
+        sql(&cassie, &session, "DROP TABLE copy_stats");
+    }
+    drop(repair);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(&directory);
+
+    // Assert
+    assert!(orphans.is_empty(), "{orphans:?}");
 }

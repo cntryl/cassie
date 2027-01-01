@@ -135,6 +135,8 @@ mod column_list_names;
 mod column_list_rows;
 #[path = "query_scan_controls/scans/column_store_query_controls.rs"]
 mod column_store_query_controls;
+#[path = "sql_queries/joins/comma_joins.rs"]
+mod comma_joins;
 #[path = "sql_exists_subqueries/subqueries/correlated_exists.rs"]
 mod correlated_exists;
 #[path = "sql_derived_sources/ctes/cte_alias_lists.rs"]
@@ -541,6 +543,8 @@ mod sql_type_derived_subquery_columns;
 mod sql_type_output_wildcard_boundary;
 #[path = "sql_queries/casts/sql_typed_literal_predicates.rs"]
 mod sql_typed_literal_predicates;
+#[path = "sqllogictest/mod.rs"]
+mod sqllogictest;
 #[path = "sql_queries/projection/star_position.rs"]
 mod star_position;
 #[path = "sql_queries/aggregates/statistical/windows.rs"]

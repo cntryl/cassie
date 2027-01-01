@@ -339,6 +339,7 @@ impl Cassie {
         let optimized = if ordered_join.is_some() {
             logical
         } else {
+            crate::planner::optimizer::connect_relations(&mut logical, &self.catalog);
             crate::planner::optimizer::optimize_with_stats(logical, cardinality_stats)
         };
         if let Some(index) = self.logical_materialized_view_index(&optimized, parameter_type_oids) {
@@ -469,6 +470,7 @@ impl Cassie {
             crate::planner::cte_inlining::inline(&mut logical_plan, &self.catalog, &controls)?;
         let _constant_memory =
             crate::planner::constant_sources::inline(&mut logical_plan, &controls)?;
+        crate::planner::optimizer::connect_relations(&mut logical_plan, &self.catalog);
         let logical =
             crate::planner::optimizer::optimize_with_stats(logical_plan, &cardinality_stats);
         let selection = cassie_planner::physical::read_operator_selection(

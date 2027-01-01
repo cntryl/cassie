@@ -659,6 +659,17 @@ fn validate_join_source(
     enclosing: &HashSet<String>,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    // A comma or `CROSS JOIN` has no condition to resolve. The query that reads
+    // the join resolves the names and types of its relations once.
+    if matches!(
+        joined,
+        QuerySource::Join {
+            on: Expr::BoolLiteral(true),
+            ..
+        }
+    ) {
+        return Ok(());
+    }
     let known_fields = super::references::fields_with_outer_scope(
         source_fields(catalog, joined, scope)?,
         enclosing,

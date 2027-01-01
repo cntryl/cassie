@@ -34,6 +34,20 @@ pub fn optimize_inner_joins<A: Clone, S: BuildHasher>(
             let order = enumerate_join_order(&inputs);
             source = terms.rebuild(&order, &inputs);
         }
+        return source;
+    }
+    // The sides of a cross join keep their places, and each has its own order.
+    if let QuerySource::Join {
+        left,
+        right,
+        kind: JoinKind::Cross,
+        ..
+    } = &mut source
+    {
+        for side in [left, right] {
+            let joined = std::mem::replace(&mut **side, QuerySource::SingleRow);
+            **side = optimize_inner_joins(joined, cardinality_stats);
+        }
     }
     source
 }

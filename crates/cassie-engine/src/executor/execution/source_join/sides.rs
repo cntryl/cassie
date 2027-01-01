@@ -2,7 +2,7 @@
 
 use super::inputs::KeysForSide;
 use super::{
-    equal_columns, execute_query_source_in_scope, prepare_join_rows, BatchRow, CteContext,
+    equal_columns, execute_query_source_in_scope, filter, prepare_join_rows, BatchRow, CteContext,
     ExplainPhase, JoinExecutionSpec, JoinKind, MatchingKeys, QueryError, QueryMemoryReservation,
     QuerySource, SourceExecutionEnv, SourceRowScope,
 };
@@ -34,7 +34,7 @@ fn load_join_side(
 ) -> Result<JoinSide, QueryError> {
     let rows = rows_of_side(env, spec, side, keys)?;
     let scope = SourceRowScope { keys, ..spec.scope };
-    let (batches, _text) = execute_query_source_in_scope(
+    let (mut batches, _text) = execute_query_source_in_scope(
         env,
         side,
         cte_context,
@@ -43,6 +43,19 @@ fn load_join_side(
         row_budget,
         rows.traversal(),
     )?;
+    // A budget counts the rows before the check.
+    let inputs = spec.scope.inputs.filter(|_| row_budget.is_none());
+    if let Some(condition) = inputs.and_then(|inputs| inputs.checked_early(side)) {
+        batches = filter::filter_batches(
+            batches,
+            condition,
+            env.params,
+            None,
+            env.user_functions,
+            env.session,
+            env.controls,
+        )?;
+    }
     prepare_join_rows(env, batches, phase)
 }
 

@@ -1,7 +1,8 @@
 //! Flat primitive VALUES rows with admitted buffers and per-expression scratch.
 
 use super::{
-    check_timeout, BatchRow, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value,
+    batch, check_timeout, settle_batches, BatchRow, Expr, QueryError, SourceExecution,
+    SourceExecutionEnv, Value,
 };
 use crate::types::ColumnName;
 use cassie_runtime::memory::retained::{add, lookup_bytes, mul, value_clone_bytes};
@@ -20,6 +21,12 @@ thread_local! {
 #[cfg(test)]
 fn cancel_after_value_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
     CANCEL_AFTER_VALUE.with(|slot| *slot.borrow_mut() = Some(handle));
+}
+
+pub(super) fn execute_single_row(env: &SourceExecutionEnv<'_>) -> SourceExecution {
+    let mut batches = batch::chunk_rows(vec![BatchRow::new(Vec::new())], batch::DEFAULT_BATCH_SIZE);
+    settle_batches(env.controls, &mut batches)?;
+    Ok((batches, Vec::new()))
 }
 
 pub(super) fn execute(

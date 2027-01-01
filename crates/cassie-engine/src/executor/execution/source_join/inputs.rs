@@ -19,6 +19,7 @@ use crate::executor::execution::index_read::named_rows::{
     indexes_for, is_readable_by_id, named_by_indexes, RowSelection,
 };
 use crate::executor::execution::index_read::ordered_rows::is_repeatable;
+use crate::executor::execution::source::source_narrowing::is_plain_comparison;
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::planner::lateral_filter::conjuncts;
 use crate::sql::ast::BinaryOp;
@@ -45,6 +46,8 @@ struct JoinedTable<'p> {
     is_required: bool,
     /// What holds for each row that the result can need.
     filter: Option<Expr>,
+    /// The part of `filter` to check before the join, with the names of the query.
+    checked_early: Option<Expr>,
     /// The rows that indexes name for `filter`.
     named: OnceCell<Option<Arc<NamedRows>>>,
 }
@@ -167,6 +170,7 @@ impl<'p> JoinedTable<'p> {
             is_nullable,
             is_required: false,
             filter: None,
+            checked_early: None,
             named: OnceCell::new(),
         }
     }
@@ -213,6 +217,13 @@ impl<'p> JoinInputs<'p> {
                 }
                 table.is_required |= term.is_of_query;
             }
+            if is_plain_comparison(term.condition) {
+                let condition = term.condition.clone();
+                table.checked_early = Some(match table.checked_early.take() {
+                    Some(filter) => and(filter, condition),
+                    None => condition,
+                });
+            }
             table.filter = Some(match table.filter.take() {
                 Some(filter) => and(filter, condition),
                 None => condition,
@@ -239,6 +250,12 @@ impl<'p> JoinInputs<'p> {
             return Ok(false);
         };
         Ok(matching(keys, table).next().is_some() || self.named(env, table)?.is_some())
+    }
+
+    /// What to check on the rows of `source`, a table, before they are joined.
+    /// It keeps joins without a condition of their own small.
+    pub(super) fn checked_early(&self, source: &QuerySource) -> Option<&Expr> {
+        self.tables[self.position(source)?].checked_early.as_ref()
     }
 
     /// The kind of join that gives the rows of a join of `kind` that the filter

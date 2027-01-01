@@ -232,19 +232,15 @@ impl ColumnIdentifierPath {
     #[doc(hidden)]
     #[must_use]
     pub fn lookup_key(&self) -> String {
-        let last = self.components.len() - 1;
-        self.components
-            .iter()
-            .enumerate()
-            .map(|(index, component)| {
-                if index == last {
-                    self.field_lookup_key()
-                } else {
-                    canonical_identifier_component(&component.value().to_ascii_lowercase())
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(".")
+        let mut key = String::new();
+        for component in &self.components[..self.components.len() - 1] {
+            key.push_str(&canonical_identifier_component(
+                &component.value().to_ascii_lowercase(),
+            ));
+            key.push('.');
+        }
+        key.push_str(&self.field_lookup_key());
+        key
     }
 
     /// Returns the key for the final component, with its SQL folding applied.

@@ -77,6 +77,7 @@ fn create_view_gated(
         .parse_statement_for_session(session, &statement.query)
         .map_err(|error| QueryError::General(error.to_string()))?;
     let context = cassie.binding_context_for_session(session);
+    let relations = read_relations(cassie, &parsed, &context);
     let bound = crate::sql::binder::bind_with_context(parsed, &cassie.catalog, &context)
         .map_err(|error| QueryError::General(error.to_string()))?;
     let QueryStatement::Select(select) = &bound.statement.statement else {
@@ -99,6 +100,7 @@ fn create_view_gated(
     metadata
         .function_dependency_search_path
         .clone_from(&context.search_path);
+    metadata.definition_relations = relations;
 
     metadata.definition_semantics_version =
         cassie_sql::definition_guard::DECLARED_COLUMN_LISTS_VERSION;
@@ -122,6 +124,26 @@ fn create_view_gated(
     cassie.catalog.register_view(metadata);
 
     Ok(output)
+}
+
+/// The stored names of the relations that the written query reads.
+fn read_relations(
+    cassie: &Cassie,
+    parsed: &crate::sql::ast::ParsedStatement,
+    context: &cassie_binder::BindingContext,
+) -> Vec<String> {
+    let QueryStatement::Select(select) = &parsed.statement else {
+        return Vec::new();
+    };
+    crate::sql::binder::select_referenced_relations(select)
+        .iter()
+        .filter_map(|written| {
+            crate::sql::binder::resolve_relation_name(written, &cassie.catalog, context).ok()
+        })
+        .filter_map(|resolved| super::view_dependents::canonical_relation(cassie, &resolved))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn selected_function_dependency_ids(

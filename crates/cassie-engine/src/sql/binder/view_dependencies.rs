@@ -32,11 +32,12 @@ pub(crate) fn stored_view_binding_context(
             .iter()
             .any(|name| catalog.get_collection(name).is_some())
         || has_unscoped_routines_or_graphs(catalog, view, &database);
-    Some(if unscoped {
+    let context = if unscoped {
         BindingContext::unscoped(database, search_path)
     } else {
         BindingContext::scoped(database, search_path)
-    })
+    };
+    Some(context.with_definition_relations(&view.definition_relations))
 }
 
 fn has_unscoped_routines_or_graphs(catalog: &Catalog, view: &ViewMeta, database: &str) -> bool {

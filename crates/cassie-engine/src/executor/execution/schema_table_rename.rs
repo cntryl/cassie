@@ -10,9 +10,7 @@ use cassie_ddl::lifecycle::relation_reference_text::{
 };
 
 use super::super::materialized_projection::query::names_a_cte;
-use super::super::view_dependents::{
-    definition_context, definition_relations, parsed_select, DefinitionNames,
-};
+use super::super::view_dependents::{definition_context, parsed_select, DefinitionNames};
 
 struct Dependents {
     views: Vec<crate::catalog::ViewMeta>,
@@ -31,13 +29,13 @@ impl Dependents {
             views: Vec::new(),
             projections: Vec::new(),
         };
-        for view in views {
+        for mut view in views {
+            let mut before = view.clone();
+            if let Some(moved) = moved {
+                move_relations(cassie, &mut view, moved);
+            }
             if cassie.catalog.is_sql_materialized_view(&view.name) {
-                let relations = moved_relations(cassie, &view.name, moved);
-                validate_rewritten_definition(cassie, catalog, &view, &relations, kind)?;
-                if let Some(moved) = moved {
-                    require_same_relations(cassie, catalog, &view, &relations, moved, kind)?;
-                }
+                validate_rewritten_view_in_catalog(cassie, catalog, &view, kind)?;
                 let mut projection = cassie
                     .catalog
                     .get_materialized_projection(&view.name)
@@ -46,6 +44,10 @@ impl Dependents {
                     .materialized
                     .as_mut()
                     .ok_or_else(|| unsafe_dependent_view_error(&view.name, kind))?;
+                if let Some(moved) = moved {
+                    before.query.clone_from(&definition.query);
+                    require_same_relations(cassie, catalog, &before, &view, moved, kind)?;
+                }
                 definition.query = view.query;
                 definition.definition_fingerprint =
                     cassie_maintenance::projections::identity::definition_fingerprint(
@@ -75,6 +77,10 @@ impl Dependents {
                 catalog.unregister_view(&view.name);
                 catalog.register_view(view.clone());
                 validate_rewritten_view_in_catalog(cassie, catalog, &view, kind)?;
+                if let Some(moved) = moved.filter(|_| !view.definition_relations.is_empty()) {
+                    before = cassie.catalog.get_view(&view.name).unwrap_or(before);
+                    require_same_relations(cassie, catalog, &before, &view, moved, kind)?;
+                }
                 rewritten.views.push(view);
             }
         }
@@ -147,81 +153,7 @@ pub(super) fn validate_rewritten_view_in_catalog(
     view: &crate::catalog::ViewMeta,
     kind: &str,
 ) -> Result<(), QueryError> {
-    validate_rewritten_definition(cassie, catalog, view, &[], kind)
-}
-
-/// The relations of the stored query of `view` after the rename `moved`.
-fn moved_relations(cassie: &Cassie, view: &str, moved: Option<(&str, &str)>) -> Vec<String> {
-    let mut relations = definition_relations(cassie, view);
-    if let Some((previous, next)) = moved {
-        for relation in &mut relations {
-            if same_relation(cassie, relation, previous) {
-                next.clone_into(relation);
-            }
-        }
-    }
-    relations
-}
-
-/// Refuses a rename after which the stored query of a materialized view reads
-/// other relations, because a reference in its text was not found.
-fn require_same_relations(
-    cassie: &Cassie,
-    catalog: &crate::catalog::Catalog,
-    view: &crate::catalog::ViewMeta,
-    relations: &[String],
-    (previous, next): (&str, &str),
-    kind: &str,
-) -> Result<(), QueryError> {
-    let read = |query: &str, catalog: &crate::catalog::Catalog, relations: &[String]| {
-        let mut stored = view.clone();
-        query.clone_into(&mut stored.query);
-        let context = view_binding_context(cassie, catalog, &stored, relations);
-        parsed_select(cassie, &stored).map(|select| {
-            crate::sql::binder::select_referenced_relations(&select)
-                .into_iter()
-                .map(|written| {
-                    crate::sql::binder::resolve_relation_name(&written, catalog, &context)
-                        .unwrap_or(written)
-                })
-                .collect::<std::collections::BTreeSet<_>>()
-        })
-    };
-    let before = cassie
-        .catalog
-        .get_materialized_projection(&view.name)
-        .and_then(|projection| projection.materialized)
-        .and_then(|definition| {
-            let relations = definition_relations(cassie, &view.name);
-            read(&definition.query, &cassie.catalog, &relations)
-        })
-        .map(|names| {
-            names
-                .into_iter()
-                .map(|name| {
-                    if same_relation(cassie, &name, previous) {
-                        next.to_owned()
-                    } else {
-                        name
-                    }
-                })
-                .collect::<std::collections::BTreeSet<_>>()
-        });
-    if before.is_some() && before == read(&view.query, catalog, relations) {
-        Ok(())
-    } else {
-        Err(unsafe_dependent_view_error(&view.name, kind))
-    }
-}
-
-fn validate_rewritten_definition(
-    cassie: &Cassie,
-    catalog: &crate::catalog::Catalog,
-    view: &crate::catalog::ViewMeta,
-    relations: &[String],
-    kind: &str,
-) -> Result<(), QueryError> {
-    let context = view_binding_context(cassie, catalog, view, relations);
+    let context = view_binding_context(cassie, catalog, view);
     // `catalog` may hold types under names that the live one does not have yet.
     let parsed = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query)
         .ok()
@@ -246,15 +178,79 @@ fn validate_rewritten_definition(
     Ok(())
 }
 
+/// Renames the relations that the stored query of `view` was created with.
+fn move_relations(
+    cassie: &Cassie,
+    view: &mut crate::catalog::ViewMeta,
+    (previous, next): (&str, &str),
+) {
+    for relation in &mut view.definition_relations {
+        if same_relation(cassie, relation, previous) {
+            next.clone_into(relation);
+        }
+    }
+}
+
+/// Refuses a rename after which the stored query of a view reads other
+/// relations, because a reference in its text was not found.
+fn require_same_relations(
+    cassie: &Cassie,
+    catalog: &crate::catalog::Catalog,
+    previous_view: &crate::catalog::ViewMeta,
+    view: &crate::catalog::ViewMeta,
+    (previous, next): (&str, &str),
+    kind: &str,
+) -> Result<(), QueryError> {
+    let read = |view: &crate::catalog::ViewMeta, catalog: &crate::catalog::Catalog| {
+        let context = view_binding_context(cassie, catalog, view);
+        parsed_select(cassie, view).map(|select| {
+            crate::sql::binder::select_referenced_relations(&select)
+                .into_iter()
+                .map(|written| {
+                    crate::sql::binder::resolve_relation_name(&written, catalog, &context)
+                        .unwrap_or(written)
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        })
+    };
+    let before = read(previous_view, &cassie.catalog).map(|names| {
+        names
+            .into_iter()
+            .map(|name| {
+                if same_relation(cassie, &name, previous) {
+                    next.to_owned()
+                } else {
+                    name
+                }
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    });
+    if before.is_some() && before == read(view, catalog) {
+        Ok(())
+    } else {
+        Err(unsafe_dependent_view_error(&view.name, kind))
+    }
+}
+
 fn view_binding_context(
     cassie: &Cassie,
     catalog: &crate::catalog::Catalog,
     view: &crate::catalog::ViewMeta,
-    relations: &[String],
 ) -> cassie_binder::BindingContext {
-    if let Some(context) = definition_context(cassie, view, relations) {
-        return context;
+    if cassie.catalog.is_sql_materialized_view(&view.name) {
+        if let Some(context) = definition_context(cassie, view) {
+            return context;
+        }
     }
+    ordinary_view_context(cassie, catalog, view)
+        .with_definition_relations(&view.definition_relations)
+}
+
+fn ordinary_view_context(
+    cassie: &Cassie,
+    catalog: &crate::catalog::Catalog,
+    view: &crate::catalog::ViewMeta,
+) -> cassie_binder::BindingContext {
     let raw_catalog_names =
         super::super::domain_view_dependents::parse_view(cassie, view, &view.query).is_some_and(
             |parsed| {
@@ -717,8 +713,7 @@ fn prepare_table_view_renames(
             continue;
         };
         let relation_references = crate::sql::binder::select_referenced_relations(&select);
-        let relations = definition_relations(cassie, &view.name);
-        let context = view_binding_context(cassie, &cassie.catalog, &view, &relations);
+        let context = view_binding_context(cassie, &cassie.catalog, &view);
         let resolved_target =
             crate::sql::binder::resolve_relation_name(&target, &cassie.catalog, &context)
                 .unwrap_or_else(|_| target.clone());

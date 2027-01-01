@@ -216,7 +216,7 @@ pub(super) fn view_context(view: &ViewMeta, mut context: BindingContext) -> Bind
             .search_path
             .clone_from(&view.function_dependency_search_path);
     }
-    context
+    context.with_definition_relations(&view.definition_relations)
 }
 
 /// The context in which the query of the projection `collection` resolves names.

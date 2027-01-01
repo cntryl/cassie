@@ -753,6 +753,7 @@ metadata_heap!(cassie_sql::routine_declarations::ViewMeta {
     function_dependency_ids,
     function_dependency_database,
     function_dependency_search_path,
+    definition_relations,
 });
 
 unit_enum_heap!(cassie_sql::routine_declarations::Volatility {

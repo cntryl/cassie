@@ -351,6 +351,9 @@ fn rewrite_view(raw: &[u8], source: &str, target: &str) -> Result<Vec<u8>, Cassi
     {
         target.clone_into(&mut view.function_dependency_database);
     }
+    for relation in &mut view.definition_relations {
+        *relation = rewrite_scoped_name(relation, source, target);
+    }
     serde_json::to_vec(&view).map_err(|error| CassieError::Parse(error.to_string()))
 }
 

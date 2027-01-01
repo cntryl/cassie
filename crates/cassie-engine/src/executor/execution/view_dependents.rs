@@ -50,6 +50,33 @@ fn same_relation(cassie: &Cassie, written: &str, target: &str) -> bool {
         .is_some_and(|stored| canonical_relation(cassie, target).is_some_and(|t| t == stored))
 }
 
+/// The relations that the stored query of the materialized view `view` was
+/// created with. Empty for other views, whose text holds the full names, and
+/// for a record without the schemas of its creation.
+pub(super) fn definition_relations(cassie: &Cassie, view: &str) -> Vec<String> {
+    cassie
+        .catalog
+        .get_materialized_projection(view)
+        .and_then(|projection| projection.materialized)
+        .filter(|definition| !definition.definition_search_path.is_empty())
+        .map_or_else(Vec::new, |definition| definition.source_collections)
+}
+
+/// The stored name of the relation that `written` denotes in a definition that
+/// was created with `relations`. A newer relation of that name in another
+/// schema does not count.
+pub(super) fn definition_relation(
+    cassie: &Cassie,
+    relations: &[String],
+    written: &str,
+) -> Option<String> {
+    relations
+        .iter()
+        .find(|relation| crate::catalog::local_name(relation) == written)
+        .cloned()
+        .or_else(|| canonical_relation(cassie, written))
+}
+
 /// Views whose definition reads `relation` directly.
 pub(super) fn views_reading(cassie: &Cassie, relation: &str) -> Vec<ViewMeta> {
     cassie
@@ -252,6 +279,7 @@ fn uses_column(cassie: &Cassie, target: &str, column: &str, view: &ViewMeta) -> 
             target,
             column,
             view,
+            relations: definition_relations(cassie, &view.name),
             scopes: Vec::new(),
             depth: 0,
             ctes: Vec::new(),
@@ -272,6 +300,7 @@ struct Walker<'a> {
     target: &'a str,
     column: &'a str,
     view: &'a ViewMeta,
+    relations: Vec<String>,
     scopes: Vec<Vec<Source>>,
     /// Nesting depth below the view's own select (zero at the top level).
     depth: usize,
@@ -406,7 +435,7 @@ impl Walker<'_> {
                 out.push(Source {
                     names: vec![local, fold(&written)],
                     relation: (!is_cte)
-                        .then(|| canonical_relation(self.cassie, &written))
+                        .then(|| definition_relation(self.cassie, &self.relations, &written))
                         .flatten(),
                 });
             }

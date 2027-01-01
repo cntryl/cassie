@@ -1,5 +1,5 @@
 #[path = "materialized_projection/query.rs"]
-mod query;
+pub(super) mod query;
 use cassie_maintenance::projections::identity;
 use query::{
     capture_source_generations, definition_binding_context, definition_functions,

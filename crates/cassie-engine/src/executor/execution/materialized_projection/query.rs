@@ -152,7 +152,11 @@ fn stored_query(
 
 /// Whether a `WITH` may define the name at `position`, which then need not mean
 /// the relation of that name. Calls of a function of this name count too.
-fn names_a_cte(sql: &str, tokens: &[cassie_ddl::sql_text_tokens::Token], position: usize) -> bool {
+pub(in crate::executor::execution) fn names_a_cte(
+    sql: &str,
+    tokens: &[cassie_ddl::sql_text_tokens::Token],
+    position: usize,
+) -> bool {
     let name = tokens[position].identifier(sql);
     tokens.windows(3).any(|window| {
         window[0].identifier(sql) == name
@@ -338,7 +342,7 @@ fn drop_blanks(value: &mut Value) {
     }
 }
 
-pub(super) fn projection_binding_context(
+pub(in crate::executor::execution) fn projection_binding_context(
     cassie: &Cassie,
     session: Option<&crate::app::CassieSession>,
     projection_name: Option<&str>,

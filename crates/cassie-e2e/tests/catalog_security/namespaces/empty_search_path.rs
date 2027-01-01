@@ -295,3 +295,81 @@ fn should_refresh_a_stored_query_from_the_tables_it_was_created_with() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// A change of a table either reaches the stored query of a materialized view
+/// or is refused; the view never changes its meaning.
+///
+/// Refs #2778.
+#[test]
+fn should_keep_the_meaning_of_a_stored_query_when_its_table_changes() {
+    // Arrange
+    let queries = [
+        "WITH t AS (SELECT id, a * 100 AS a FROM t) SELECT id, a FROM t",
+        "WITH t AS (SELECT id, a * 100 AS a FROM public.t) SELECT id, a FROM t",
+        "SELECT x.id, x.a * 100 AS a FROM u, t x WHERE x.id = u.id",
+        "SELECT t.id, t.a * 100 AS a FROM (t JOIN u ON t.id = u.id)",
+        "SELECT id, a * 100 AS a FROM t",
+    ];
+    let changes = [
+        "ALTER TABLE public.t RENAME TO t2",
+        "ALTER TABLE public.t SET SCHEMA s2",
+        "ALTER TABLE public.t RENAME COLUMN a TO b",
+        "ALTER TABLE public.t DROP COLUMN a",
+    ];
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE SCHEMA s2",
+        "CREATE TABLE u (id INT PRIMARY KEY)",
+        "INSERT INTO u VALUES (1)",
+    ]);
+    let mut wrong = Vec::new();
+
+    // Act
+    for (query, change) in queries
+        .iter()
+        .flat_map(|query| changes.map(|change| (query, change)))
+    {
+        for (kind, path, newer) in [
+            ("VIEW", "public", false),
+            ("VIEW", "s1, public", false),
+            ("MATERIALIZED VIEW", "public", false),
+            ("MATERIALIZED VIEW", "s1, public", false),
+            ("MATERIALIZED VIEW", "s1, public", true),
+        ] {
+            let mut differences = database.differences(&[
+                sql("CREATE TABLE public.t (id INT PRIMARY KEY, a INT)").succeeds(),
+                sql("INSERT INTO public.t VALUES (1, 2)").succeeds(),
+                sql(&format!("SET search_path TO {path}")).succeeds(),
+                sql(&format!("CREATE {kind} public.stored AS {query}")).succeeds(),
+            ]);
+            if newer {
+                differences += &database.differences(&[
+                    sql("CREATE TABLE s1.t (id INT PRIMARY KEY, a INT)").succeeds(),
+                    sql("INSERT INTO s1.t VALUES (1, 777)").succeeds(),
+                ]);
+            }
+            let refused = database.differences(&[sql(change).succeeds()]);
+            if !refused.is_empty() && !refused.contains("2BP01") {
+                differences += &refused;
+            }
+            if kind == "MATERIALIZED VIEW" {
+                differences +=
+                    &database.differences(&[sql("REFRESH MATERIALIZED VIEW stored").succeeds()]);
+            }
+            differences +=
+                &database.differences(&[sql("SELECT id, a FROM stored").returns(&["1|200"])]);
+            differences += &database.differences(&[
+                sql(&format!("DROP {kind} public.stored")).succeeds(),
+                sql("DROP TABLE IF EXISTS public.t, public.t2, s1.t, s2.t").succeeds(),
+            ]);
+            if !differences.is_empty() {
+                wrong.push(format!(
+                    "{kind} {query} | {path} newer={newer} | {change}: {differences}"
+                ));
+            }
+        }
+    }
+
+    // Assert
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

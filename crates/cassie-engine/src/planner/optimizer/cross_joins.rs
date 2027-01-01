@@ -29,6 +29,11 @@ pub(super) fn bind_equalities(plan: &mut LogicalPlan, has_column: HasColumn<'_>)
     let Some(filter) = &plan.filter else { return };
     let mut terms = Vec::new();
     conjuncts(filter, &mut terms);
+    let shared = terms
+        .iter()
+        .flat_map(|term| shared_conjuncts(term))
+        .collect::<Vec<_>>();
+    terms.extend(shared);
     let qualified = column_equalities(&plan.source, &terms, has_column);
     if qualified.is_empty() {
         return;
@@ -44,6 +49,31 @@ pub(super) fn bind_equalities(plan: &mut LogicalPlan, has_column: HasColumn<'_>)
         connect(&mut plan.source, &qualified, &terms);
     }
     bind(&mut plan.source, &qualified);
+}
+
+/// The conditions that every branch of an `OR` repeats, which hold for each row
+/// that passes it.
+fn shared_conjuncts(term: &Expr) -> Vec<&Expr> {
+    let Expr::Binary {
+        left,
+        op: BinaryOp::Or,
+        right,
+    } = term
+    else {
+        return Vec::new();
+    };
+    let of_branch = |branch| {
+        let mut terms = Vec::new();
+        conjuncts(branch, &mut terms);
+        let nested = terms.iter().flat_map(|term| shared_conjuncts(term));
+        let nested = nested.collect::<Vec<_>>();
+        terms.extend(nested);
+        terms
+    };
+    let others = of_branch(right);
+    let mut shared = of_branch(left);
+    shared.retain(|term| others.iter().any(|other| other.structurally_eq(term)));
+    shared
 }
 
 /// Whether `source` has a cross join that an equality could bind.

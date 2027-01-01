@@ -131,6 +131,9 @@ fn should_join_relations_by_bare_column_names_before_products() {
         "SELECT a1 FROM a, b WHERE a1 = b1",
         "SELECT a1 FROM a, b, c WHERE b1 = c1",
         "SELECT a1 FROM a, b, c, d WHERE a1 = c1 AND b1 = d.d1",
+        // Every branch has the equality, or only some of them do.
+        "SELECT a1 FROM a, b WHERE (a1 = b1 AND a2 > 1) OR (a2 < 0 AND a1 = b1) OR (a1 = b1)",
+        "SELECT a1 FROM a, b WHERE (a1 = b1 AND a2 > 1) OR a2 < 0",
         // Nothing tells whose column this is.
         "SELECT a1 FROM a, b WHERE a1 = other",
     ];
@@ -141,7 +144,14 @@ fn should_join_relations_by_bare_column_names_before_products() {
     // Assert
     assert_eq!(
         trees,
-        ["(a = b)", "(a x (b = c))", "((a = c) x (b = d))", "(a x b)"]
+        [
+            "(a = b)",
+            "(a x (b = c))",
+            "((a = c) x (b = d))",
+            "(a = b)",
+            "(a x b)",
+            "(a x b)"
+        ]
     );
 }
 

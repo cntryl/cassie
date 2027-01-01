@@ -84,6 +84,8 @@ cntryl-stress.workspace = true
 jiff-tzdb.workspace = true
 rcgen.workspace = true
 tokio-postgres.workspace = true
+# Unpacks the TPC-H tables; Midge brings the same version.
+zstd = "0.14.6"
 # A second real PostgreSQL driver for the graph type round trips (plaintext local connection).
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
 # Diesel's synchronous libpq-based client for the Diesel compatibility probe; libpq is bundled

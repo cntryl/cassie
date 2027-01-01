@@ -47,7 +47,7 @@ pub use ast::{
     StatementFamily, StatementRoute, StatementRouteRef, UpdateStatement,
 };
 pub use binder::{bind, BoundStatement};
-pub(crate) use catalog_scope::parse_statement_in_catalog;
+pub(crate) use catalog_scope::{parse_statement_in_catalog, parse_statement_watching_domains};
 pub use functions::registry;
 pub use parser::{
     parse_statement, with_domain_scope, with_enum_scope, with_type_scope, DomainResolver,

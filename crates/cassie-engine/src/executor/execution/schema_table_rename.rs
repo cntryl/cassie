@@ -222,7 +222,10 @@ fn validate_rewritten_definition(
     kind: &str,
 ) -> Result<(), QueryError> {
     let context = view_binding_context(cassie, catalog, view, relations);
-    let parsed = super::super::domain_view_dependents::parse_view(cassie, &view.query, None)
+    // `catalog` may hold types under names that the live one does not have yet.
+    let parsed = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query)
+        .ok()
+        .or_else(|| super::super::domain_view_dependents::parse_view(cassie, view, &view.query))
         .ok_or_else(|| unsafe_dependent_view_error(&view.name, kind))?;
     let bound = crate::sql::binder::bind_with_context(parsed, catalog, &context)
         .map_err(|_| unsafe_dependent_view_error(&view.name, kind))?;
@@ -253,7 +256,7 @@ fn view_binding_context(
         return context;
     }
     let raw_catalog_names =
-        super::super::domain_view_dependents::parse_view(cassie, &view.query, None).is_some_and(
+        super::super::domain_view_dependents::parse_view(cassie, view, &view.query).is_some_and(
             |parsed| {
                 let crate::sql::ast::QueryStatement::Select(select) = parsed.statement else {
                     return false;
@@ -413,7 +416,7 @@ fn prepare_column_view_renames(
             rewrite_column_tokens(&view.query, from, to, &qualifiers, unqualified_safe)
                 .ok_or_else(|| unsafe_dependent_view_error(&view.name, "column"))?
         };
-        if super::super::domain_view_dependents::parse_view(cassie, &query, None).is_none() {
+        if super::super::domain_view_dependents::parse_view(cassie, &view, &query).is_none() {
             return Err(unsafe_dependent_view_error(&view.name, "column"));
         }
         view.query = query;
@@ -737,7 +740,7 @@ fn prepare_table_view_renames(
         ) else {
             return Err(unsafe_dependent_view_error(&view.name, "table"));
         };
-        if crate::executor::execution::domain_view_dependents::parse_view(cassie, &query, None)
+        if crate::executor::execution::domain_view_dependents::parse_view(cassie, &view, &query)
             .is_none()
         {
             return Err(unsafe_dependent_view_error(&view.name, "table"));

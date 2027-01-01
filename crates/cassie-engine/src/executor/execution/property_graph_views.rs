@@ -21,7 +21,7 @@ fn referenced_names(
     let Some(ParsedStatement {
         statement: QueryStatement::Select(select),
         ..
-    }) = parse_view(cassie, &view.query, None)
+    }) = parse_view(cassie, view, &view.query)
     else {
         return Vec::new();
     };

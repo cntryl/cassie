@@ -204,6 +204,8 @@ mod postgresql18_type_catalog_fields;
 mod prepare_privileges;
 #[path = "catalog_security/security/quoted_sequence_columns.rs"]
 mod quoted_sequence_columns;
+#[path = "catalog_security/namespaces/renamed_schema_objects.rs"]
+mod renamed_schema_objects;
 #[path = "catalog_security/security/role_authorization.rs"]
 mod role_authorization;
 #[path = "catalog_security/security/role_database_copy_boundaries.rs"]

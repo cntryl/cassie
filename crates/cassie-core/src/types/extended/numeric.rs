@@ -19,6 +19,9 @@ pub mod math;
 #[doc(hidden)]
 pub mod decimal;
 
+#[path = "numeric_small.rs"]
+mod small;
+
 /// `NUMERIC_MAX_PRECISION`.
 pub const MAX_PRECISION: i32 = 1000;
 /// `NUMERIC_MAX_DISPLAY_SCALE`.
@@ -122,7 +125,7 @@ impl std::fmt::Display for Numeric {
 
 /// Renders `mantissa * 10^-scale` with exactly `scale` fractional digits.
 fn format_fixed(mantissa: &BigInt, scale: u32) -> String {
-    let digits = mantissa.magnitude().to_string();
+    let digits = small::digits(mantissa.magnitude());
     let scale = scale as usize;
     let mut output = String::with_capacity(digits.len() + scale + 3);
     if mantissa.is_negative() {
@@ -228,10 +231,10 @@ impl Numeric {
     /// The same value expressed with display scale `scale` (only widening).
     #[must_use]
     pub fn rescaled_mantissa(mantissa: &BigInt, from: u32, to: u32) -> BigInt {
-        if to >= from {
-            mantissa * pow10(to - from)
-        } else {
-            mantissa / pow10(from - to)
+        match to.cmp(&from) {
+            Ordering::Equal => mantissa.clone(),
+            Ordering::Greater => mantissa * pow10(to - from),
+            Ordering::Less => mantissa / pow10(from - to),
         }
     }
 
@@ -319,7 +322,7 @@ impl Numeric {
     pub fn integer_digits(&self) -> usize {
         match self {
             Self::Finite { mantissa, scale } if !mantissa.is_zero() => {
-                let digits = mantissa.magnitude().to_string().len();
+                let digits = small::digit_count(mantissa.magnitude());
                 digits.saturating_sub(*scale as usize)
             }
             _ => 0,
@@ -332,7 +335,7 @@ impl Numeric {
     pub fn decimal_weight(&self) -> Option<i64> {
         match self {
             Self::Finite { mantissa, scale } if !mantissa.is_zero() => {
-                let digits = i64::try_from(mantissa.magnitude().to_string().len()).ok()?;
+                let digits = i64::try_from(small::digit_count(mantissa.magnitude())).ok()?;
                 Some(digits - i64::from(*scale))
             }
             _ => None,
@@ -521,7 +524,7 @@ impl Numeric {
     /// The base-10000 digits and weight of a finite value (`NumericVar`).
     #[must_use]
     pub fn base_digits(mantissa: &BigInt, scale: u32) -> (Vec<i16>, i32) {
-        let digits = mantissa.magnitude().to_string();
+        let digits = small::digits(mantissa.magnitude());
         let scale = scale as usize;
         let padded = if digits.len() <= scale {
             format!("{}{digits}", "0".repeat(scale + 1 - digits.len()))
@@ -636,7 +639,7 @@ impl Ord for NumericKey {
             return sign;
         }
         let magnitude = |mantissa: &BigInt, exponent: i64| {
-            i64::try_from(mantissa.magnitude().to_string().len()).unwrap_or(i64::MAX) + exponent
+            i64::try_from(small::digit_count(mantissa.magnitude())).unwrap_or(i64::MAX) + exponent
         };
         let by_magnitude = magnitude(left, *left_exponent).cmp(&magnitude(right, *right_exponent));
         let ordering = if by_magnitude == Ordering::Equal {
@@ -772,8 +775,7 @@ pub fn parse_text(text: &str) -> Result<Numeric, TypeInputError> {
             u32::try_from(scale.max(0)).map_err(|_| overflow())?,
         ));
     }
-    let digits = format!("{integer}{fraction}");
-    let magnitude = BigInt::parse_bytes(digits.as_bytes(), 10).unwrap_or_default();
+    let magnitude = small::coefficient(integer, fraction);
     let mantissa = if negative { -magnitude } else { magnitude };
     if scale < 0 {
         let shift = u32::try_from(-scale).map_err(|_| overflow())?;
@@ -861,16 +863,8 @@ pub fn receive_binary(bytes: &[u8]) -> Result<Numeric, String> {
         BinaryInput::Special(value) => return Ok(value),
         BinaryInput::Finite(value) => value,
     };
-    let value = input.digits.iter().fold(BigInt::zero(), |value, digit| {
-        value * 10_000u32 + u32::from(u16::from_be_bytes(*digit))
-    });
-    let shift = input.scale_shift();
-    let scale_factor = pow10(u32::try_from(shift.unsigned_abs()).map_err(|_| "invalid weight")?);
-    let mantissa = if shift >= 0 {
-        value * scale_factor
-    } else {
-        value / scale_factor
-    };
+    let mantissa =
+        small::from_base_10000(input.digits, input.scale_shift()).ok_or("invalid weight")?;
     let mantissa = if input.negative { -mantissa } else { mantissa };
     Numeric::finite(mantissa, u32::from(input.scale))
         .check_format()

@@ -349,6 +349,8 @@ impl MidgeRowCursor {
                 self.read_storage_page(midge, limit, controls, &mut documents, read)?;
             }
         }
+        // The budget counts documents, so a page keeps no slots to spare.
+        documents.shrink_to_fit();
         Ok(documents)
     }
 
@@ -383,7 +385,7 @@ impl MidgeRowCursor {
         let integers = projection::PageIntegers::default();
 
         while documents.len() < result_limit {
-            check_controls(controls)?;
+            check_controls_at(controls, scanned_entries)?;
             let entry = match opened.as_mut() {
                 Some((scan, _)) => scan.next().transpose().map_err(CassieError::from)?,
                 None => ahead.pop(),
@@ -394,7 +396,6 @@ impl MidgeRowCursor {
                 }
                 break;
             };
-            check_controls(controls)?;
             scanned_entries = scanned_entries.saturating_add(1);
             if let Some(pruning) = self.pruning.as_mut() {
                 if let Some(last_skipped) = pruning.skip_to(midge, &self.tx, &raw_key, controls)? {
@@ -528,7 +529,7 @@ fn push_accounted_document(
     documents: &mut Vec<AccountedDocument>,
     document: AccountedDocument,
 ) -> Result<(), CassieError> {
-    documents.try_reserve_exact(1).map_err(|error| {
+    documents.try_reserve(1).map_err(|error| {
         CassieError::ResourceLimit(format!("unable to retain controlled storage page: {error}"))
     })?;
     documents.push(document);
@@ -543,6 +544,18 @@ fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieErro
         return Err(CassieError::DeadlineExceeded);
     }
     Ok(())
+}
+
+/// Cancellation on every entry of a scan, and the deadline when it is due.
+fn check_controls_at(
+    controls: &StorageRequestContext<'_>,
+    entry: usize,
+) -> Result<(), CassieError> {
+    if controls.is_canceled() || cassie_runtime::request::deadline_due(entry, false) {
+        check_controls(controls)
+    } else {
+        Ok(())
+    }
 }
 
 impl Midge {

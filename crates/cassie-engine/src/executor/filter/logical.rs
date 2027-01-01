@@ -58,6 +58,9 @@ fn reusable_term(expr: &Expr) -> bool {
                 | BinaryOp::Lte,
             right,
         } => simple(left) && simple(right),
+        Expr::Between {
+            expr, low, high, ..
+        } => matches!(**expr, Expr::Column(_)) && simple(low) && simple(high),
         Expr::InList { expr, values, .. } => simple(expr) && values.iter().all(simple),
         Expr::BoolLiteral(_) | Expr::Null => true,
         _ => false,

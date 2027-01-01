@@ -9,6 +9,7 @@ use cassie_core::request::accounted::Accounted;
 mod accounted_page;
 mod cached_lanes;
 mod column_store;
+mod deadline_cadence;
 mod id_lanes;
 mod lane_proof;
 mod named_rows;
@@ -381,11 +382,14 @@ impl MidgeRowCursor {
             opened = Some((scan, query_key_memory));
         }
         let mut scanned_entries = 0usize;
+        let mut cadence = deadline_cadence::DeadlineCadence::default();
         // The schema, projection and alias mode stay fixed for this page.
         let integers = projection::PageIntegers::default();
 
         while documents.len() < result_limit {
-            check_controls_at(controls, scanned_entries)?;
+            if controls.is_canceled() || self.storage != CursorStorage::Row || cadence.due() {
+                check_controls(controls)?;
+            }
             let entry = match opened.as_mut() {
                 Some((scan, _)) => scan.next().transpose().map_err(CassieError::from)?,
                 None => ahead.pop(),
@@ -397,6 +401,7 @@ impl MidgeRowCursor {
                 break;
             };
             scanned_entries = scanned_entries.saturating_add(1);
+            cadence.read(raw_value.len());
             if let Some(pruning) = self.pruning.as_mut() {
                 if let Some(last_skipped) = pruning.skip_to(midge, &self.tx, &raw_key, controls)? {
                     let memory = controls.reserve_query_memory(last_skipped.len())?;
@@ -544,18 +549,6 @@ fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieErro
         return Err(CassieError::DeadlineExceeded);
     }
     Ok(())
-}
-
-/// Cancellation on every entry of a scan, and the deadline when it is due.
-fn check_controls_at(
-    controls: &StorageRequestContext<'_>,
-    entry: usize,
-) -> Result<(), CassieError> {
-    if controls.is_canceled() || cassie_runtime::request::deadline_due(entry, false) {
-        check_controls(controls)
-    } else {
-        Ok(())
-    }
 }
 
 impl Midge {

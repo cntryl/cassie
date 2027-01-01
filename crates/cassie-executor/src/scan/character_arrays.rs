@@ -100,7 +100,7 @@ pub fn hydrate_row(
     mut row: BatchRow,
     controls: &QueryExecutionControls,
 ) -> Result<BatchRow, CassieError> {
-    controls.check_canceled()?;
+    controls.check_interruption()?;
     let Some(types) = row.shared_data_types() else {
         return Ok(row);
     };

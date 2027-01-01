@@ -482,12 +482,45 @@ fn should_read_the_tables_that_a_view_was_created_with() {
     all_read(&mut script);
     script.push(sql("SET search_path TO public").succeeds());
     all_read(&mut script);
+    // A cached result follows the table that the view reads.
+    script.push(sql("UPDATE public.t SET a = 3").succeeds());
+    script.push(sql("SELECT a FROM public.v0").returns(&["3"]));
+    script.push(sql("UPDATE public.t SET a = 2").succeeds());
     script.push(sql("ALTER SCHEMA s1 RENAME TO s2").succeeds());
     all_read(&mut script);
     script.push(sql("DROP TABLE public.t").fails("2BP01"));
     script.push(sql("DROP TABLE s2.t").succeeds());
     script.push(sql("DROP VIEW s2.inner_view").succeeds());
     differences += &database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2790.
+#[test]
+fn should_drop_only_the_views_that_read_a_view_of_the_domain() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE DOMAIN d AS INT",
+        "CREATE TABLE s1.kept AS SELECT 1 AS a",
+        "CREATE VIEW s1.v AS SELECT a FROM s1.kept",
+        "SET search_path TO s1, public",
+        "CREATE VIEW public.reader AS SELECT a FROM v",
+        "CREATE VIEW public.v AS SELECT 1::public.d AS a",
+        "CREATE VIEW public.dependent AS SELECT a FROM public.v",
+    ]);
+    let script = [
+        sql("DROP DOMAIN public.d CASCADE").succeeds(),
+        sql("SELECT a FROM public.reader").returns(&["1"]),
+        sql("SELECT a FROM s1.v").returns(&["1"]),
+        sql("SELECT a FROM public.dependent").fails("42P01"),
+        sql("SELECT a FROM public.v").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

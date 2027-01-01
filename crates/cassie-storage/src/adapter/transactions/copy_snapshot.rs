@@ -233,6 +233,8 @@ impl StorageOverlay {
             sequence_fork: None,
             truncate_generations: self.truncate_generations.clone(),
             truncated_relations: self.truncated_relations.clone(),
+            row_reads: self.row_reads.clone(),
+            built_views: self.built_views.clone(),
         };
         overlay.attach_sequence_fork_lease(Some(controls))?;
         controls.check_interruption()?;

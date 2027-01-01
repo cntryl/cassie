@@ -65,6 +65,8 @@ mod conflict_check;
 mod mutation_error;
 #[path = "transactions/publication.rs"]
 mod publication;
+#[path = "transactions/row_reads.rs"]
+mod row_reads;
 #[path = "transactions/sequence_owner.rs"]
 pub(super) mod sequence_owner;
 #[path = "transactions/sequence_owner_renames.rs"]
@@ -78,6 +80,7 @@ pub use sequence_owner::PreparedSequenceCursorMetadata;
 
 #[path = "transactions/storage_overlay.rs"]
 mod storage_overlay;
+pub use row_reads::RowRead;
 use storage_overlay::{ActiveStorageScope, ACTIVE_STORAGE_SCOPE};
 pub(crate) use storage_overlay::{ExpectedStorageValue, StorageMutation};
 pub use storage_overlay::{StorageOverlay, StorageScopeGuard};

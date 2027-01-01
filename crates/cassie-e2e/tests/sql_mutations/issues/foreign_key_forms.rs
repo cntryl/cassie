@@ -33,6 +33,62 @@ fn should_check_a_deferred_foreign_key_at_commit() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2783.
+#[test]
+fn should_check_a_deferred_foreign_key_of_the_same_transaction_at_commit() {
+    // Arrange
+    const DEFERRED: &str = "REFERENCES a (id) DEFERRABLE INITIALLY DEFERRED";
+    let new_table = format!("CREATE TABLE b (a_id INT {DEFERRED})");
+    let new_key = format!("ALTER TABLE old ADD FOREIGN KEY (a_id) {DEFERRED}");
+    let transactions: [(&[&str], bool); 7] = [
+        (&[&new_table, "INSERT INTO b VALUES (8)"], false),
+        (&[&new_table, "INSERT INTO b VALUES (7)"], true),
+        (
+            &[
+                &new_table,
+                "INSERT INTO b VALUES (8)",
+                "INSERT INTO a VALUES (8)",
+            ],
+            true,
+        ),
+        (
+            &[&new_table, "INSERT INTO b VALUES (7)", "DELETE FROM a"],
+            false,
+        ),
+        (&[&new_key, "INSERT INTO old VALUES (8)"], false),
+        (&[&new_key, "INSERT INTO old VALUES (7)"], true),
+        (
+            &[
+                "CREATE TABLE b (a_id INT REFERENCES a (id) DEFERRABLE)",
+                "SET CONSTRAINTS ALL DEFERRED",
+                "INSERT INTO b VALUES (8)",
+            ],
+            false,
+        ),
+    ];
+    let mut differences = String::new();
+
+    // Act
+    for (statements, commits) in transactions {
+        let mut database = Database::with(&[
+            "CREATE TABLE a (id INT PRIMARY KEY)",
+            "CREATE TABLE old (a_id INT)",
+            "INSERT INTO a VALUES (7)",
+        ]);
+        let mut script = vec![sql("BEGIN").completes("BEGIN")];
+        script.extend(statements.iter().map(|text| sql(text).succeeds()));
+        script.push(if commits {
+            sql("COMMIT").completes("COMMIT")
+        } else {
+            sql("COMMIT").fails("23503")
+        });
+        differences += &database.differences(&script);
+    }
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2519.
 #[test]
 fn should_check_a_deferred_foreign_key_at_once_after_set_constraints() {

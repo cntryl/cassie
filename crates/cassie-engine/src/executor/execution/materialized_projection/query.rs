@@ -388,6 +388,20 @@ pub(in crate::executor::execution) fn projection_binding_context(
     }
 }
 
+/// Refuses to compute the rows of a definition of an earlier version whose
+/// column alias lists read other columns now.
+pub(in crate::executor::execution) fn refuse_older_definition(
+    cassie: &Cassie,
+    metadata: &catalog::ProjectionMeta,
+) -> Result<(), QueryError> {
+    let Some(definition) = &metadata.materialized else {
+        return Ok(());
+    };
+    let context = definition_binding_context(cassie, &metadata.collection, definition);
+    crate::sql::binder::check_projection(definition, &cassie.catalog, &context)
+        .map_err(QueryError::Cassie)
+}
+
 /// The path that a stored definition keeps. A temporary schema belongs to the
 /// session, whose tables must not reach the rows of a later refresh.
 pub(super) fn definition_search_path(context: &cassie_binder::BindingContext) -> Vec<String> {

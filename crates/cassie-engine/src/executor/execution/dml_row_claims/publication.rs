@@ -443,7 +443,7 @@ impl RowWaitContext<'_> {
         let Some(owner) = before.get_database(database) else {
             return Ok(true);
         };
-        Ok(!published.can_rebase_over_row_writes(before, before, &owner, controls)?)
+        Ok(!published.can_rebase_over_row_writes(before, before, &owner, true, controls)?)
     }
 
     fn constraints_use_live_catalog(&self, constraints: &[FieldConstraint]) -> bool {

@@ -224,6 +224,7 @@ impl Cassie {
         let _publication_controls =
             crate::midge::adapter::PublicationControlScope::enter(Some(controls));
         self.ensure_commit_admissible(session)?;
+        self.validate_deferred_keys_of_staged_catalog(session)?;
         // Freeze the writes and declared mode COMMIT is about to capture. A
         // statement fork that finishes later is rejected, not waited for.
         let mut commit_seal = session.seal_transaction_for_operation()?;

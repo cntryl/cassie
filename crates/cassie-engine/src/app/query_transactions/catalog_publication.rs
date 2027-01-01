@@ -31,8 +31,14 @@ impl Cassie {
                 }
                 if !guarded_table
                     && ((row_independent
-                        && (live.can_rebase_temporary_tables(base, staged, owner, controls)?
-                            || live.can_rebase_over_row_writes(base, staged, owner, controls)?))
+                        && live.can_rebase_temporary_tables(base, staged, owner, controls)?)
+                        || live.can_rebase_over_row_writes(
+                            base,
+                            staged,
+                            owner,
+                            row_independent,
+                            controls,
+                        )?
                         || (allow_rebase
                             && live.can_rebase_table_publication(
                                 base,
@@ -81,7 +87,7 @@ impl Cassie {
                     )
                 })
                 .transpose()?;
-            for view in self.midge.carry_stale_marks_to_refreshed_views(
+            for view in self.midge.carry_stale_marks_to_staged_views(
                 database,
                 storage_overlay,
                 &controls.storage_request(),

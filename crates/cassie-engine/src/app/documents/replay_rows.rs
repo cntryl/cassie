@@ -178,7 +178,7 @@ impl Cassie {
             PublicationControlScope::check_current()?;
             match write {
                 DocumentWriteOp::Put { id, payload } => {
-                    session.stage_document_write(name, id.clone(), payload.clone())?;
+                    session.stage_document_write(name, id.clone(), payload)?;
                 }
                 DocumentWriteOp::Delete { id } => {
                     session.stage_document_delete(name, id.clone())?;

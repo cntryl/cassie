@@ -5,7 +5,6 @@ mod catalog_overlay;
 mod copy_owner;
 mod projection_write;
 mod publication_fence;
-use cassie_core::types::packed_document::PackedDocument;
 pub(crate) use copy_owner::CopyBindingContext;
 #[doc(hidden)]
 pub use copy_owner::CopyCommandOwner;
@@ -36,6 +35,7 @@ mod wire_failure_tests;
 pub use failure_authority::{FailureAuthority, FailureAuthorityIdentity};
 mod collection_changes;
 pub(super) mod foreign_key_timing;
+mod row_change;
 mod savepoints;
 mod shared_list;
 mod staged_discard;
@@ -52,6 +52,7 @@ mod statement_rules;
 mod statement_text;
 mod write_memory;
 pub(crate) use collection_changes::{CollectionChanges, StagedRowCursor};
+pub(crate) use row_change::TransactionRowChange;
 pub(crate) use staged_index::StagedIndexScan;
 pub(crate) use statement_read::{
     PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadControls, StatementReadScope,
@@ -265,18 +266,6 @@ pub enum SessionTransactionStatus {
 }
 
 const MAX_SAVEPOINTS_PER_TRANSACTION: usize = 128;
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum TransactionRowChange {
-    Upsert(PackedDocument),
-    Delete,
-}
-
-impl TransactionRowChange {
-    fn upsert(payload: &serde_json::Value) -> Result<Self, CassieError> {
-        Ok(Self::Upsert(PackedDocument::pack(payload)?))
-    }
-}
 
 type SharedCollectionChanges = Arc<CollectionChanges>;
 type TransactionWrites = WriteMap<SharedCollectionChanges>;
@@ -687,9 +676,9 @@ impl CassieSession {
         &self,
         collection: &str,
         id: String,
-        payload: serde_json::Value,
+        payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
-        self.stage_row_change(collection, id, TransactionRowChange::upsert(&payload)?)
+        self.stage_row_change(collection, id, TransactionRowChange::upsert(payload)?)
     }
 
     pub(crate) fn stage_document_delete(
@@ -813,7 +802,7 @@ impl CassieSession {
                 self.stage_document_write(
                     staged_collection,
                     id.clone(),
-                    serde_json::Value::Object(object),
+                    &serde_json::Value::Object(object),
                 )?;
             }
         }
@@ -866,7 +855,7 @@ impl CassieSession {
                 self.stage_document_write(
                     staged_collection,
                     id.clone(),
-                    serde_json::Value::Object(object),
+                    &serde_json::Value::Object(object),
                 )?;
             }
         }

@@ -300,7 +300,7 @@ fn staged_document(
     let retained_bytes = staged_document_retained_bytes(id, payload, projection)?;
     AccountedDocument::try_build(&controls.storage_request(), retained_bytes, || {
         let payload = match projection {
-            StagedProjection::Full => payload.unpack(),
+            StagedProjection::Full => payload.unpack().into_owned(),
             StagedProjection::Fields(fields) => project_payload_fields(&payload.unpack(), fields),
         };
         Ok(DocumentRef {
@@ -442,7 +442,7 @@ mod tests {
                 .stage_document_write(
                     TABLE,
                     id.to_owned(),
-                    serde_json::json!({"label":value, "other":1}),
+                    &serde_json::json!({"label":value, "other":1}),
                 )
                 .expect("stage");
         }
@@ -512,7 +512,7 @@ mod tests {
             .stage_document_write(
                 TABLE,
                 "0254-a".to_owned(),
-                serde_json::json!({"label": "inserted"}),
+                &serde_json::json!({"label": "inserted"}),
             )
             .expect("stage insert");
         session
@@ -522,7 +522,7 @@ mod tests {
             .stage_document_write(
                 TABLE,
                 "0256".to_owned(),
-                serde_json::json!({"label": "updated"}),
+                &serde_json::json!({"label": "updated"}),
             )
             .expect("stage update");
         let mut cursor = typed_cursor(&midge, Some(&session), &controls);
@@ -713,7 +713,7 @@ mod tests {
                 AccountedDocument::try_build(&controls.storage_request(), retained_bytes, || {
                     clone_calls.set(clone_calls.get() + 1);
                     let payload = match projection {
-                        StagedProjection::Full => payload.unpack(),
+                        StagedProjection::Full => payload.unpack().into_owned(),
                         StagedProjection::Fields(fields) => {
                             super::project_payload_fields(&payload.unpack(), fields)
                         }

@@ -88,7 +88,7 @@ impl Cassie {
             }
             if let TransactionRowChange::Upsert(payload) = change {
                 let payload = payload.unpack();
-                let row = (Some(id.as_str()), &payload);
+                let row = (Some(id.as_str()), payload.as_ref());
                 let keys =
                     self.keys_to_check(Some(session), collection, &constraints, row, checks)?;
                 references.collect(collection, &keys, &payload, schema.as_ref())?;

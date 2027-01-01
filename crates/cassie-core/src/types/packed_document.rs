@@ -4,6 +4,8 @@
 //! every name and text, which makes a wide row ten times as large as its contents. Rows
 //! that wait for a commit are held in this form and unpacked one at a time.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Number, Value};
 
 use crate::request::accounted::{json::retained_bytes, AccountingError};
@@ -13,17 +15,24 @@ const FALSE: u8 = 1;
 const TRUE: u8 = 2;
 const UNSIGNED: u8 = 3;
 const NEGATIVE: u8 = 4;
-const FLOAT: u8 = 5;
+const DECIMAL: u8 = 5;
 const TEXT: u8 = 6;
 const ARRAY: u8 = 7;
 const OBJECT: u8 = 8;
 
 /// A document that [`PackedDocument::unpack`] gives back exactly, with the same number
 /// representations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PackedDocument {
-    bytes: Box<[u8]>,
+    form: Form,
     unpacked_bytes: usize,
+}
+
+#[derive(Debug, Clone)]
+enum Form {
+    Packed(Box<[u8]>),
+    /// Mostly one long text, which packing would only copy.
+    Value(Value),
 }
 
 impl PackedDocument {
@@ -31,32 +40,62 @@ impl PackedDocument {
     ///
     /// Returns an accounting error when the size of `value` exceeds the supported size.
     pub fn pack(value: &Value) -> Result<Self, AccountingError> {
-        let unpacked_bytes = retained_bytes(value)?;
         let mut size = Size(0);
         write_value(&mut size, value);
-        let mut bytes = Vec::with_capacity(size.0);
-        write_value(&mut bytes, value);
+        let unpacked_bytes = retained_bytes(value)?;
+        let form = if unpacked_bytes / 2 < size.0 {
+            Form::Value(value.clone())
+        } else {
+            let mut bytes = Vec::with_capacity(size.0);
+            write_value(&mut bytes, value);
+            Form::Packed(bytes.into_boxed_slice())
+        };
         Ok(Self {
-            bytes: bytes.into_boxed_slice(),
+            form,
             unpacked_bytes,
         })
     }
 
+    /// The document, without a copy when it was not worth packing.
     #[must_use]
-    pub fn unpack(&self) -> Value {
-        Reader(&self.bytes).value()
+    pub fn unpack(&self) -> Cow<'_, Value> {
+        match &self.form {
+            Form::Packed(bytes) => Cow::Owned(Reader(bytes).value()),
+            Form::Value(value) => Cow::Borrowed(value),
+        }
     }
 
-    /// The heap memory of the packed document.
+    /// The memory that the document takes beside this handle.
     #[must_use]
-    pub fn heap_bytes(&self) -> usize {
-        self.bytes.len()
+    pub const fn heap_bytes(&self) -> usize {
+        match &self.form {
+            Form::Packed(bytes) => bytes.len(),
+            Form::Value(_) => self.unpacked_bytes,
+        }
     }
 
     /// The most memory that the unpacked document takes.
     #[must_use]
     pub const fn unpacked_bytes(&self) -> usize {
         self.unpacked_bytes
+    }
+
+    /// The most memory that [`Self::unpack`] allocates.
+    #[must_use]
+    pub const fn unpacking_bytes(&self) -> usize {
+        match &self.form {
+            Form::Packed(_) => self.unpacked_bytes,
+            Form::Value(_) => 0,
+        }
+    }
+}
+
+impl PartialEq for PackedDocument {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.form, &other.form) {
+            (Form::Packed(left), Form::Packed(right)) => left == right,
+            _ => self.unpack() == other.unpack(),
+        }
     }
 }
 
@@ -125,16 +164,24 @@ fn write_value(out: &mut impl Output, value: &Value) {
     }
 }
 
+/// A number keeps the text that it was written with, such as `1.10` or `-0`. Only an
+/// integer in its shortest form has a shorter encoding.
 fn write_number(out: &mut impl Output, number: &Number) {
-    if let Some(number) = number.as_u64() {
-        out.tag(UNSIGNED);
-        out.number(number);
-    } else if let Some(number) = number.as_i64() {
-        out.tag(NEGATIVE);
-        out.number(number.unsigned_abs());
-    } else {
-        out.tag(FLOAT);
-        out.put(&number.as_f64().unwrap_or_default().to_le_bytes());
+    let text = number.as_str();
+    let shortest = text == "0" || !text.trim_start_matches('-').starts_with('0');
+    match (number.as_u64(), number.as_i64()) {
+        (Some(number), _) if shortest => {
+            out.tag(UNSIGNED);
+            out.number(number);
+        }
+        (None, Some(number)) if shortest => {
+            out.tag(NEGATIVE);
+            out.number(number.unsigned_abs());
+        }
+        _ => {
+            out.tag(DECIMAL);
+            out.text(text);
+        }
     }
 }
 
@@ -176,11 +223,7 @@ impl<'a> Reader<'a> {
             TRUE => Value::Bool(true),
             UNSIGNED => Value::from(self.number()),
             NEGATIVE => Value::from(0_i64.wrapping_sub_unsigned(self.number())),
-            FLOAT => {
-                let mut bytes = [0; 8];
-                bytes.copy_from_slice(self.take(8));
-                Number::from_f64(f64::from_le_bytes(bytes)).map_or(Value::Null, Value::Number)
-            }
+            DECIMAL => self.text().parse().map_or(Value::Null, Value::Number),
             TEXT => Value::String(self.text()),
             ARRAY => {
                 let count = self.count();
@@ -198,9 +241,16 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use serde_json::{json, Value};
 
     use super::PackedDocument;
+
+    /// A number as JSON input writes it.
+    fn exact(text: &str) -> Value {
+        serde_json::from_str(text).expect("number")
+    }
 
     #[test]
     fn should_give_back_every_kind_of_value() {
@@ -222,6 +272,14 @@ mod tests {
             json!(1.0),
             json!(5e-324),
             json!(f64::MAX),
+            exact("-0"),
+            exact("0.0"),
+            exact("1.10"),
+            exact("1e2"),
+            exact("-1E+400"),
+            exact("123456789012345678901234567890.0123456789"),
+            exact("18446744073709551616"),
+            exact("-9223372036854775809"),
             json!(""),
             json!(long),
             json!([]),
@@ -231,9 +289,11 @@ mod tests {
         ];
 
         // Act
-        let unpacked = values
-            .iter()
-            .map(|value| PackedDocument::pack(value).expect("packed").unpack());
+        let unpacked = values.iter().map(|value| {
+            let mut bytes = Vec::new();
+            super::write_value(&mut bytes, value);
+            super::Reader(&bytes).value()
+        });
 
         // Assert
         for (value, unpacked) in values.iter().zip(unpacked) {
@@ -256,5 +316,24 @@ mod tests {
         // Assert
         assert_eq!(packed.heap_bytes(), 2 + 16 * (1 + 10 + 2 + 10) + 6);
         assert!(packed.unpacked_bytes() > 6 * packed.heap_bytes());
+    }
+
+    #[test]
+    fn should_keep_a_long_text_without_a_copy() {
+        // Arrange
+        let mut text = String::with_capacity(20_000);
+        text.push_str(&"x".repeat(10_000));
+        let roomy = json!({"id": 1, "text": text});
+        let exact = roomy.clone();
+
+        // Act
+        let packed = PackedDocument::pack(&exact).expect("long text");
+        let same = PackedDocument::pack(&roomy).expect("long text with room");
+
+        // Assert
+        assert!(matches!(packed.unpack(), Cow::Borrowed(value) if *value == exact));
+        assert_eq!(packed.unpacking_bytes(), 0);
+        assert_eq!(packed.heap_bytes(), packed.unpacked_bytes());
+        assert_eq!(packed, same);
     }
 }

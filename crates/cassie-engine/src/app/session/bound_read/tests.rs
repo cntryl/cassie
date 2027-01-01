@@ -49,7 +49,7 @@ fn should_avoid_copying_own_payload_for_a_data_free_bind() {
         .stage_document_write(
             "bound_rows",
             "1".into(),
-            serde_json::json!({"id":1,"payload":"x".repeat(8192)}),
+            &serde_json::json!({"id":1,"payload":"x".repeat(8192)}),
         )
         .expect("large own row");
     let header = size_of::<BoundReadView>()

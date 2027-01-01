@@ -217,7 +217,7 @@ impl CassieSession {
         &self,
         collection: &str,
         id: String,
-        payload: serde_json::Value,
+        payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
         self.ensure_transaction_writable()?;
         self.preflight_transaction_collections(&[collection.to_owned()])?;

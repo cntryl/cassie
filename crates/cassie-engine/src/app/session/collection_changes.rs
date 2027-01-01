@@ -247,10 +247,10 @@ impl CollectionChanges {
     pub(super) fn insert_proposal(
         &mut self,
         id: String,
-        payload: serde_json::Value,
+        payload: &serde_json::Value,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        let row = StagedRow::new(id, TransactionRowChange::upsert(&payload)?, 1)?;
+        let row = StagedRow::new(id, TransactionRowChange::upsert(payload)?, 1)?;
         self.put(row.bytes, controls, || Arc::new(row))
     }
 
@@ -338,7 +338,7 @@ impl CollectionChanges {
         let rows = self.rows.try_map(|row| {
             let row = match &row.change {
                 TransactionRowChange::Upsert(payload) => {
-                    let mut payload = payload.unpack();
+                    let mut payload = payload.unpack().into_owned();
                     super::rename_payload_field(&mut payload, current, next);
                     Arc::new(StagedRow::new(
                         row.id.clone(),

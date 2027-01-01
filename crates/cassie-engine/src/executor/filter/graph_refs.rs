@@ -362,7 +362,7 @@ fn pending_element(
         if let crate::app::TransactionRowChange::Upsert(payload) = change {
             let payload = payload.unpack();
             if matches(&payload, resolved, key) {
-                return Ok(Some(payload));
+                return Ok(Some(payload.into_owned()));
             }
         }
     }

@@ -359,7 +359,7 @@ impl ConflictResolution<'_> {
                 None,
             )?;
             let id = uuid::Uuid::now_v7().to_string();
-            self.session.stage_document_write(table, id, row)?;
+            self.session.stage_document_write(table, id, &row)?;
             return Ok(());
         };
         let action = source.statement.on_conflict.as_ref().map(|on| &on.action);

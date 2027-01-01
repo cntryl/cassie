@@ -136,7 +136,7 @@ fn pending_of(
                     AccountedDocument::try_build(&env.controls.storage_request(), bytes, || {
                         Ok(DocumentRef {
                             id: id.clone(),
-                            payload: payload.unpack(),
+                            payload: payload.unpack().into_owned(),
                         })
                     })?;
                 let row = hydrate(env, document.document(), &template, &mut pending.memory)?;

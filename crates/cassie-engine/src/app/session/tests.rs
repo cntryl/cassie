@@ -12,17 +12,14 @@ use super::{CassieSession, TransactionRowChange};
 use cassie_runtime::CassieError;
 
 #[test]
-fn should_reserve_sparse_staged_snapshot_json_before_retaining_owned_changes() {
+fn should_reserve_staged_snapshot_rows_before_retaining_owned_changes() {
     // Arrange
     let session = CassieSession::new("postgres".to_owned(), None);
     session.begin_transaction(None).expect("begin transaction");
-    let mut payload = serde_json::Value::Null;
-    for _ in 0..32 {
-        payload = json!({"a": payload});
-    }
+    let payload = json!({"a": "x".repeat(16 * 1_024)});
     session
-        .stage_document_write("items", "one".to_owned(), payload)
-        .expect("stage sparse JSON");
+        .stage_document_write("items", "one".to_owned(), &payload)
+        .expect("stage a large row");
     let snapshot = session.staged_write_snapshot("items");
     let controls = QueryExecutionControls::from_limits(
         &CassieRuntimeLimits {
@@ -64,7 +61,7 @@ fn should_keep_staged_write_snapshot_immutable_when_session_changes() {
         .stage_document_write(
             "cassie.public.snapshot_items",
             "item-a".to_string(),
-            json!({"value": "before"}),
+            &json!({"value": "before"}),
         )
         .expect("stage initial row");
     let snapshot = session.staged_write_snapshot("snapshot_items");
@@ -78,7 +75,7 @@ fn should_keep_staged_write_snapshot_immutable_when_session_changes() {
         .stage_document_write(
             "cassie.public.snapshot_items",
             "item-b".to_string(),
-            json!({"value": "after"}),
+            &json!({"value": "after"}),
         )
         .expect("stage later row");
     session
@@ -92,7 +89,7 @@ fn should_keep_staged_write_snapshot_immutable_when_session_changes() {
     assert!(matches!(
         snapshot.ordered_changes().get("item-a"),
         Some(TransactionRowChange::Upsert(payload))
-            if payload.unpack() == json!({"value": "before"})
+            if *payload.unpack() == json!({"value": "before"})
     ));
     assert!(!snapshot.ordered_changes().contains_key("item-b"));
     assert!(matches!(
@@ -112,7 +109,7 @@ fn should_preserve_cow_snapshots_across_savepoint_rollback() {
         .stage_document_write(
             "snapshot_savepoint_items",
             "item-a".to_string(),
-            json!({"value": "kept"}),
+            &json!({"value": "kept"}),
         )
         .expect("stage row before savepoint");
     session
@@ -123,7 +120,7 @@ fn should_preserve_cow_snapshots_across_savepoint_rollback() {
         .stage_document_write(
             "snapshot_savepoint_items",
             "item-b".to_string(),
-            json!({"value": "rolled back"}),
+            &json!({"value": "rolled back"}),
         )
         .expect("stage row after savepoint");
     let after_more = session.staged_write_snapshot("snapshot_savepoint_items");
@@ -150,7 +147,7 @@ fn should_report_no_changes_for_an_unmatched_collection_snapshot() {
         .stage_document_write(
             "cassie.public.snapshot_items",
             "item-a".to_string(),
-            json!({"value": "present"}),
+            &json!({"value": "present"}),
         )
         .expect("stage row");
 
@@ -170,7 +167,7 @@ fn should_reject_a_statement_fork_from_a_retired_transaction() {
     let batch = session.fork_statement_batch().expect("old working fork");
     batch
         .session()
-        .stage_document_write("retired_rows", "row".into(), serde_json::json!({"id":1}))
+        .stage_document_write("retired_rows", "row".into(), &serde_json::json!({"id":1}))
         .expect("old own change");
     session.rollback_transaction();
     session
@@ -196,14 +193,14 @@ fn should_hold_old_write_backing_through_savepoint_retirement() {
     let session = CassieSession::new("postgres".into(), None);
     session.begin_transaction(None).expect("begin");
     session
-        .stage_document_write("items", "one".into(), json!({"text": "x".repeat(1024)}))
+        .stage_document_write("items", "one".into(), &json!({"text": "x".repeat(1024)}))
         .expect("stage original");
     let original = controls.current_query_memory_bytes();
     session.create_savepoint("prior").expect("savepoint");
 
     // Act
     session
-        .stage_document_write("items", "one".into(), json!({"text": "y".repeat(1024)}))
+        .stage_document_write("items", "one".into(), &json!({"text": "y".repeat(1024)}))
         .expect("stage replacement");
     let overlapping = controls.current_query_memory_bytes();
     session

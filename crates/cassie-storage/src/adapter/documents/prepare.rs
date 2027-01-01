@@ -47,9 +47,9 @@ impl<'a> DocumentPayload<'a> {
             Self::Value(value) => (Cow::Borrowed(value), None),
             Self::Packed(packed) => {
                 let memory = NativePublicationControlScope::current_request_controls()
-                    .map(|request| request.reserve_query_memory(packed.unpacked_bytes()))
+                    .map(|request| request.reserve_query_memory(packed.unpacking_bytes()))
                     .transpose()?;
-                (Cow::Owned(packed.unpack()), memory)
+                (packed.unpack(), memory)
             }
         };
         Ok(OpenPayload {

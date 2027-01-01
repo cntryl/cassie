@@ -239,7 +239,7 @@ fn should_release_quarantined_rollback_owners_before_response_admission() {
         .execute_sql(&session, "BEGIN", Vec::new())
         .expect("begin");
     session
-        .stage_document_write("one", "row".to_owned(), serde_json::json!({"id": 1}))
+        .stage_document_write("one", "row".to_owned(), &serde_json::json!({"id": 1}))
         .expect("stage");
     cassie.midge.latch_storage_recovery_required_for_test();
     let denied = QueryExecutionControls::from_limits(

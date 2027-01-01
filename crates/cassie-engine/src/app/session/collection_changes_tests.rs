@@ -159,7 +159,7 @@ fn should_count_how_often_a_proposed_row_was_staged() {
     let mut rows = staged(2, None);
     let mut other = staged(2, None);
     let own = CollectionChanges::make_mut(&mut rows, None).expect("own version");
-    own.insert_proposal("row-0005".to_owned(), json!({"code": 5}), None)
+    own.insert_proposal("row-0005".to_owned(), &json!({"code": 5}), None)
         .expect("stage proposal");
     own.insert("row-0001".to_owned(), row(7), None)
         .expect("stage another row");
@@ -277,7 +277,7 @@ fn should_walk_the_rows_that_were_staged_when_the_cursor_opened() {
     session.begin_transaction(None).expect("begin transaction");
     for number in [3, 1, 2] {
         session
-            .stage_document_write("items", format!("row-{number}"), json!({"code": number}))
+            .stage_document_write("items", format!("row-{number}"), &json!({"code": number}))
             .expect("stage row");
     }
     session
@@ -286,18 +286,14 @@ fn should_walk_the_rows_that_were_staged_when_the_cursor_opened() {
     let mut cursor = StagedRowCursor::open(Some(&session), "items", &controls(1024 * 1024))
         .expect("open cursor");
     session
-        .stage_document_write("items", "row-4".to_owned(), json!({"code": 4}))
+        .stage_document_write("items", "row-4".to_owned(), &json!({"code": 4}))
         .expect("stage later row");
 
     // Act
     let mut walked = Vec::new();
     while let Some(next) = cursor.peek_id().map(str::to_owned) {
-        let taken = cursor.take_next(|id, payload| {
-            (
-                id.to_owned(),
-                payload.map(cassie_core::types::packed_document::PackedDocument::unpack),
-            )
-        });
+        let taken = cursor
+            .take_next(|id, payload| (id.to_owned(), payload.map(|row| row.unpack().into_owned())));
         walked.push((next, taken.expect("pending row")));
     }
 

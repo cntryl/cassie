@@ -101,7 +101,7 @@ impl Cassie {
             let claim = |payload: &serde_json::Value| -> Result<Vec<_>, CassieError> {
                 let mut claims = Vec::new();
                 for rule in rules.iter().filter(|rule| rule.constraint().is_some()) {
-                    if let Some(key) = rule.key_of(&payload)? {
+                    if let Some(key) = rule.key_of(payload)? {
                         claims.extend(self.unique_transaction_key(collection, rule, &key));
                     }
                 }
@@ -190,7 +190,7 @@ impl Cassie {
         let mut keys = ArbiterKeys::default();
         for rule in rules.iter().filter(|rule| rule.compares_columns(columns)) {
             for payload in payloads {
-                let Some(key) = rule.key_of(&payload)? else {
+                let Some(key) = rule.key_of(payload)? else {
                     continue;
                 };
                 let claim = self

@@ -406,6 +406,14 @@ async fn route_dispatch(
         return Ok(response);
     }
 
+    if context.method == Method::GET && matches!(context.segments, ["metrics"]) {
+        return metrics(context, cassie).await;
+    }
+
+    if context.method == Method::GET && matches!(context.segments, ["metrics", "capacity"]) {
+        return capacity_report(context, cassie).await;
+    }
+
     if let Some(response) = admin_ui.dispatch(context.method, context.segments).await {
         return Ok(response);
     }
@@ -462,12 +470,47 @@ fn dispatch_health_routes(
             StatusCode::OK,
             &crate::rest::health::targetz(cassie),
         )),
-        ("GET", ["metrics"]) => Some(json_response(
-            StatusCode::OK,
-            &crate::rest::health::metrics(cassie),
-        )),
         _ => None,
     }
+}
+
+/// The storage engine can answer slowly, so this leaves the server threads free.
+/// It takes no REST worker: metrics stay readable when all of them are busy.
+async fn metrics(
+    context: RouteDispatchContext<'_>,
+    cassie: Arc<Cassie>,
+) -> Result<Response<RestBody>, (StatusCode, String)> {
+    let worker_cassie = Arc::clone(&cassie);
+    request_execution::spawn_observation(move || crate::rest::health::metrics(&worker_cassie))
+        .await
+        .map(|metrics| json_response(StatusCode::OK, &metrics))
+        .map_err(|error| {
+            let error = cassie_runtime::CassieError::Execution(format!("metrics failed: {error}"));
+            record_rest_error(
+                &cassie,
+                context.method.as_str(),
+                context.path,
+                context.started_at,
+                &error,
+            )
+        })
+}
+
+/// Reads all stored data, so it runs on a worker and stops with the request.
+async fn capacity_report(
+    context: RouteDispatchContext<'_>,
+    cassie: Arc<Cassie>,
+) -> Result<Response<RestBody>, (StatusCode, String)> {
+    run_rest_blocking_route_controlled(
+        cassie,
+        context.method,
+        context.path,
+        context.started_at,
+        "rest_metrics_capacity",
+        |cassie, cancellation| crate::rest::health::capacity(&cassie, cancellation),
+    )
+    .await
+    .map(|report| json_response(StatusCode::OK, &report))
 }
 
 async fn dispatch_admin_routes(
@@ -899,7 +942,9 @@ fn unsupported_route(
 }
 
 fn is_route_public(method: &Method, segments: &[&str]) -> bool {
-    *method == Method::GET && segments.first() != Some(&"api") && !matches!(segments, ["metrics"])
+    *method == Method::GET
+        && segments.first() != Some(&"api")
+        && !matches!(segments, ["metrics"] | ["metrics", "capacity"])
 }
 
 fn is_authentication_exempt(method: &Method, segments: &[&str]) -> bool {

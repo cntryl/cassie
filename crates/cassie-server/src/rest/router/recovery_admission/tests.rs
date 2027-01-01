@@ -121,6 +121,7 @@ fn should_reject_ordinary_rest_work_before_authentication_when_recovery_is_requi
     cassie.midge.latch_storage_recovery_required_for_test();
     let cases = [
         (Method::GET, "/metrics"),
+        (Method::GET, "/metrics/capacity"),
         (Method::GET, "/"),
         (Method::POST, "/api/v1/auth/login"),
         (Method::GET, "/api/v1/auth/session"),

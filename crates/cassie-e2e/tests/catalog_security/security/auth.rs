@@ -522,6 +522,13 @@ fn should_require_opaque_rest_sessions() {
             .await
             .expect("request with non-admin auth");
 
+        let forbidden_capacity = client
+            .get(format!("http://{addr}/metrics/capacity"))
+            .header("cookie", &reader_cookie)
+            .send()
+            .await
+            .expect("capacity request with non-admin auth");
+
         let health = client
             .get(format!("http://{addr}/health"))
             .send()
@@ -539,6 +546,7 @@ fn should_require_opaque_rest_sessions() {
         assert_eq!(wrong_token.status(), reqwest::StatusCode::UNAUTHORIZED);
         assert!(authorized.status().is_success());
         assert_eq!(forbidden.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(forbidden_capacity.status(), reqwest::StatusCode::FORBIDDEN);
         assert!(health.status().is_success());
         assert_eq!(metrics.status(), reqwest::StatusCode::UNAUTHORIZED);
 

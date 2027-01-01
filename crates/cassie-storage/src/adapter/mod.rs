@@ -419,6 +419,8 @@ pub(crate) fn check_field_drop_failure_point() -> Result<(), CassieError> {
 }
 
 mod capacity;
+mod file_sizes;
+pub use file_sizes::{FileSizeReport, FileSizes};
 mod relation_sizes;
 pub use relation_sizes::RelationParts;
 mod cardinality_stats;

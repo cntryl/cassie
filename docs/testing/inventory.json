@@ -276553,8 +276553,8 @@
       }
     },
     {
-      "id": "tests/rest/metrics/semantics.rs::should_report_populated_capacity_through_authenticated_metrics",
-      "name": "should_report_populated_capacity_through_authenticated_metrics",
+      "id": "tests/rest/metrics/semantics.rs::should_report_populated_capacity_through_the_authenticated_capacity_route",
+      "name": "should_report_populated_capacity_through_the_authenticated_capacity_route",
       "current_file": "tests/rest/metrics/semantics.rs",
       "line": 139,
       "end_line": 199,
@@ -276565,7 +276565,7 @@
       "instances": [
         {
           "suite": "server",
-          "name": "rest_metrics::should_report_populated_capacity_through_authenticated_metrics"
+          "name": "rest_metrics::should_report_populated_capacity_through_the_authenticated_capacity_route"
         }
       ],
       "attributes": [

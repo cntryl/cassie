@@ -400,11 +400,20 @@ tracing can measure calls to Cassie independently of server-side spans.
 
 ## Capacity And Maintenance
 
-`metrics.capacity` reports advisory logical key/value bytes for the local Midge data directory.
-It includes stable `families` and `categories` objects, including `capacity.families` and
-`capacity.categories`, with `supported`, `total_bytes`, and family/category-specific counters
-where available. These values are not physical disk usage, compaction state, admission control,
-or cross-node capacity.
+`metrics.capacity` reports `file_bytes` and `files`, in total and under `families` for `schema`,
+`data`, `temp`, `default`, `other` and each `database:<name>`. `data` is the sum of the databases.
+It comes from the file list of Midge and reads no stored rows. Files are compressed, can hold
+superseded row versions, and do not hold writes that wait for a flush. Memory storage has no files
+and reports 0. `supported` is `false`, with the reason in `errors`, when the sizes cannot be read.
+
+`GET /metrics/capacity` reports advisory logical key/value bytes in stable `families` and
+`categories` objects, with `supported`, `entries`, `key_bytes`, `value_bytes` and `total_bytes`. It
+needs the same administrator login as `/metrics`. It reads every key and value, so its cost grows
+with the data. It uses a REST worker, and stops at `CASSIE_QUERY_TIMEOUT_MS`, when the client
+disconnects, and after the 30 seconds of any REST request at the latest. A store that takes longer
+to read has no exact report over REST; use the file sizes, or `pg_database_size` over pgwire. Before this route existed, `metrics.capacity` held this report.
+
+None of these values are a compaction state, admission control, or cross-node capacity.
 
 Projection freshness, rebuild, verification, and repair pressure are queryable through the
 documented `pg_catalog.pg_projection_operations`, `pg_catalog.pg_projection_integrity_reports`,
@@ -438,7 +447,7 @@ have no defined operator action and must not be inferred as safe to ignore.
 | `pg_catalog.pg_maintenance_debt` | Non-zero debt rising | Derived state (projection/rollup/index) is falling behind its source. | Run the documented rebuild/repair workflow during a maintenance window; escalate if debt keeps growing after rebuild. |
 | `pg_catalog.pg_projection_integrity_reports` | Verification failure | A projection's derived rows disagree with the authoritative source. | Query continues to serve from the authoritative fallback. Run repair; treat repeated failures on the same projection as an escalation, not a routine retry. |
 | `pg_catalog.pg_projection_repair_reports` | Repair failure | An attempted repair did not converge. | Do not retry automatically. Escalate for manual investigation; keep serving from the authoritative fallback in the meantime. |
-| `capacity.families` / `capacity.categories` | Advisory threshold breached | See [Capacity Management](capacity-management.md) signal table. | Follow the matching response in that table; these are advisory, not release gates. |
+| `/metrics.capacity` or `GET /metrics/capacity` | Advisory threshold breached | See [Capacity Management](capacity-management.md) signal table. | Follow the matching response in that table; these are advisory, not release gates. |
 
 These reactions describe local operator behavior only. Claiming, draining, releasing, or
 retrying a remote node's assignment is external orchestration and is not part of this contract.

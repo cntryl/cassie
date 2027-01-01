@@ -521,13 +521,28 @@ fn should_commit_every_schema_change_after_statistics_were_published() {
 #[test]
 fn should_refuse_a_schema_change_when_the_rows_that_it_read_were_changed() {
     // Arrange
-    let changes = [
-        "CREATE INDEX by_score ON copy_stats (score)",
-        "CREATE UNIQUE INDEX by_score ON copy_stats (score)",
-        "ALTER TABLE copy_stats ADD CONSTRAINT low CHECK (score < 500)",
-        "ALTER TABLE copy_stats ALTER COLUMN score SET NOT NULL",
-        "ALTER TABLE copy_stats ADD CONSTRAINT fk FOREIGN KEY (score) REFERENCES parent (id)",
-        "ALTER DOMAIN low ADD CHECK (VALUE < 500)",
+    // Every schema change that reads the rows of `copy_stats`.
+    let changes: [&[&str]; 14] = [
+        &["CREATE INDEX by_score ON copy_stats (score)"],
+        &["CREATE UNIQUE INDEX by_score ON copy_stats (score)"],
+        &["CREATE INDEX by_sum ON copy_stats ((score + id)) WHERE score > 0"],
+        &["ALTER TABLE copy_stats ADD CONSTRAINT low CHECK (score < 500)"],
+        &["ALTER TABLE copy_stats ADD CONSTRAINT one UNIQUE (score)"],
+        &["ALTER TABLE copy_stats ALTER COLUMN score SET NOT NULL"],
+        &["ALTER TABLE copy_stats ALTER COLUMN score TYPE TEXT USING score::TEXT"],
+        &["ALTER TABLE copy_stats ADD COLUMN note BIGINT DEFAULT 4 CHECK (note > score)"],
+        &["ALTER TABLE copy_stats ADD CONSTRAINT fk FOREIGN KEY (score) REFERENCES parent (id)"],
+        &[
+            "ALTER TABLE copy_stats ADD CONSTRAINT fk FOREIGN KEY (score) REFERENCES parent (id) NOT VALID",
+            "ALTER TABLE copy_stats VALIDATE CONSTRAINT fk",
+        ],
+        &["ALTER TABLE parent ALTER COLUMN id TYPE BIGINT USING id + 0"],
+        &[
+            "CREATE TABLE child (a BIGINT REFERENCES copy_stats (id))",
+            "INSERT INTO child VALUES (2)",
+        ],
+        &["ALTER DOMAIN low ADD CHECK (VALUE < 500)"],
+        &["ALTER DOMAIN low SET NOT NULL"],
     ];
     let directory = std::env::temp_dir().join(format!("cassie-read-fence-{}", std::process::id()));
     let cassie =
@@ -561,13 +576,16 @@ fn should_refuse_a_schema_change_when_the_rows_that_it_read_were_changed() {
         sql(
             &cassie,
             &session,
-            "CREATE TABLE copy_stats (id BIGINT, score BIGINT, l low)",
+            "CREATE TABLE copy_stats (id BIGINT PRIMARY KEY, score BIGINT, l low, \
+             p BIGINT REFERENCES parent (id))",
         );
-        copy(&cassie, &session, b"1,1,1\n2,1,1\n3,2,2\n");
+        copy(&cassie, &session, b"1,1,1,1\n2,1,1,1\n3,2,2,2\n");
         sql(&cassie, &session, "DELETE FROM copy_stats WHERE id = 1");
         let (source, job) = source(&cassie, &table);
         sql(&cassie, &session, "BEGIN");
-        sql(&cassie, &session, change);
+        for statement in change {
+            sql(&cassie, &session, statement);
+        }
         if recount {
             let controls = cassie.runtime.query_controls(Instant::now());
             source.refresh(&job, &controls, || {}).expect("recount");

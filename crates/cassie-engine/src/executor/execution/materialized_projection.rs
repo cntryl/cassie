@@ -204,8 +204,8 @@ fn create_materialized_relation(
                 )));
             }
 
+            super::schema_row_reads::record_built_view(cassie, session, &metadata)?;
             if build_before_publish {
-                super::schema_row_reads::record_built_view(cassie, session, &metadata)?;
                 output = build_before_publication(cassie, &mut metadata, user_functions, controls)?;
             }
 

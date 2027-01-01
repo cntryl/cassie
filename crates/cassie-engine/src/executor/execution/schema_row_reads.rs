@@ -42,6 +42,35 @@ pub(crate) fn record<'a>(
     Ok(())
 }
 
+/// Records the tables that rows of `child` reference when this transaction
+/// created it. Other sessions do not know its foreign key, so only COMMIT can
+/// find out that one of them changed a parent row.
+pub(crate) fn record_parents_of_new_table<'a>(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    child: &str,
+    parents: impl IntoIterator<Item = &'a str>,
+) -> Result<(), QueryError> {
+    if session.is_none_or(|session| session.transaction_catalog_overlay().is_none()) {
+        return Ok(());
+    }
+    let published = cassie
+        .catalog
+        .collection_storage_id(child)
+        .is_some_and(|id| {
+            cassie
+                .publication_catalog
+                .contains_collection_storage_id(id)
+        });
+    if published {
+        return Ok(());
+    }
+    let parents = parents
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    record(cassie, session, parents)
+}
+
 /// Records what an `ALTER TABLE` of `table` reads.
 pub(super) fn record_alteration(
     cassie: &Cassie,
@@ -71,9 +100,14 @@ pub(super) fn record_alteration(
         AlterTableOperation::AddUniqueConstraintUsingIndex { .. }
         | AlterTableOperation::AlterColumnSetNotNull { .. }
         | AlterTableOperation::AlterColumnIdentity { .. }
-        | AlterTableOperation::AlterColumnType { .. }
         | AlterTableOperation::DropColumn { .. }
         | AlterTableOperation::SetAccessMethod { .. } => record(cassie, session, [table]),
+        // The rows that reference the column are compared with its new values.
+        AlterTableOperation::AlterColumnType { .. } => {
+            let children = cassie.catalog.referencing_tables(table);
+            let children = children.iter().map(|child| child.name.as_str());
+            record(cassie, session, std::iter::once(table).chain(children))
+        }
         AlterTableOperation::DropConstraint { .. }
         | AlterTableOperation::RenameConstraint { .. }
         | AlterTableOperation::RenameColumn { .. }
@@ -88,8 +122,8 @@ pub(super) fn record_alteration(
     }
 }
 
-/// Records the new view `metadata` before its sources are read, so that COMMIT
-/// can tell whether another session has emptied one of them since.
+/// Records the new view `metadata`, also one without rows that is refreshed
+/// later, before its sources are read. COMMIT then compares the sources.
 pub(super) fn record_built_view(
     cassie: &Cassie,
     session: Option<&CassieSession>,

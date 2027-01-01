@@ -43,23 +43,27 @@ impl Midge {
                     self.begin_raw_database_adapter_tx(database, TransactionMode::ReadOnly)?,
                 ),
             };
-            let ExpectedStorageValue::Present(before) = &change.expected else {
+            if !overlay.built_views.is_empty() {
                 let _memory = controls.reserve_query_memory(staged.len().saturating_mul(2))?;
                 let mut record: ProjectionMeta = serde_json::from_slice(staged)?;
-                let Some(mark) = record
+                let mark = record
                     .versions
                     .first()
-                    .and_then(|version| overlay.built_views.get(&version.created_ms))
-                else {
-                    // Renamed: the record carries its own stale marks.
+                    .and_then(|version| overlay.built_views.get(&version.created_ms));
+                if let Some(mark) = mark {
+                    // Also when it replaces a dropped view of the same name,
+                    // whose stale marks say nothing about the new sources.
+                    let writes = self.source_writes_since_build(tx, &record, *mark)?;
+                    if writes != 0 {
+                        record.mark_stale(writes);
+                        change.value = Some(serde_json::to_vec(&record)?);
+                        marked.push(record);
+                    }
                     continue;
-                };
-                let writes = self.source_writes_since_build(tx, &record, *mark)?;
-                if writes != 0 {
-                    record.mark_stale(writes);
-                    change.value = Some(serde_json::to_vec(&record)?);
-                    marked.push(record);
                 }
+            }
+            let ExpectedStorageValue::Present(before) = &change.expected else {
+                // Renamed: the record carries its own stale marks.
                 continue;
             };
             let Some(latest) = tx.get(key).map_err(CassieError::from)? else {

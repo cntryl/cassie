@@ -60,6 +60,17 @@ fn should_commit_new_definitions_beside_rows_written_to_another_table() {
 #[test]
 fn should_mark_a_new_materialized_view_stale_when_its_source_was_written_since() {
     // Arrange
+    let creations: [&[&str]; 3] = [
+        &["CREATE MATERIALIZED VIEW fresh AS SELECT a FROM source"],
+        &[
+            "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM source WITH NO DATA",
+            "REFRESH MATERIALIZED VIEW fresh",
+        ],
+        &[
+            "DROP MATERIALIZED VIEW fresh",
+            "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM source",
+        ],
+    ];
     let writes = [
         "SELECT 1",
         "INSERT INTO written VALUES (1)",
@@ -70,45 +81,56 @@ fn should_mark_a_new_materialized_view_stale_when_its_source_was_written_since()
     ];
 
     // Act
-    let states = writes.map(|write| {
-        let cassie = new_in_memory_cassie().expect("create Cassie");
-        cassie.startup().expect("start Cassie");
-        let [creator, other] = ["creator", "other"].map(|user| cassie.create_session(user, None));
-        let run = |session, sql: &str| {
-            cassie
-                .execute_sql(session, sql, vec![])
-                .unwrap_or_else(|error| panic!("{write}: {sql}: {error}"));
-        };
-        run(&creator, "CREATE TABLE source (a INT)");
-        run(&creator, "CREATE TABLE written (a INT)");
-        run(&creator, "INSERT INTO source VALUES (1)");
-        run(&creator, "BEGIN");
-        run(
-            &creator,
-            "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM source",
-        );
-        run(&other, write);
-        run(&creator, "COMMIT");
-        let view = cassie
-            .catalog
-            .get_materialized_projection("postgres.public.fresh")
-            .expect("the record of the view");
-        (view.freshness.as_str().to_owned(), view.lag)
+    let states = creations.map(|creation| {
+        writes.map(|write| {
+            let cassie = new_in_memory_cassie().expect("create Cassie");
+            cassie.startup().expect("start Cassie");
+            let [creator, other] =
+                ["creator", "other"].map(|user| cassie.create_session(user, None));
+            let run = |session, sql: &str| {
+                cassie
+                    .execute_sql(session, sql, vec![])
+                    .unwrap_or_else(|error| panic!("{write}: {sql}: {error}"));
+            };
+            run(&creator, "CREATE TABLE source (a INT)");
+            run(&creator, "CREATE TABLE written (a INT)");
+            run(&creator, "INSERT INTO source VALUES (1)");
+            if creation[0].starts_with("DROP") {
+                run(&creator, "CREATE TABLE replaced (a INT)");
+                run(
+                    &creator,
+                    "CREATE MATERIALIZED VIEW fresh AS SELECT a FROM replaced",
+                );
+            }
+            run(&creator, "BEGIN");
+            for statement in creation {
+                run(&creator, statement);
+            }
+            run(&other, write);
+            run(&creator, "COMMIT");
+            let view = cassie
+                .catalog
+                .get_materialized_projection("postgres.public.fresh")
+                .expect("the record of the view");
+            (view.freshness.as_str().to_owned(), view.lag)
+        })
     });
 
     // Assert
     let state = |freshness: &str, lag| (freshness.to_owned(), lag);
-    assert_eq!(
-        states,
-        [
-            state("fresh", 0),
-            state("fresh", 0),
-            state("stale", 1),
-            state("stale", 1),
-            state("stale", 1),
-            state("stale", 1),
-        ]
-    );
+    for states in states {
+        assert_eq!(
+            states,
+            [
+                state("fresh", 0),
+                state("fresh", 0),
+                state("stale", 1),
+                state("stale", 1),
+                state("stale", 1),
+                state("stale", 1),
+            ]
+        );
+    }
 }
 
 /// Refs #2783.

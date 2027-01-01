@@ -285,6 +285,14 @@ impl Cassie {
         if references.is_empty() {
             return Ok(());
         }
+        let parents = references
+            .references
+            .iter()
+            .map(|reference| reference.referenced_table.as_str());
+        crate::executor::schema_row_reads::record_parents_of_new_table(
+            self, session, collection, parents,
+        )
+        .map_err(CassieError::from)?;
         let controls = PublicationControlScope::current_query_controls()
             .or_else(|| {
                 session

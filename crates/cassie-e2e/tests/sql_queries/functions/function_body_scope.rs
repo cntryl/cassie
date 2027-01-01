@@ -5,6 +5,7 @@
 use cassie::types::Value;
 
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+use crate::support_sql_script::{sql, Database};
 
 fn scope_fixture(label: &str) -> SqlFixture {
     sql_fixture(
@@ -204,4 +205,31 @@ fn should_refuse_a_stored_function_with_numbered_arguments_inside_another() {
         assert!(error.contains("parameter $1 in the body"), "{error}");
     }
     assert_eq!(fine, [[Value::Int64(8)]]);
+}
+
+/// The rows are those of `PostgreSQL` 19. Refs #2771.
+#[test]
+fn should_call_a_user_function_named_like_a_keyword_by_its_quoted_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE FUNCTION "end"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 9'"#,
+        r#"CREATE FUNCTION "select"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 5'"#,
+        r#"CREATE FUNCTION "current_role"() RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT 3'"#,
+        r#"CREATE FUNCTION outer_end(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE
+           AS 'SELECT "end"(x) + 1'"#,
+        r#"CREATE VIEW over_end AS SELECT "end"(2) AS v"#,
+    ]);
+    let script = [
+        sql(r#"SELECT "end"(1), public."end"(2), "select"(1), "current_role"(), outer_end(1)"#)
+            .returns(&["10|11|6|3|11"]),
+        sql(r#"SELECT "end"($1)"#).bind(&["4"]).returns(&["13"]),
+        sql("SELECT v FROM over_end").returns(&["11"]),
+        sql(r#"SELECT "offset"(1)"#).fails("42883"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
 }

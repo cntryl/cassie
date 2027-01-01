@@ -975,6 +975,16 @@ fn should_show_sequence_defaults_as_the_search_path_finds_them() {
                    WHERE table_name = 'ser' ORDER BY 1";
     let attributes = "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d \
                       JOIN pg_class c ON c.oid = d.adrelid WHERE c.relname = 'ser' ORDER BY 1";
+    let hidden = [
+        sql("CREATE TEMP TABLE ser (id SERIAL)").succeeds(),
+        // The temporary sequence hides the one of `public`.
+        sql("SELECT column_default FROM information_schema.columns \
+             WHERE table_name = 'ser' AND table_schema <> 's1' ORDER BY 1")
+        .returns(&[
+            "nextval('public.ser_id_seq'::regclass)",
+            "nextval('ser_id_seq'::regclass)",
+        ]),
+    ];
     let script = [
         sql(columns).returns(&[
             "public|nextval('ser_id_seq'::regclass)",
@@ -1001,10 +1011,11 @@ fn should_show_sequence_defaults_as_the_search_path_finds_them() {
             "nextval('public.ser_id_seq'::regclass)",
             "nextval('s1.ser_id_seq'::regclass)",
         ]),
+        sql("RESET search_path").succeeds(),
     ];
 
     // Act
-    let differences = database.differences(&script);
+    let differences = database.differences(&script) + &database.differences(&hidden);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

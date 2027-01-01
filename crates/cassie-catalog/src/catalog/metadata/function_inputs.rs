@@ -204,6 +204,8 @@ fn function_rank(
     search_path: &[&str],
     controls: Option<&QueryExecutionControls>,
 ) -> Result<Option<(u8, usize)>, CassieError> {
+    let requested = cassie_sql::syntax_names::stored_call_name(requested);
+    let requested = requested.as_ref();
     let enforced = scope.is_some_and(|scope| scope.enforce_database_scope);
     let Some(ParsedName::DatabaseQualified {
         database,

@@ -333,12 +333,18 @@ fn pg_settings_rows(session: Option<&CassieSession>) -> Vec<VirtualRow> {
         .collect()
 }
 
-/// The views that refer to a column by its number.
 /// The search path that decides whether a shown name needs its schema.
-fn shown_search_path(session: Option<&CassieSession>) -> Vec<String> {
+fn shown_search_path(
+    catalog: &Catalog,
+    session: Option<&CassieSession>,
+    current_database: Option<&str>,
+) -> Vec<String> {
     session.map_or_else(
         || vec![crate::catalog::DEFAULT_SCHEMA.to_owned()],
-        CassieSession::cached_search_path,
+        |session| {
+            let database = current_database.unwrap_or("postgres");
+            crate::app::resolved_search_path(catalog, database, session)
+        },
     )
 }
 
@@ -353,6 +359,7 @@ fn lookup_scope<'a>(
     }
 }
 
+/// The views that refer to a column by its number.
 fn numbered_rows(
     catalog: &Catalog,
     midge: &Midge,
@@ -371,7 +378,7 @@ fn numbered_rows(
         return None;
     }
     let numbers = ColumnNumbers::load(catalog, midge, current_database);
-    let search_path = shown_search_path(session);
+    let search_path = shown_search_path(catalog, session, current_database);
     Some(numbers.map(|numbers| {
         let rows = match name {
             "information_schema.columns" => {
@@ -768,7 +775,7 @@ fn information_schema_columns(
     session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
     let catalog = numbers.catalog();
-    let search_path = shown_search_path(session);
+    let search_path = shown_search_path(catalog, session, current_database);
     let scope = ObjectScope::new(catalog, lookup_scope(current_database, &search_path));
     let mut rows = Vec::new();
     for collection in catalog.list_table_collections_canonical() {

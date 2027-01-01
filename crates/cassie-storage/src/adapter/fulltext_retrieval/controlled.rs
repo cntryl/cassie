@@ -215,40 +215,39 @@ fn load_controlled_document_stats(
     let mut values = ValuesAhead::new();
     let mut ids = ids.iter().map(String::as_str);
     while let Some(id) = ids.next() {
-        let raw = next_document_stat(context, id, ids.clone(), &mut values)?;
-        let document = load_controlled_document_stat(context, id, raw, memory, false)?;
+        let document =
+            load_controlled_document_stat(context, id, ids.clone(), &mut values, memory, false)?;
         stats.insert(id.to_owned(), document);
     }
     Ok(stats)
 }
 
-/// The stored statistics of `id`. `rest` holds the documents to load after it.
-fn next_document_stat<'i>(
+/// The statistics of `id`. `rest` holds the documents to load after it.
+fn load_controlled_document_stat<'i>(
     context: &ControlledCandidateDocumentContext<'_>,
     id: &'i str,
     rest: impl Iterator<Item = &'i str>,
     values: &mut ValuesAhead,
-) -> Result<Option<bytes::Bytes>, CassieError> {
-    context.controls.check_interruption()?;
-    values.next(context, id, rest, |id| {
-        Midge::fulltext_document_stats_key(context.relation_id, context.index_id, id)
-    })
-}
-
-fn load_controlled_document_stat(
-    context: &ControlledCandidateDocumentContext<'_>,
-    id: &str,
-    raw: Option<bytes::Bytes>,
     memory: &mut RequestMemoryReservation,
     precharge: bool,
 ) -> Result<PersistedFulltextDocumentStats, CassieError> {
-    let key = Midge::fulltext_document_stats_key(context.relation_id, context.index_id, id);
-    let raw = raw.ok_or_else(|| {
+    context.controls.check_interruption()?;
+    let stats_key =
+        |id: &str| Midge::fulltext_document_stats_key(context.relation_id, context.index_id, id);
+    let key = stats_key(id);
+    let raw = values.next(context, id, rest, stats_key)?.ok_or_else(|| {
         CassieError::Execution("fulltext fallback:missing-document-stats".to_string())
     })?;
     record_controlled_read(context.midge, context.controls)?;
+    // The decoded statistics need the memory more than values read ahead do.
+    let expanded = codec::document_stat_decode_bytes(&raw);
+    let decoded = expanded.as_ref().map_or(0, |bytes| *bytes);
+    values.make_room(
+        context,
+        key.len().saturating_add(raw.len()).saturating_add(decoded),
+    );
     if precharge {
-        let expanded = codec::document_stat_decode_bytes(&raw)?;
+        let expanded = expanded?;
         grow_memory(
             memory,
             key.len().saturating_add(raw.len()).saturating_add(expanded),

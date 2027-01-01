@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::super::FulltextTermRecord;
 use super::{
-    codec, layout, load_controlled_document_stat, next_document_stat, record_controlled_read,
+    codec, layout, load_controlled_document_stat, record_controlled_read,
     validate_controlled_source_row, CassieError, ControlledCandidateDocumentContext, Midge,
     PersistedFulltextCandidateSet, PersistedFulltextDocumentStats, Query, StorageRequestContext,
     TermBlockValidator, ValuesAhead,
@@ -140,8 +140,10 @@ impl Midge {
         let mut values = ValuesAhead::new();
         let score = visit_postings::<E>(&context, term, record.as_ref(), |id, rest| {
             let mut memory = controls.reserve(0)?;
-            let raw = next_document_stat(&context, id, rest, &mut values)?;
-            let stats = load_controlled_document_stat(&context, id, raw, &mut memory, true)?;
+            let stats =
+                load_controlled_document_stat(&context, id, rest, &mut values, &mut memory, true)?;
+            // The visitor reserves memory of its own.
+            values.give_back(&context);
             if scoring_error.is_none() {
                 scoring_error = visit(&header, id, &stats).err();
             }

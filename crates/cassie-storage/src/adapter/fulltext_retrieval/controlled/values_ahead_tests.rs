@@ -5,7 +5,7 @@ use super::{CassieError, VALUE_READ_CALLS};
 use crate::adapter::documents::SINGLE_ROWS;
 use crate::adapter::request_test_support::TestRequest;
 use crate::adapter::{IndexMeta, Midge, StorageFamily};
-use cassie_core::catalog::declarations::IndexKind;
+use crate::catalog::{CollectionMeta, CollectionStorageMode, IndexKind};
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
 const TABLE: &str = "postgres.public.articles";
@@ -21,6 +21,12 @@ fn id(row: usize) -> String {
 
 /// `ROWS` documents that hold `TERM` and a word of their own.
 fn fixture() -> Midge {
+    fixture_of(CollectionStorageMode::RowStore, |row| {
+        format!("{TERM} {} word{row}", "filler ".repeat(row % 7))
+    })
+}
+
+fn fixture_of(mode: CollectionStorageMode, body: impl Fn(usize) -> String) -> Midge {
     let midge = Midge::new_in_memory("postgres").expect("memory store");
     midge.ensure_families_ready().expect("families");
     midge.create_namespace("postgres.public").expect("schema");
@@ -29,13 +35,12 @@ fn fixture() -> Midge {
         data_type: DataType::Text,
         nullable: true,
     }];
+    let mut meta = CollectionMeta::new(TABLE, None);
+    meta.storage_mode = mode;
     midge
-        .create_collection(TABLE, Schema { fields })
+        .create_collection_with_meta(TABLE, &Schema { fields }, &meta)
         .expect("table");
-    let rows = (0..ROWS).map(|row| {
-        let body = format!("{TERM} {} word{row}", "filler ".repeat(row % 7));
-        (Some(id(row)), serde_json::json!({ "body": body }))
-    });
+    let rows = (0..ROWS).map(|row| (Some(id(row)), serde_json::json!({ "body": body(row) })));
     midge
         .put_documents(TABLE, rows.collect())
         .expect("documents");
@@ -239,4 +244,139 @@ fn should_report_missing_document_statistics_when_reading_ahead() {
         let error = error.expect_err("missing statistics").to_string();
         assert!(error.contains("missing-document-stats"), "{error}");
     }
+}
+
+/// The smallest budget, in bytes, with which `search` succeeds.
+fn smallest_budget(search: impl Fn(&TestRequest) -> bool) -> usize {
+    let (mut refused, mut admitted) = (0, 8 * 1024 * 1024);
+    while admitted - refused > 1 {
+        let budget = usize::midpoint(refused, admitted);
+        if search(&TestRequest::with_budget(budget)) {
+            admitted = budget;
+        } else {
+            refused = budget;
+        }
+    }
+    admitted
+}
+
+#[test]
+fn should_need_no_more_memory_than_single_reads_for_a_document_of_many_words() {
+    // Arrange
+    let words = (0..300).map(|word| format!("word{word}"));
+    let words = words.collect::<Vec<_>>().join(" ");
+    let fixtures = [200, 203, 206, 209].map(|long| {
+        fixture_of(CollectionStorageMode::RowStore, |row| {
+            let body = if row == long { &words } else { "" };
+            format!("{} {body}", format!("{TERM} ").repeat(600))
+        })
+    });
+    let needed = || {
+        fixtures.each_ref().map(|midge| {
+            [
+                smallest_budget(|request| visited(midge, request).is_ok()),
+                smallest_budget(|request| candidates(midge, request).is_ok()),
+            ]
+        })
+    };
+    let expected = singly(needed);
+
+    // Act
+    let batched = needed();
+
+    // Assert
+    assert_eq!(batched, expected);
+}
+
+#[test]
+fn should_stop_reading_ahead_once_the_visitor_holds_most_of_the_memory() {
+    // Arrange
+    let midge = fixture();
+    let after = ROWS - 151;
+    let visit = || {
+        let request = TestRequest::with_budget(1_000_000);
+        let context = request.context();
+        let mut kept = None;
+        let mut in_use = Vec::new();
+        let visited = midge.visit_fulltext_term_with_request::<CassieError>(
+            TABLE,
+            INDEX,
+            TERM,
+            &context,
+            |_, name, _| {
+                if name == id(150) {
+                    kept = Some(context.reserve(600_000)?);
+                    VALUE_READ_CALLS.set(0);
+                } else if kept.is_some() {
+                    in_use.push(request.current_query_memory_bytes());
+                }
+                Ok(())
+            },
+        );
+        visited.expect("visit");
+        (in_use, VALUE_READ_CALLS.take())
+    };
+    let expected = singly(visit);
+
+    // Act
+    let batched = visit();
+
+    // Assert
+    assert_eq!(expected.1, after);
+    assert_eq!(batched, expected);
+}
+
+#[test]
+fn should_release_the_memory_of_each_value_when_it_is_used() {
+    // Arrange
+    let midge = fixture();
+    let in_use = || {
+        let request = TestRequest::default();
+        let mut bytes = Vec::new();
+        midge
+            .visit_fulltext_term_with_request::<CassieError>(
+                TABLE,
+                INDEX,
+                TERM,
+                &request.context(),
+                |_, _, _| {
+                    bytes.push(request.current_query_memory_bytes());
+                    Ok(())
+                },
+            )
+            .expect("visit");
+        bytes
+    };
+    let single = singly(in_use);
+
+    // Act
+    let batched = in_use();
+
+    // Assert
+    let ahead = batched.iter().zip(&single).map(|(all, own)| all - own);
+    let ahead = ahead.collect::<Vec<_>>();
+    assert!(ahead.iter().any(|bytes| *bytes > 0), "nothing read ahead");
+    assert_eq!(ahead.last(), Some(&0));
+    let falls = ahead.windows(2).filter(|pair| pair[1] < pair[0]).count();
+    assert!(falls > ROWS * 9 / 10, "released {falls} times");
+}
+
+#[test]
+fn should_read_the_row_markers_of_a_column_table_together() {
+    // Arrange
+    let midge = fixture_of(CollectionStorageMode::ColumnStore, |row| {
+        format!("{TERM} word{row}")
+    });
+    let request = TestRequest::default();
+    let expected = singly(|| candidates(&midge, &request)).expect("single reads");
+    let _single = VALUE_READ_CALLS.take();
+
+    // Act
+    let found = candidates(&midge, &request).expect("batch reads");
+    let calls = VALUE_READ_CALLS.take();
+
+    // Assert
+    assert_eq!(found, expected);
+    assert_eq!(found.document_stats.len(), ROWS);
+    assert!((2..=12).contains(&calls), "{calls} calls for {ROWS} rows");
 }

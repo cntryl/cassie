@@ -42,9 +42,7 @@ impl ValuesAhead {
         key: impl Fn(&str) -> Vec<u8>,
     ) -> Result<Option<Bytes>, CassieError> {
         let controls = Some(context.controls);
-        if self.ahead.give_back(controls) {
-            self.fetched.clear();
-        }
+        self.give_back(context);
         if self.fetched.is_empty() {
             let rows = self.ahead.rows(controls, DOCUMENT_BATCH_ROWS);
             if rows > 1 {
@@ -60,6 +58,24 @@ impl ValuesAhead {
         let value = context.tx.get(&key(id)).map_err(CassieError::from)?;
         self.ahead.learn(stored_bytes(value.as_ref()));
         Ok(value)
+    }
+
+    /// Drops the values read ahead once the request needs their memory.
+    pub(super) fn give_back(&mut self, context: &ControlledCandidateDocumentContext<'_>) {
+        if self.ahead.give_back(Some(context.controls)) {
+            self.fetched.clear();
+        }
+    }
+
+    /// Drops the values read ahead if `bytes` more do not fit beside them.
+    pub(super) fn make_room(
+        &mut self,
+        context: &ControlledCandidateDocumentContext<'_>,
+        bytes: usize,
+    ) {
+        if self.ahead.make_room(Some(context.controls), bytes) {
+            self.fetched.clear();
+        }
     }
 
     fn fetch(

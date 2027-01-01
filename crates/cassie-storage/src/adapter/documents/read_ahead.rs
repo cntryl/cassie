@@ -129,6 +129,25 @@ impl ReadAhead {
         gives_back
     }
 
+    /// Whether the rows read ahead have to go so that the caller can reserve
+    /// `bytes`. If so, their memory is released, and the caller has to drop them.
+    pub(in crate::adapter) fn make_room(
+        &mut self,
+        controls: Controls<'_, '_>,
+        bytes: usize,
+    ) -> bool {
+        let is_short = self
+            .memory
+            .as_ref()
+            .is_some_and(|memory| memory.bytes() > 0)
+            && controls
+                .is_some_and(|controls| controls.reserve_optional_query_memory(bytes).is_none());
+        if is_short {
+            self.memory = None;
+        }
+        is_short
+    }
+
     fn reserve(&mut self, controls: Controls<'_, '_>, bytes: usize) -> bool {
         self.memory = None;
         let Some(controls) = controls else {

@@ -957,7 +957,18 @@ fn changes_only_definitions(statement: &QueryStatement) -> bool {
             | QueryStatement::AlterIndex(_)
             | QueryStatement::AlterSchema(_)
             | QueryStatement::Type(_)
+            | QueryStatement::CreateView(_)
+            | QueryStatement::DropView(_)
+            | QueryStatement::CreateSequence(_)
+            | QueryStatement::DropSequence(_)
+            | QueryStatement::CreateFunction(_)
+            | QueryStatement::DropFunction(_)
+            | QueryStatement::CreateProcedure(_)
+            | QueryStatement::DropProcedure(_)
+            | QueryStatement::CreateMaterializedView(_)
             | QueryStatement::RefreshMaterializedView(_)
+            | QueryStatement::DropMaterializedView(_)
+            | QueryStatement::RenameMaterializedView(_)
     )
 }
 

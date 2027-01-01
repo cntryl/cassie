@@ -474,3 +474,42 @@ fn should_count_unique_copy_refresh_owners_toward_queue_capacity() {
     assert_eq!(runtime.copy_refresh.coalesced.load(Ordering::Relaxed), 1);
     assert_eq!(runtime.copy_refresh.refused.load(Ordering::Relaxed), 1);
 }
+
+/// Refs #2783.
+#[test]
+fn should_commit_every_schema_change_after_statistics_were_published() {
+    // Arrange
+    let changes = [
+        "CREATE VIEW seen AS SELECT id FROM copy_stats",
+        "CREATE MATERIALIZED VIEW counted AS SELECT count(*) AS n FROM copy_stats",
+        "CREATE INDEX by_score ON copy_stats (score)",
+        "ALTER TABLE copy_stats ADD COLUMN note TEXT",
+        "CREATE SEQUENCE numbers",
+        "TRUNCATE copy_stats",
+        "DROP TABLE copy_stats",
+    ];
+
+    // Act
+    let refused = changes
+        .iter()
+        .filter_map(|change| {
+            let (cassie, session, table) = fixture();
+            cassie.copy_statistics.shutdown();
+            copy(&cassie, &session, b"1,1\n2,1\n");
+            let (source, job) = source(&cassie, &table);
+            sql(&cassie, &session, "BEGIN");
+            if let Err(error) = cassie.execute_sql(&session, change, vec![]) {
+                return Some(format!("{change}: {error}"));
+            }
+            let controls = cassie.runtime.query_controls(Instant::now());
+            source
+                .refresh(&job, &controls, || {})
+                .expect("statistics refresh");
+            let commit = cassie.execute_sql(&session, "COMMIT", vec![]);
+            commit.err().map(|error| format!("{change}: {error}"))
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}

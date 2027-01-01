@@ -609,7 +609,7 @@ impl Midge {
             include_historical_aliases,
             exhausted: false,
             pending: None,
-            ahead: super::scan_read_ahead::ReadAhead::default(),
+            ahead: super::scan_read_ahead::ReadAhead::for_storage(self.is_remote()),
             last_key_memory: None,
             storage: CursorStorage::new(column_store, traversal),
             collection,

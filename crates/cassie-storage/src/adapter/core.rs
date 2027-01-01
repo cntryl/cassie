@@ -606,6 +606,11 @@ impl Midge {
         self.write_policy.buffered()
     }
 
+    /// Whether reads that miss the local caches download from cloud storage.
+    pub(super) fn is_remote(&self) -> bool {
+        self.write_options_buffered().is_cloud_async()
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn query_scan_entries_for_diagnostics(&self) -> u64 {

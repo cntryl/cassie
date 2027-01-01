@@ -110,9 +110,25 @@ impl BindingContext {
         self
     }
 
-    /// Whether the unqualified `name` can mean `relation` in this context.
+    /// The context for the body of a function that the stored definition calls. Its names
+    /// are the function's own, so the relations of the definition say nothing about them.
+    #[must_use]
+    pub fn for_function_body(mut self) -> Self {
+        self.definition_relations.clear();
+        self
+    }
+
+    /// Whether the unqualified `name` can mean `relation` in this context. The recorded
+    /// relations leave out system relations, which no later table can hide.
     #[must_use]
     pub fn admits_relation(&self, name: &str, relation: &str) -> bool {
+        if matches!(
+            cassie_core::catalog::scope::parse_name(relation),
+            Ok(cassie_core::catalog::scope::ParsedName::SchemaQualified { schema, .. })
+                if cassie_core::catalog::scope::is_system_schema(&schema)
+        ) {
+            return true;
+        }
         let mut known = self
             .definition_relations
             .iter()

@@ -135,7 +135,8 @@ pub(super) fn check_function(
     if !may_be_refused(function) && !catalog.list_functions().iter().any(may_be_refused) {
         return Ok(());
     }
-    walk_function(function, catalog, context, &mut HashSet::new())
+    let context = context.clone().for_function_body();
+    walk_function(function, catalog, &context, &mut HashSet::new())
 }
 
 fn walk_function(

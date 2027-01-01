@@ -552,3 +552,39 @@ fn should_refuse_only_a_view_that_would_read_itself() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2790. The relations of a view say nothing about the tables that a function of
+/// the view reads, nor about a system relation that the view reads by the same name.
+#[test]
+fn should_resolve_other_names_in_a_stored_query_as_before() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA app",
+        "CREATE TABLE t AS SELECT 10 AS a",
+        "CREATE TABLE app.t AS SELECT 99 AS a",
+        "CREATE TABLE app.conf AS SELECT 5 AS a",
+        "CREATE TABLE app.pg_type AS SELECT 'mine' AS typname",
+        "CREATE FUNCTION f() RETURNS INT LANGUAGE sql AS '(SELECT max(a) FROM t)'",
+        "CREATE FUNCTION g() RETURNS INT LANGUAGE sql AS '(SELECT max(a) FROM cfg)'",
+        "CREATE TABLE cfg AS SELECT 1 AS a",
+        "CREATE VIEW called AS SELECT a, f() AS f FROM app.t",
+        "CREATE VIEW renamed AS SELECT a, g() AS g FROM app.conf",
+        "CREATE VIEW system AS SELECT n.typname, p.typname AS mine \
+         FROM pg_type n, app.pg_type p WHERE n.typname = 'int4'",
+    ]);
+    let script = [
+        sql("SELECT * FROM called").returns(&["99|10"]),
+        sql("SELECT * FROM system").returns(&["int4|mine"]),
+        sql("ALTER TABLE app.conf RENAME TO cfg").succeeds(),
+        sql("SELECT * FROM renamed").returns(&["5|1"]),
+        sql("SET search_path TO app, public").succeeds(),
+        sql("CREATE VIEW public.both AS SELECT a, f() AS f FROM public.t").succeeds(),
+        sql("SELECT * FROM public.both").returns(&["10|99"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -614,7 +614,7 @@ fn apply_alteration(
             rename_domain(cassie, &mut updated, database, new_name)?;
         }
         DomainAlteration::SetSchema(schema) => {
-            if schema.eq_ignore_ascii_case(&meta.schema_name()) {
+            if *schema == meta.schema_name() {
                 return Ok(Altered::Unchanged);
             }
             move_domain(cassie, &mut updated, database, schema)?;

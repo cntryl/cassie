@@ -20,7 +20,7 @@ pub(super) fn execute_view_source(
 ) -> SourceExecution {
     let parsed = env
         .cassie
-        .parse_statement_for_session(env.session, &view.query)
+        .parse_view_query(env.session, view)
         .map_err(|error| QueryError::General(error.to_string()))?;
     crate::sql::definition_guard::view(view).map_err(QueryError::Cassie)?;
     let stored_context = stored_view_context(env, &parsed, view);

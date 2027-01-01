@@ -13,13 +13,8 @@ pub fn mentions_schema_qualifier(sql: &str, schema: &str) -> bool {
     chains(sql, &tokens).into_iter().any(|chain| {
         (0..chain.parts.len().saturating_sub(1)).any(|part| {
             let token = tokens[chain.parts[part]];
-            token.identifier(sql).is_some_and(|identifier| {
-                if token.text(sql).starts_with('"') {
-                    identifier == schema
-                } else {
-                    identifier.eq_ignore_ascii_case(schema)
-                }
-            })
+            // Folded unless it is quoted, as the stored name.
+            token.identifier(sql).as_deref() == Some(schema)
         })
     })
 }
@@ -43,7 +38,10 @@ fn qualifies_object(
         return true;
     };
     let last_prefix = &folded[..=name_part];
-    relations.contains(last_prefix)
+    // A stored relation may have its database in front, unlike its columns.
+    relations
+        .iter()
+        .any(|relation| relation.ends_with(last_prefix))
         || tokens
             .get(name_token + 1)
             .is_some_and(|next| next.is_punct(sql, b'('))
@@ -100,13 +98,9 @@ pub fn rewrite_schema_qualifiers(
             .filter_map(|&index| tokens[index].identifier(raw))
             .collect::<Vec<_>>();
         for schema_part in [0, 1] {
-            let matches = folded.get(schema_part).is_some_and(|part| {
-                if tokens[chain.parts[schema_part]].text(raw).starts_with('"') {
-                    part == current_local
-                } else {
-                    part.eq_ignore_ascii_case(current_local)
-                }
-            });
+            let matches = folded
+                .get(schema_part)
+                .is_some_and(|part| part == current_local);
             if !matches
                 || !qualifies_object(raw, &tokens, &chain.parts, schema_part, relations, &folded)
             {

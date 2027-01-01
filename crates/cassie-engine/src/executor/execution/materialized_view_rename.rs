@@ -95,6 +95,7 @@ fn reject_dependencies(
 ) -> Result<(), CassieError> {
     let database = crate::catalog::relation_database_name(previous)
         .unwrap_or_else(|| default_database.to_string());
+    let renamed = crate::catalog::local_name(previous);
     controls.check_interruption()?;
     let without_previous = catalog.detached_transaction_snapshot();
     without_previous.unregister_projection_metadata(previous);
@@ -130,6 +131,11 @@ fn reject_dependencies(
         if !crate::catalog::relation_belongs_to_database(&name, &database) {
             continue;
         }
+        // A definition that reads the view names it. Others need not bind: the
+        // body of a function is unknown to bind without its parameters.
+        if !names_relation(&query, &renamed) {
+            continue;
+        }
         let schema = crate::catalog::relation_schema_name(&name);
         let context = if database_enforced {
             cassie_binder::BindingContext::scoped(
@@ -152,4 +158,11 @@ fn reject_dependencies(
         }
     }
     Ok(())
+}
+
+/// Whether `sql` has an identifier that can mean the relation `local`.
+fn names_relation(sql: &str, local: &str) -> bool {
+    cassie_ddl::sql_text_tokens::tokenize(sql)
+        .iter()
+        .any(|token| token.identifier(sql).as_deref() == Some(local))
 }

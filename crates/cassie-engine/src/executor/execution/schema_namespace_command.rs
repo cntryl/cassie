@@ -415,6 +415,11 @@ pub(crate) fn alter_schema(
 
     let view_renames = prepare_schema_view_renames(cassie, &target_schema, &next_schema)?;
     let function_renames = prepare_schema_function_renames(cassie, &target_schema, &next_schema);
+    let type_renames = super::super::schema_type_rename::SchemaTypeRenames::prepare(
+        cassie,
+        &target_schema,
+        &next_schema,
+    );
     let views_to_validate = view_renames
         .iter()
         .map(|(_, view)| view.clone())
@@ -425,6 +430,7 @@ pub(crate) fn alter_schema(
         &next_schema,
         &function_renames,
         &view_renames,
+        &type_renames,
     )?;
     let output = empty_command("ALTER SCHEMA", controls)?;
     cassie
@@ -436,10 +442,14 @@ pub(crate) fn alter_schema(
             &view_renames,
         )
         .map_err(QueryError::from)?;
+    type_renames.store(cassie)?;
     rename_schema_descendants(cassie, session, &target_schema, &next_schema)?;
     cassie.reload_catalog(crate::catalog::schema_database_name(&target_schema).as_deref())?;
     for view in &views_to_validate {
-        super::schema_table_rename::validate_rewritten_view(cassie, view, "schema")?;
+        let view = cassie.catalog.get_view(&view.name);
+        if let Some(view) = &view {
+            super::schema_table_rename::validate_rewritten_view(cassie, view, "schema")?;
+        }
     }
 
     Ok(output)
@@ -542,18 +552,13 @@ fn prepare_schema_view_renames(
         let current_name = view.name.clone();
         let current_query = view.query.clone();
         let current_function_search_path = view.function_dependency_search_path.clone();
-        let parsed = super::super::domain_view_dependents::parse_view(cassie, &view.query, None);
+        let parsed = super::super::domain_view_dependents::parse_view(cassie, &view, &view.query);
         if parsed.is_none() && mentions_schema_qualifier(&view.query, &current_local) {
             return Err(unsafe_view_rename_error(&view.name));
         }
-        let rewritten =
-            rewrite_schema_qualified_sql(cassie, &view.query, &current_local, &next_local);
+        let rewritten = rewrite_schema_qualified_sql(cassie, &view, &current_local, &next_local);
         if parsed.is_some() && rewritten != view.query {
-            let reparsed =
-                super::super::domain_view_dependents::parse_view(cassie, &rewritten, None);
-            if reparsed.is_none() {
-                return Err(unsafe_view_rename_error(&view.name));
-            }
+            // `validate_schema_rewrites` binds it under the new names.
             view.query = rewritten;
         }
         if object_in_schema(&view.name, current_schema) {
@@ -580,6 +585,7 @@ fn validate_schema_rewrites(
     next_schema: &str,
     function_renames: &[(String, crate::catalog::FunctionMeta)],
     view_renames: &[(String, crate::catalog::ViewMeta)],
+    type_renames: &super::super::schema_type_rename::SchemaTypeRenames,
 ) -> Result<(), QueryError> {
     let catalog = cassie.catalog.detached_transaction_snapshot();
     for collection in catalog
@@ -593,6 +599,7 @@ fn validate_schema_rewrites(
             .map_err(|error| QueryError::General(error.to_string()))?;
     }
     catalog.rename_namespace(current_schema, next_schema);
+    type_renames.register(&catalog);
     for (current, function) in function_renames {
         catalog.unregister_function(current);
         catalog.register_function(function.clone());
@@ -601,9 +608,13 @@ fn validate_schema_rewrites(
         catalog.unregister_view(current);
         catalog.register_view(view.clone());
     }
+    // The columns of a view hold copies of their types, with the names.
+    let _composites = catalog.reconcile_embedded_composites();
+    let _enums = catalog.reconcile_embedded_enums();
     for (_, view) in view_renames {
+        let view = catalog.get_view(&view.name).unwrap_or_else(|| view.clone());
         super::schema_table_rename::validate_rewritten_view_in_catalog(
-            cassie, &catalog, view, "schema",
+            cassie, &catalog, &view, "schema",
         )?;
     }
     Ok(())
@@ -726,12 +737,13 @@ fn rename_schema_materialized_projections(
             materialized.name.clone_from(&next_name);
             let current_local = crate::catalog::local_name(current_schema);
             let next_local = crate::catalog::local_name(next_schema);
-            let next_query = rewrite_schema_qualified_sql(
-                cassie,
-                &materialized.query,
-                &current_local,
-                &next_local,
+            let stored = catalog::ViewMeta::new(
+                current_name.clone(),
+                materialized.query.clone(),
+                materialized.output_schema.clone(),
             );
+            let next_query =
+                rewrite_schema_qualified_sql(cassie, &stored, &current_local, &next_local);
             changed |= materialized.query != next_query;
             materialized.query = next_query;
             for schema in &mut materialized.definition_search_path {

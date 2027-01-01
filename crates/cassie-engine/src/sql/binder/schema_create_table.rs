@@ -200,12 +200,14 @@ fn validate_and_bind_table_fields(
             }
         }
         super::validate_not_internal_identity_field(field_name)?;
-        schema_defaults::bind_constraint_defaults(
-            field_name,
-            &field.data_type,
-            &mut field.constraints,
-            context,
-        )?;
+        crate::sql::with_catalog_types(catalog, context, || {
+            schema_defaults::bind_constraint_defaults(
+                field_name,
+                &field.data_type,
+                &mut field.constraints,
+                context,
+            )
+        })?;
 
         if !seen.insert(field_name.to_string()) {
             return Err(CassieError::Planner(format!(

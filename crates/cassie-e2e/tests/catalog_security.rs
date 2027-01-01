@@ -204,6 +204,8 @@ mod postgresql18_type_catalog_fields;
 mod prepare_privileges;
 #[path = "catalog_security/security/quoted_sequence_columns.rs"]
 mod quoted_sequence_columns;
+#[path = "catalog_security/namespaces/renamed_schema_objects.rs"]
+mod renamed_schema_objects;
 #[path = "catalog_security/security/role_authorization.rs"]
 mod role_authorization;
 #[path = "catalog_security/security/role_database_copy_boundaries.rs"]
@@ -230,6 +232,8 @@ mod search_path_resolution;
 mod sequence_state_privileges;
 #[path = "catalog_security/sessions/session_settings.rs"]
 mod session_settings;
+#[path = "catalog_security/namespaces/stored_type_names.rs"]
+mod stored_type_names;
 #[path = "catalog_security/catalogs/types/catalog_discovery/metadata.rs"]
 mod type_catalog_discovery;
 #[path = "catalog_security/namespaces/udf_database_scope.rs"]

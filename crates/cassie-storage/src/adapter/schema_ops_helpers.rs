@@ -805,9 +805,7 @@ fn renamed_scoped_relation_name(
     if relation
         .database
         .eq_ignore_ascii_case(&current_relation.database)
-        && relation
-            .schema
-            .eq_ignore_ascii_case(&current_relation.schema)
+        && relation.schema == current_relation.schema
     {
         return canonical_relation_name(
             &next_relation.database,

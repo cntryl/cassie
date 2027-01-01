@@ -11,14 +11,15 @@ use std::collections::BTreeSet;
 
 use super::domain_view_dependents::parse_view;
 use super::Cassie;
+use crate::catalog::ViewMeta;
 use crate::sql::ast::QueryStatement;
 use cassie_catalog::object_identity::quote_identifier;
 use cassie_ddl::lifecycle::schema_qualifier_rewrite::rewrite_schema_qualifiers;
 use cassie_ddl::sql_text_tokens::tokenize;
 
 /// The folded identifier parts of every relation the statement reads.
-fn referenced_relations(cassie: &Cassie, raw: &str) -> Option<BTreeSet<Vec<String>>> {
-    let parsed = parse_view(cassie, raw, None)?;
+fn referenced_relations(cassie: &Cassie, view: &ViewMeta) -> Option<BTreeSet<Vec<String>>> {
+    let parsed = parse_view(cassie, view, &view.query)?;
     let QueryStatement::Select(select) = parsed.statement else {
         return None;
     };
@@ -36,16 +37,16 @@ fn referenced_relations(cassie: &Cassie, raw: &str) -> Option<BTreeSet<Vec<Strin
     )
 }
 
-/// `raw` with every schema qualifier of `current_local` renamed to `next_local`.
+/// The query of `view` with every schema qualifier of `current_local` renamed to `next_local`.
 pub(super) fn rewrite_schema_qualified_sql(
     cassie: &Cassie,
-    raw: &str,
+    view: &ViewMeta,
     current_local: &str,
     next_local: &str,
 ) -> String {
-    let relations = referenced_relations(cassie, raw);
+    let relations = referenced_relations(cassie, view);
     rewrite_schema_qualifiers(
-        raw,
+        &view.query,
         current_local,
         next_local,
         relations.as_ref(),

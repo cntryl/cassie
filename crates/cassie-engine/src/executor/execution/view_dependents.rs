@@ -18,7 +18,7 @@ use crate::sql::ast::{
 use crate::sql::ColumnIdentifierPath;
 
 pub(super) fn parsed_select(cassie: &Cassie, view: &ViewMeta) -> Option<SelectStatement> {
-    match parse_view(cassie, &view.query, None)?.statement {
+    match parse_view(cassie, view, &view.query)?.statement {
         QueryStatement::Select(select) => Some(*select),
         _ => None,
     }

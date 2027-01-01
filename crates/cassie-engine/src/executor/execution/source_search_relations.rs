@@ -62,7 +62,7 @@ fn origin(
             if let Some(view) = env.cassie.catalog.get_view(name) {
                 let parsed = env
                     .cassie
-                    .parse_statement_for_session(env.session, &view.query)
+                    .parse_view_query(env.session, &view)
                     .map_err(|error| QueryError::General(error.to_string()))?;
                 let plan = view_source_plan(env, &parsed, &view)?;
                 if plan.set.is_some() {

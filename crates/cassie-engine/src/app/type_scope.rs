@@ -5,10 +5,9 @@ use std::rc::Rc;
 use super::{Cassie, CassieSession};
 use crate::runtime::statement_cache::StatementContext;
 use crate::sql::ast::ParsedStatement;
-use crate::sql::{
-    parse_statement, with_domain_scope, with_enum_scope, with_type_scope, TypeResolver,
-};
+use crate::sql::{with_domain_scope, with_enum_scope, with_type_scope, TypeResolver};
 use crate::types::CompositeRef;
+use cassie_binder::BindingContext;
 use cassie_catalog::user_types::{resolve_user_type, UserType};
 use cassie_runtime::CassieError;
 
@@ -152,20 +151,55 @@ impl Cassie {
         })
     }
 
+    /// Parses the query of `view` with the types that its own path finds,
+    /// whatever the path of `session` is. Records of an earlier version hold no
+    /// path and use the session's.
+    pub(crate) fn parse_view_query(
+        &self,
+        session: Option<&CassieSession>,
+        view: &crate::catalog::ViewMeta,
+    ) -> Result<ParsedStatement, CassieError> {
+        if view.function_dependency_search_path.is_empty() {
+            return self.parse_statement_for_session(session, &view.query);
+        }
+        let database = crate::catalog::relation_database_name(&view.name)
+            .unwrap_or_else(|| self.default_database.clone());
+        let bindings =
+            BindingContext::scoped(database, view.function_dependency_search_path.clone());
+        Ok(
+            match self.parse_statement_in_context(session, &view.query, &bindings)? {
+                Reused::Cached(entry) => entry.parsed().clone(),
+                Reused::Uncached(parsed) => *parsed,
+            },
+        )
+    }
+
     fn parse_statement_reusing(
         &self,
         session: Option<&CassieSession>,
         sql: &str,
     ) -> Result<Reused, CassieError> {
-        let Some(context) = self.statement_context(session) else {
-            return Ok(Reused::Uncached(Box::new(
-                self.parse_statement_uncached(session, sql)?,
-            )));
+        self.parse_statement_in_context(session, sql, &self.binding_context_for_session(session))
+    }
+
+    fn parse_statement_in_context(
+        &self,
+        session: Option<&CassieSession>,
+        sql: &str,
+        bindings: &BindingContext,
+    ) -> Result<Reused, CassieError> {
+        let parse = || {
+            let catalog = self.type_catalog(session);
+            crate::sql::parse_statement_in_catalog(&catalog, bindings, sql)
+                .map_err(|error| crate::app::sql_error(&error))
+        };
+        let Some(context) = self.statement_context(session, bindings) else {
+            return Ok(Reused::Uncached(Box::new(parse()?)));
         };
         if let Some(entry) = self.runtime.statement_cache_lookup(sql, &context) {
             return Ok(Reused::Cached(entry));
         }
-        let parsed = self.parse_statement_uncached(session, sql)?;
+        let parsed = parse()?;
         Ok(Reused::Cached(
             self.runtime.statement_cache_store(sql, context, parsed),
         ))
@@ -173,7 +207,11 @@ impl Cassie {
 
     /// Everything a parse of `session`'s text reads besides the text itself,
     /// or `None` while a transaction-local catalog or snapshot is in effect.
-    fn statement_context(&self, session: Option<&CassieSession>) -> Option<StatementContext> {
+    fn statement_context(
+        &self,
+        session: Option<&CassieSession>,
+        bindings: &BindingContext,
+    ) -> Option<StatementContext> {
         if session.is_some_and(|session| {
             session.transaction_catalog_overlay().is_some()
                 || session.transaction_catalog_snapshot().is_some()
@@ -184,14 +222,13 @@ impl Cassie {
         // this parse under the older key, which no later lookup produces.
         let binding_revision = self.catalog.binding_revision();
         let schema_epoch = self.runtime.schema_epoch();
-        let bindings = self.binding_context_for_session(session);
         Some(StatementContext {
             search_path: bindings
                 .relation_search_order()
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-            database: bindings.database,
+            database: bindings.database.clone(),
             binding_revision,
             schema_epoch,
         })
@@ -222,7 +259,10 @@ impl Cassie {
         if session.transaction_catalog_version().is_some() {
             return None;
         }
-        let context = self.statement_context(Some(session))?;
+        let context = self.statement_context(
+            Some(session),
+            &self.binding_context_for_session(Some(session)),
+        )?;
         Some(ResultShapeContext {
             binding_revision: context.binding_revision,
             schema_epoch: context.schema_epoch,
@@ -232,30 +272,6 @@ impl Cassie {
                 &context.search_path,
             )),
         })
-    }
-
-    fn parse_statement_uncached(
-        &self,
-        session: Option<&CassieSession>,
-        sql: &str,
-    ) -> Result<ParsedStatement, CassieError> {
-        let catalog = self.type_catalog(session);
-        if !catalog.has_composite_types()
-            && !catalog.has_collections()
-            && !catalog.has_domain_types()
-            && !catalog.has_enum_types()
-        {
-            return parse_statement(sql).map_err(|error| crate::app::sql_error(&error));
-        }
-        let resolver = self.composite_type_resolver(session);
-        let domains = self.domain_type_resolver(session);
-        let enums = self.enum_type_resolver(session);
-        with_enum_scope(enums, || {
-            with_domain_scope(domains, || {
-                with_type_scope(resolver, || parse_statement(sql))
-            })
-        })
-        .map_err(|error| crate::app::sql_error(&error))
     }
 
     /// Parses a data type name with `session`'s composite and domain type

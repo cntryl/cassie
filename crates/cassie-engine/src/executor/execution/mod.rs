@@ -190,6 +190,7 @@ pub(super) mod schema_command;
 mod schema_creation;
 pub(crate) mod schema_row_reads;
 mod schema_sql_rewrite;
+mod schema_type_rename;
 mod sequence_command;
 mod sequence_default_dependents;
 mod session_command;

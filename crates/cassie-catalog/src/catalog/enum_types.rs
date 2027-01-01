@@ -304,7 +304,7 @@ impl Catalog {
             .filter(|metadata| {
                 relation_database_name(&metadata.name)
                     .is_some_and(|name| name.eq_ignore_ascii_case(database))
-                    && metadata.schema_name().eq_ignore_ascii_case(schema)
+                    && metadata.schema_name() == schema
             })
             .collect()
     }

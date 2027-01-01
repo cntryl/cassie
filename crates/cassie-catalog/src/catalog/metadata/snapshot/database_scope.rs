@@ -144,7 +144,19 @@ impl Catalog {
                 );
             };
         }
-        crate::transaction_maps!(publish, owner.name.as_str(), owner.physical_family.as_str());
+        let database = owner.name.as_str();
+        crate::transaction_maps!(publish, database, owner.physical_family.as_str());
+        // A schema that is renamed or dropped takes its routines with it.
+        publish!(functions, |_, record| name_may_belong_to(
+            &record.name,
+            database,
+            false
+        ));
+        publish!(procedures, |_, record| name_may_belong_to(
+            &record.name,
+            database,
+            false
+        ));
         self.bump_version();
     }
 }

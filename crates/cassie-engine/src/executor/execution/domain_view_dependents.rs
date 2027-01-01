@@ -9,11 +9,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::{Cassie, QueryError};
-use crate::catalog::{parse_name, relation_database_name, DomainTypeMeta, ParsedName, ViewMeta};
-use crate::sql::ast::{ParsedStatement, QueryStatement};
-use crate::sql::{
-    parse_statement, with_domain_scope, with_enum_scope, with_type_scope, DomainResolver,
+use crate::catalog::{
+    parse_name, relation_database_name, DomainTypeMeta, ParsedName, ViewMeta, DEFAULT_SCHEMA,
 };
+use crate::sql::ast::{ParsedStatement, QueryStatement};
+use crate::sql::{parse_statement_in_catalog, parse_statement_watching_domains};
+use cassie_binder::BindingContext;
 use cassie_catalog::object_identity::quote_identifier;
 use cassie_ddl::domain_view_text::rewrite_cast_targets;
 
@@ -44,38 +45,42 @@ fn names_domain(raw: &str, domain: &DomainTypeMeta) -> bool {
     }
 }
 
-/// Parses a stored view definition with every user type name in scope. When
-/// `watched` is given, a type name that denotes it resolves to it and sets
-/// `named`.
-pub(super) fn parse_view(
-    cassie: &Cassie,
-    query: &str,
-    watched: Option<(&DomainTypeMeta, &Rc<Cell<bool>>)>,
-) -> Option<ParsedStatement> {
-    let inner = cassie.domain_type_resolver(None);
-    let domains: DomainResolver = match watched {
-        Some((domain, named)) => {
-            let domain = domain.clone();
-            let named = Rc::clone(named);
-            let recording: DomainResolver = Rc::new(move |raw: &str| {
-                if names_domain(raw, &domain) {
-                    named.set(true);
-                    return Some(domain.descriptor());
+/// The context in which the stored query of `view` resolves names: its own
+/// database, with the path that the view was created with if its record has one.
+pub(super) fn stored_context(cassie: &Cassie, view: &ViewMeta) -> BindingContext {
+    let path = if view.function_dependency_search_path.is_empty() {
+        vec![DEFAULT_SCHEMA.to_owned()]
+    } else {
+        view.function_dependency_search_path.clone()
+    };
+    BindingContext::scoped(view_database(cassie, view), path)
+}
+
+/// Parses `query`, a text of the stored `view`, with the types of its database.
+pub(super) fn parse_view(cassie: &Cassie, view: &ViewMeta, query: &str) -> Option<ParsedStatement> {
+    parse_statement_in_catalog(&cassie.catalog, &stored_context(cassie, view), query).ok()
+}
+
+/// Whether the definition of `view` has a type name that denotes `domain`.
+fn names_domain_type(cassie: &Cassie, view: &ViewMeta, domain: &DomainTypeMeta) -> bool {
+    let named = Rc::new(Cell::new(false));
+    let recorded = Rc::clone(&named);
+    let watched = domain.clone();
+    let _ = parse_statement_watching_domains(
+        &cassie.catalog,
+        &stored_context(cassie, view),
+        &view.query,
+        move |inner| {
+            Rc::new(move |raw: &str| {
+                if names_domain(raw, &watched) {
+                    recorded.set(true);
+                    return Some(watched.descriptor());
                 }
                 inner(raw)
-            });
-            recording
-        }
-        None => inner,
-    };
-    let types = cassie.composite_type_resolver(None);
-    let enums = cassie.enum_type_resolver(None);
-    with_enum_scope(enums, || {
-        with_domain_scope(domains, || {
-            with_type_scope(types, || parse_statement(query))
-        })
-    })
-    .ok()
+            })
+        },
+    );
+    named.get()
 }
 
 fn in_database(view: &ViewMeta, database: &str) -> bool {
@@ -89,11 +94,7 @@ pub(super) fn direct_dependents(cassie: &Cassie, domain: &DomainTypeMeta) -> Vec
         .list_views()
         .into_iter()
         .filter(|view| in_database(view, &domain.database))
-        .filter(|view| {
-            let named = Rc::new(Cell::new(false));
-            let _ = parse_view(cassie, &view.query, Some((domain, &named)));
-            named.get()
-        })
+        .filter(|view| names_domain_type(cassie, view, domain))
         .collect()
 }
 
@@ -102,7 +103,7 @@ fn selects_from(cassie: &Cassie, view: &ViewMeta, targets: &[ViewMeta]) -> bool 
     let Some(ParsedStatement {
         statement: QueryStatement::Select(select),
         ..
-    }) = parse_view(cassie, &view.query, None)
+    }) = parse_view(cassie, view, &view.query)
     else {
         return false;
     };

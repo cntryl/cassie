@@ -560,7 +560,7 @@ fn prepare_schema_view_renames(
             view.name = rewrite_relation_name_for_schema(&view.name, current_schema, next_schema);
         }
         for schema in &mut view.function_dependency_search_path {
-            if schema.eq_ignore_ascii_case(&current_local) {
+            if *schema == current_local {
                 schema.clone_from(&next_local);
             }
         }
@@ -735,7 +735,7 @@ fn rename_schema_materialized_projections(
             changed |= materialized.query != next_query;
             materialized.query = next_query;
             for schema in &mut materialized.definition_search_path {
-                if schema.eq_ignore_ascii_case(&current_local) {
+                if *schema == current_local {
                     schema.clone_from(&next_local);
                     changed = true;
                 }

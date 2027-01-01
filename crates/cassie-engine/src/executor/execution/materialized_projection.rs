@@ -173,7 +173,7 @@ fn create_materialized_relation(
     let mut metadata = catalog::ProjectionMeta::materialized(catalog::MaterializedProjectionSpec {
         name: name.to_string(),
         query: query.clone(),
-        definition_search_path: context.search_path.clone(),
+        definition_search_path: query::definition_search_path(&context),
         source_collections: build.source_collections,
         output_schema: build.schema,
         options: options.clone(),

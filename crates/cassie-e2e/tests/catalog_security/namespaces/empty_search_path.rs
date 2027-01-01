@@ -1,6 +1,6 @@
 //! A search path that names no existing schema.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{on, sql, Database};
 
 /// Refs #2778.
 #[test]
@@ -156,6 +156,95 @@ fn should_refresh_a_materialized_view_with_the_names_it_was_created_with() {
     let mut script = refreshed("SET search_path TO public");
     script.extend(refreshed("SET search_path TO s1"));
     script.extend(refreshed("SET search_path TO ''"));
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2778.
+#[test]
+fn should_not_share_cached_results_of_an_empty_path_with_the_default_path() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE q (a INT)", "INSERT INTO q VALUES (1)"]);
+    let unnamed = "SELECT a FROM public.q WHERE current_schema() IS NULL";
+    let shown = "SELECT 'public.q'::regclass::text, count(*) FROM public.q";
+    let script = [
+        on("empty", "SELECT set_config('search_path', '', false)").succeeds(),
+        on("empty", unnamed).returns(&["1"]),
+        sql(unnamed).returns(&[]),
+        sql(shown).returns(&["q|1"]),
+        on("empty", shown).returns(&["public.q|1"]),
+        on("empty", "CREATE EXTENSION vector").fails("3F000"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2778.
+#[test]
+fn should_keep_reading_the_source_that_a_projection_was_created_with() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE TABLE t (id INT PRIMARY KEY, a INT)",
+        "INSERT INTO t VALUES (1, 1)",
+        "CREATE TEMP TABLE other (a INT)",
+        "INSERT INTO other VALUES (1)",
+        "SET search_path TO s1, public",
+        "CREATE MATERIALIZED PROJECTION public.p AS SELECT id, a FROM t",
+        "CREATE TEMP TABLE t (id INT, a INT)",
+        "INSERT INTO t VALUES (9, 99)",
+        "CREATE TABLE s1.t (id INT PRIMARY KEY, a INT)",
+        "INSERT INTO s1.t VALUES (5, 500)",
+    ]);
+    let script = ["first", "a"].map(|session| {
+        [
+            on(session, "REFRESH MATERIALIZED PROJECTION public.p").succeeds(),
+            on(session, "SELECT id, a FROM public.p").returns(&["1|1"]),
+        ]
+    });
+
+    // Act
+    let differences = database.differences(&script.concat());
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2778.
+#[test]
+fn should_rename_only_the_exact_schema_in_a_stored_path() {
+    // Arrange
+    let mut setup = vec!["SET search_path TO public".to_owned()];
+    for (schema, added) in [("s1", 100), ("\"S1\"", 5000)] {
+        setup.push(format!("CREATE SCHEMA {schema}"));
+        setup.push(format!(
+            "CREATE FUNCTION {schema}.h(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + {added}'"
+        ));
+    }
+    setup.extend(
+        [
+            "CREATE TABLE t (a INT)",
+            "INSERT INTO t VALUES (1)",
+            "SET search_path TO \"S1\", public",
+            "CREATE MATERIALIZED VIEW public.m AS SELECT h(a) AS h FROM t",
+            "CREATE VIEW public.v AS SELECT h(a) AS h FROM t",
+        ]
+        .map(str::to_owned),
+    );
+    let mut database = Database::with(&setup.iter().map(String::as_str).collect::<Vec<_>>());
+    let script = [
+        sql("ALTER SCHEMA s1 RENAME TO s2").succeeds(),
+        sql("REFRESH MATERIALIZED VIEW public.m").succeeds(),
+        sql("SELECT m.h, v.h FROM public.m, public.v").returns(&["5001|5001"]),
+    ];
 
     // Act
     let differences = database.differences(&script);

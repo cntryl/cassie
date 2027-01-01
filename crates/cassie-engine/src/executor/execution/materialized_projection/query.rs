@@ -20,10 +20,11 @@ pub(super) fn prepare_definition(
     build: &mut ProjectionBuildPlan,
     is_view: bool,
 ) -> Result<String, QueryError> {
-    if !is_view {
-        return Ok(query.to_owned());
-    }
+    // A table that appears later in an earlier schema must not become the source.
     let stored = stored_query(cassie, context, query, &build.schema)?;
+    if !is_view {
+        return Ok(stored);
+    }
     if stored != query {
         let rebound = plan_projection_query(cassie, &stored, None, context)?;
         if rebound.source_collections != build.source_collections
@@ -350,6 +351,17 @@ pub(super) fn projection_binding_context(
     } else {
         cassie_binder::BindingContext::unscoped(default_database, default_path)
     }
+}
+
+/// The path that a stored definition keeps. A temporary schema belongs to the
+/// session, whose tables must not reach the rows of a later refresh.
+pub(super) fn definition_search_path(context: &cassie_binder::BindingContext) -> Vec<String> {
+    let mut path = context.search_path.clone();
+    path.retain(|schema| !crate::catalog::is_temporary_schema(schema));
+    if path.is_empty() {
+        path.push("pg_catalog".to_owned());
+    }
+    path
 }
 
 /// The context in which the stored query of `collection` resolves names: the one

@@ -46,7 +46,15 @@ impl Midge {
             let ExpectedStorageValue::Present(before) = &change.expected else {
                 let _memory = controls.reserve_query_memory(staged.len().saturating_mul(2))?;
                 let mut record: ProjectionMeta = serde_json::from_slice(staged)?;
-                let writes = Self::source_writes_since_build(tx, &record)?;
+                let Some(mark) = record
+                    .versions
+                    .first()
+                    .and_then(|version| overlay.built_views.get(&version.created_ms))
+                else {
+                    // Renamed: the record carries its own stale marks.
+                    continue;
+                };
+                let writes = self.source_writes_since_build(tx, &record, *mark)?;
                 if writes != 0 {
                     record.mark_stale(writes);
                     change.value = Some(serde_json::to_vec(&record)?);
@@ -83,8 +91,10 @@ impl Midge {
     /// How many times the sources of a materialized view were written since
     /// its rows were read.
     fn source_writes_since_build(
+        &self,
         tx: &AdapterTransaction,
         view: &ProjectionMeta,
+        truncation_mark: u64,
     ) -> Result<u64, CassieError> {
         if !view.is_sql_materialized_view() {
             return Ok(0);
@@ -98,7 +108,11 @@ impl Midge {
         let mut writes = 0_u64;
         for (source, built) in sources {
             let current = Self::load_collection_generation_from_tx(tx, source)?;
-            writes = writes.saturating_add(current.saturating_sub(built.generation));
+            writes = writes
+                .saturating_add(current.saturating_sub(built.generation))
+                .saturating_add(u64::from(
+                    self.truncated_since(built.relation_id, truncation_mark),
+                ));
         }
         Ok(writes)
     }

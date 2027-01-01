@@ -66,6 +66,7 @@ fn should_mark_a_new_materialized_view_stale_when_its_source_was_written_since()
         "INSERT INTO source VALUES (3)",
         "UPDATE source SET a = 7",
         "DELETE FROM source",
+        "TRUNCATE source",
     ];
 
     // Act
@@ -105,6 +106,49 @@ fn should_mark_a_new_materialized_view_stale_when_its_source_was_written_since()
             state("stale", 1),
             state("stale", 1),
             state("stale", 1),
+            state("stale", 1),
         ]
     );
+}
+
+/// Refs #2783.
+#[test]
+fn should_keep_the_freshness_of_a_renamed_materialized_view() {
+    // Arrange
+    let cassie = new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("start Cassie");
+    let session = cassie.create_session("tester", None);
+    let run = |sql: &str| {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    };
+    for name in ["old", "current"] {
+        run(&format!("CREATE TABLE {name}_source (a INT)"));
+        run(&format!(
+            "CREATE MATERIALIZED VIEW {name} AS SELECT a FROM {name}_source"
+        ));
+    }
+    run("INSERT INTO old_source VALUES (1)");
+    run("ALTER TABLE current_source ADD COLUMN b INT DEFAULT 4");
+
+    // Act
+    for name in ["old", "current"] {
+        run(&format!(
+            "ALTER MATERIALIZED VIEW {name} RENAME TO {name}_twice"
+        ));
+        run(&format!(
+            "ALTER MATERIALIZED VIEW {name}_twice RENAME TO {name}_renamed"
+        ));
+    }
+
+    // Assert
+    let states = ["old", "current"].map(|name| {
+        let view = cassie
+            .catalog
+            .get_materialized_projection(&format!("postgres.public.{name}_renamed"))
+            .expect("the record of the view");
+        (view.freshness.as_str().to_owned(), view.lag)
+    });
+    assert_eq!(states, [("stale".to_owned(), 1), ("fresh".to_owned(), 0)]);
 }

@@ -177,7 +177,7 @@ fn delete_every_row(
 /// Other sessions write to the published table, which this transaction may have
 /// renamed or altered, so the generation is read under the published name
 /// (#2333). A table that the transaction created has no other writer.
-fn committed_generation(
+pub(in crate::executor::execution) fn committed_generation(
     cassie: &Cassie,
     database: &str,
     storage_id: Option<u64>,

@@ -370,6 +370,8 @@ impl Cassie {
             let Some(schema) = self.catalog.get_schema(&collection) else {
                 continue;
             };
+            crate::executor::schema_row_reads::record(self, session, [collection.as_str()])
+                .map_err(CassieError::from)?;
             let Some(field) = schema.fields.iter().find(|entry| entry.name == column) else {
                 continue;
             };

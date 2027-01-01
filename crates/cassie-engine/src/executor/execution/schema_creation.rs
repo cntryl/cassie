@@ -871,6 +871,23 @@ fn table_like_index_name(
     }
 }
 
+/// The table that holds the rows which an index on `table` covers.
+fn indexed_storage_table(cassie: &Cassie, table: &str) -> Result<String, QueryError> {
+    cassie
+        .catalog
+        .materialized_view_output_collection(table)
+        .or_else(|| (!cassie.catalog.is_sql_materialized_view(table)).then(|| table.to_owned()))
+        .ok_or_else(|| {
+            QueryError::Cassie(
+                cassie_runtime::DiagnosticError::new(
+                    "55000",
+                    format!("materialized view '{table}' has not been populated"),
+                )
+                .into(),
+            )
+        })
+}
+
 pub(super) fn create_index(
     cassie: &Cassie,
     session: Option<&crate::app::CassieSession>,
@@ -878,22 +895,7 @@ pub(super) fn create_index(
     controls: &QueryExecutionControls,
 ) -> Result<CreationOutcome, QueryError> {
     let logical_table = statement.table.to_string();
-    let storage_table = cassie
-        .catalog
-        .materialized_view_output_collection(&logical_table)
-        .or_else(|| {
-            (!cassie.catalog.is_sql_materialized_view(&logical_table))
-                .then(|| logical_table.clone())
-        })
-        .ok_or_else(|| {
-            QueryError::Cassie(
-                cassie_runtime::DiagnosticError::new(
-                    "55000",
-                    format!("materialized view '{logical_table}' has not been populated"),
-                )
-                .into(),
-            )
-        })?;
+    let storage_table = indexed_storage_table(cassie, &logical_table)?;
     if cassie.catalog.index_relation_name_occupied(
         &statement.name,
         &cassie.default_database,
@@ -913,6 +915,7 @@ pub(super) fn create_index(
         .into());
     }
 
+    super::schema_row_reads::record(cassie, session, [storage_table.as_str()])?;
     let is_column_store = cassie
         .catalog
         .collection_storage_mode(&storage_table)

@@ -513,3 +513,80 @@ fn should_commit_every_schema_change_after_statistics_were_published() {
     // Assert
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
+
+/// On local storage the hashes of a written table are repaired later, so a
+/// second write leaves no trace in the catalog.
+///
+/// Refs #2783.
+#[test]
+fn should_refuse_a_schema_change_when_the_rows_that_it_read_were_changed() {
+    // Arrange
+    let changes = [
+        "CREATE INDEX by_score ON copy_stats (score)",
+        "CREATE UNIQUE INDEX by_score ON copy_stats (score)",
+        "ALTER TABLE copy_stats ADD CONSTRAINT low CHECK (score < 500)",
+        "ALTER TABLE copy_stats ALTER COLUMN score SET NOT NULL",
+        "ALTER TABLE copy_stats ADD CONSTRAINT fk FOREIGN KEY (score) REFERENCES parent (id)",
+        "ALTER DOMAIN low ADD CHECK (VALUE < 500)",
+    ];
+    let directory = std::env::temp_dir().join(format!("cassie-read-fence-{}", std::process::id()));
+    let cassie =
+        Cassie::new_local_with_data_dir_and_config(&directory, CassieRuntimeConfig::default())
+            .expect("local Cassie");
+    cassie.startup().expect("startup");
+    cassie.copy_statistics.shutdown();
+    let repair = cassie
+        .begin_deferred_projection_hash_repair()
+        .expect("repair owner");
+    let [session, other] = ["a", "b"].map(|user| cassie.create_session(user, None));
+    sql(
+        &cassie,
+        &session,
+        "CREATE TABLE parent (id BIGINT PRIMARY KEY)",
+    );
+    sql(&cassie, &session, "INSERT INTO parent VALUES (1), (2)");
+    sql(&cassie, &session, "CREATE DOMAIN low AS BIGINT");
+    let table = crate::catalog::canonical_relation_name(
+        &cassie.default_database,
+        crate::catalog::DEFAULT_SCHEMA,
+        "copy_stats",
+    );
+    let mut accepted = Vec::new();
+
+    // Act
+    for (change, recount) in changes
+        .into_iter()
+        .flat_map(|change| [(change, false), (change, true)])
+    {
+        sql(
+            &cassie,
+            &session,
+            "CREATE TABLE copy_stats (id BIGINT, score BIGINT, l low)",
+        );
+        copy(&cassie, &session, b"1,1,1\n2,1,1\n3,2,2\n");
+        sql(&cassie, &session, "DELETE FROM copy_stats WHERE id = 1");
+        let (source, job) = source(&cassie, &table);
+        sql(&cassie, &session, "BEGIN");
+        sql(&cassie, &session, change);
+        if recount {
+            let controls = cassie.runtime.query_controls(Instant::now());
+            source.refresh(&job, &controls, || {}).expect("recount");
+        }
+        sql(
+            &cassie,
+            &other,
+            "UPDATE copy_stats SET score = NULL, l = 999 WHERE id = 2",
+        );
+        let commit = cassie.execute_sql(&session, "COMMIT", vec![]);
+        if !commit.is_err_and(|error| error.sql_state() == "40001") {
+            accepted.push((change, recount));
+        }
+        sql(&cassie, &session, "DROP TABLE copy_stats");
+    }
+    drop(repair);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(&directory);
+
+    // Assert
+    assert_eq!(accepted, []);
+}

@@ -2,6 +2,7 @@ pub mod aggregate;
 mod array_order;
 pub use cassie_executor::batch;
 mod execution;
+pub(crate) use execution::schema_row_reads;
 mod lineage_keys;
 pub(crate) mod plan_work;
 mod search_lineage;

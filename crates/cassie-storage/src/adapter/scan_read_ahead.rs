@@ -125,7 +125,7 @@ impl ReadAhead {
         let mut bytes = 0usize;
         for _ in 0..limit {
             // The caller reports the interruption.
-            if controls.is_canceled() {
+            if controls.is_canceled() || controls.is_timed_out() {
                 break;
             }
             let entry = match scan.next() {
@@ -237,6 +237,27 @@ mod tests {
         assert_eq!(keys(&mut ahead), ["0000", "0001"]);
         assert!(!ahead.ends_range());
         assert!(declined.is_empty(), "half the budget is in use already");
+    }
+
+    /// Refs #2763
+    #[test]
+    fn should_stop_reading_ahead_when_the_request_is_over() {
+        // Arrange
+        let mut late = TestRequest::default();
+        late.deadline = Some(std::time::Instant::now());
+        let canceled = TestRequest::default();
+        canceled.cancel();
+
+        // Act
+        let read = [&late, &canceled].map(|owner| {
+            let mut ahead = ReadAhead::for_storage(true);
+            let mut entries = scan(9, 100);
+            ahead.fill(&mut entries, 8, &owner.context());
+            entries.count()
+        });
+
+        // Assert
+        assert_eq!(read, [9, 9], "entries left in the scan");
     }
 
     #[test]

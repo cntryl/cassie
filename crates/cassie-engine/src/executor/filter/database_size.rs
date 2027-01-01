@@ -100,7 +100,7 @@ fn relation_size(
     Ok(Value::Int64(i64::try_from(bytes).unwrap_or(i64::MAX)))
 }
 
-/// Midge does not publish the size of its files, so this is the sum of the keys
+/// The files of Midge can hold old rows and lack new ones, so this sums the keys
 /// and values of the database, which a scan reads.
 fn database_size(
     name: &str,

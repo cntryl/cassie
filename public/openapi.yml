@@ -1329,6 +1329,27 @@ paths:
         '500':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /metrics/capacity:
+    get:
+      tags: [Health]
+      summary: Exact logical size of all stored keys and values
+      description: Reads all stored data and stops at the query timeout. Requires an administrator session.
+      operationId: getCapacityReport
+      responses:
+        '200':
+          description: Entries and bytes by family, database and category
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/auth/methods:
     get:
       tags: [Auth]

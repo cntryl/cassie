@@ -135,8 +135,9 @@ fn should_record_rest_request_metrics_for_http_routes() {
     });
 }
 
+/// Refs #2760.
 #[test]
-fn should_report_populated_capacity_through_authenticated_metrics() {
+fn should_report_populated_capacity_through_the_authenticated_capacity_route() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -168,11 +169,16 @@ fn should_report_populated_capacity_through_authenticated_metrics() {
         ));
         let client = reqwest::Client::new();
         let cookie = login_cookie(&client, addr).await;
-        let expected = serde_json::to_value(cassie.midge.capacity_report()).expect("capacity");
+        let expected = serde_json::json!(cassie.midge.capacity_report(None).expect("capacity"));
 
         // Act
+        let unauthenticated = client
+            .get(format!("http://{addr}/metrics/capacity"))
+            .send()
+            .await
+            .expect("unauthenticated capacity request");
         let response: serde_json::Value = client
-            .get(format!("http://{addr}/metrics"))
+            .get(format!("http://{addr}/metrics/capacity"))
             .header("cookie", cookie)
             .send()
             .await
@@ -184,11 +190,9 @@ fn should_report_populated_capacity_through_authenticated_metrics() {
             .expect("metrics JSON");
 
         // Assert
-        assert_eq!(response["capacity"], expected);
-        assert_eq!(
-            response["capacity"]["categories"]["row_blobs"]["entries"],
-            1
-        );
+        assert_eq!(unauthenticated.status(), reqwest::StatusCode::UNAUTHORIZED);
+        assert_eq!(response, expected);
+        assert_eq!(response["categories"]["row_blobs"]["entries"], 1);
 
         shutdown.request();
         server

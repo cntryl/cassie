@@ -126,6 +126,7 @@ impl CapacityReport {
         midge: &Midge,
         family: &CapacityFamily<'_>,
         prefixes: &[CapacityKeyPrefix],
+        controls: Option<&StorageRequestContext<'_>>,
     ) {
         let tx = match family.begin_read(midge) {
             Ok(tx) => tx,
@@ -135,7 +136,7 @@ impl CapacityReport {
             }
         };
         let scan = tx.scan(&Query::new().prefix(Bytes::new()));
-        self.record_family_scan(family, scan, prefixes);
+        self.record_family_scan(family, scan, prefixes, controls);
     }
 
     fn record_family_scan(
@@ -143,18 +144,20 @@ impl CapacityReport {
         family: &CapacityFamily<'_>,
         scan: MidgeResult<ScanIterator<'_>>,
         prefixes: &[CapacityKeyPrefix],
+        controls: Option<&StorageRequestContext<'_>>,
     ) {
         let family_name = family.logical_name();
         // A lazy scan can fail after yielding entries. Publish the scope's
         // counters only once the iterator has reached the end successfully.
-        let contribution =
-            match scan.and_then(|scan| CapacityContribution::read(family_name, scan, prefixes)) {
-                Ok(contribution) => contribution,
-                Err(error) => {
-                    self.record_family_error(family.error_name(), &error);
-                    return;
-                }
-            };
+        let contribution = match scan
+            .and_then(|scan| CapacityContribution::read(family_name, scan, prefixes, controls))
+        {
+            Ok(contribution) => contribution,
+            Err(error) => {
+                self.record_family_error(family.error_name(), &error);
+                return;
+            }
+        };
 
         let total = &contribution.total;
         self.entries = self.entries.saturating_add(total.entries);
@@ -192,10 +195,15 @@ impl CapacityContribution {
         family: &str,
         scan: ScanIterator<'_>,
         prefixes: &[CapacityKeyPrefix],
+        controls: Option<&StorageRequestContext<'_>>,
     ) -> MidgeResult<Self> {
         let mut total = CapacityBucket::supported();
         let mut categories = BTreeMap::new();
         for entry in scan {
+            // The caller checks again and discards the whole report.
+            if controls.is_some_and(|controls| controls.check_interruption().is_err()) {
+                break;
+            }
             let (key, value) = entry?;
             let category = capacity_category_for_entry(family, &key, &value, prefixes);
             let key_bytes = usize_to_u64(key.len());
@@ -211,7 +219,16 @@ impl CapacityContribution {
 }
 
 impl Midge {
-    pub fn capacity_report(&self) -> CapacityReport {
+    /// The exact entries and bytes of all keys and values by family and category.
+    /// This reads all of them. A family that cannot be read is listed under `errors`.
+    ///
+    /// # Errors
+    /// Returns an error when `controls` interrupt the request.
+    pub fn capacity_report(
+        &self,
+        controls: Option<&StorageRequestContext<'_>>,
+    ) -> Result<CapacityReport, CassieError> {
+        let interrupted = || controls.map_or(Ok(()), StorageRequestContext::check_interruption);
         let prefixes = key_encoding::capacity_key_prefixes();
         let mut report = CapacityReport::empty();
 
@@ -220,21 +237,24 @@ impl Midge {
             CapacityFamily::Storage(FAMILY_TEMP, StorageFamily::Temp),
             CapacityFamily::Named(FAMILY_DEFAULT, DEFAULT_FAMILY_NAME),
         ] {
-            report.scan_family(self, &family, &prefixes);
+            report.scan_family(self, &family, &prefixes, controls);
+            interrupted()?;
         }
 
         let databases = match self.list_databases() {
             Ok(databases) => databases,
             Err(error) => {
                 report.record_family_error(FAMILY_DATA, &error);
-                return report;
+                return Ok(report);
             }
         };
         for database in databases {
-            report.scan_family(self, &CapacityFamily::Database(&database.name), &prefixes);
+            let family = CapacityFamily::Database(&database.name);
+            report.scan_family(self, &family, &prefixes, controls);
+            interrupted()?;
         }
 
-        report
+        Ok(report)
     }
 
     /// The bytes of all keys and values that `database` holds. The scan stops when
@@ -405,6 +425,28 @@ mod tests {
         assert_eq!(peer, 0);
     }
 
+    /// Refs #2760.
+    #[test]
+    fn should_stop_the_capacity_report_when_the_request_is_canceled() {
+        use crate::adapter::request_test_support::TestRequest;
+
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+        midge
+            .raw_put(StorageFamily::Data, b"key", b"value")
+            .expect("write a row");
+        let request = TestRequest::default();
+        let completed = midge.capacity_report(Some(&request.context()));
+        request.cancel();
+
+        // Act
+        let canceled = midge.capacity_report(Some(&request.context()));
+
+        // Assert
+        assert!(completed.is_ok());
+        assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+    }
+
     #[test]
     fn should_count_each_physical_family_once_in_capacity_totals() {
         // Arrange
@@ -413,7 +455,7 @@ mod tests {
         midge
             .create_database("empty", None)
             .expect("empty database");
-        let before = midge.capacity_report();
+        let before = midge.capacity_report(None).expect("capacity");
 
         for (family, key, value) in [
             (StorageFamily::Schema, b"s", b"sche".as_slice()),
@@ -444,7 +486,7 @@ mod tests {
             .expect("commit peer");
 
         // Act
-        let after = midge.capacity_report();
+        let after = midge.capacity_report(None).expect("capacity");
 
         // Assert
         assert_eq!(before.errors, [] as [String; 0]);
@@ -515,7 +557,7 @@ mod tests {
 
         // Act
         for (name, scan) in scopes {
-            report.record_family_scan(&CapacityFamily::Database(name), Ok(scan), &prefixes);
+            report.record_family_scan(&CapacityFamily::Database(name), Ok(scan), &prefixes, None);
         }
 
         // Assert
@@ -565,7 +607,7 @@ mod tests {
                 serde_json::json!({"value": "example"}),
             )
             .expect("write row");
-        let documents_only = midge.capacity_report();
+        let documents_only = midge.capacity_report(None).expect("capacity");
         let index = IndexMeta {
             definition_semantics_version: 0,
             collection: collection.clone(),
@@ -590,13 +632,13 @@ mod tests {
             panic!("expected exactly one reservation");
         };
         let reservation_bytes = usize_to_u64(key.len() + owner.len());
-        let before = midge.capacity_report();
+        let before = midge.capacity_report(None).expect("capacity");
 
         // Act
         midge
             .raw_delete(StorageFamily::Data, key)
             .expect("remove only the reservation");
-        let after = midge.capacity_report();
+        let after = midge.capacity_report(None).expect("capacity");
 
         // Assert
         assert_eq!(owner.as_slice(), b"row");

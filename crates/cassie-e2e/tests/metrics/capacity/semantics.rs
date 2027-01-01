@@ -146,8 +146,8 @@ fn should_report_local_capacity_bytes_by_category() {
         seed_capacity_fixture(&cassie, &session);
 
         // Act
-        let metrics = cassie.metrics();
-        let capacity = &metrics["capacity"];
+        let report = cassie.midge.capacity_report(None).expect("capacity");
+        let capacity = &serde_json::json!(report);
 
         // Assert
         assert_capacity_metadata(capacity);

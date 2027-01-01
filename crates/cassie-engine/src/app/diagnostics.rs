@@ -1,4 +1,5 @@
 use super::Cassie;
+use cassie_storage::adapter::FileSizeReport;
 
 /// The storage condition readiness reports, most severe first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,14 @@ impl Cassie {
         ) {
             vector.extend(maintenance.clone());
         }
+        let memory = self.memory_metrics();
+        // The file list has no timeout of its own, so a storage engine that did
+        // not answer in time above is not asked again.
+        let capacity = if memory["storage"].is_null() {
+            FileSizeReport::unavailable("the storage engine did not answer in time")
+        } else {
+            self.midge.file_size_report()
+        };
         serde_json::json!({
             "uptime_seconds": snapshot.runtime.uptime_seconds,
             "running_queries": snapshot.runtime.running_queries,
@@ -97,7 +106,7 @@ impl Cassie {
             "vector_filtered": snapshot.vector_filtered,
             "hybrid": snapshot.hybrid,
             "storage": storage,
-            "memory": self.memory_metrics(),
+            "memory": memory,
             "plan_cache": snapshot.plan_cache,
             "query_cache": snapshot.query_cache,
             "execution_result_cache": snapshot.execution_result_cache,
@@ -117,7 +126,7 @@ impl Cassie {
             "projections": snapshot.projections,
             "retention": snapshot.retention,
             "read_paths": snapshot.read_paths,
-            "capacity": self.midge.capacity_report(),
+            "capacity": capacity,
         })
     }
 }

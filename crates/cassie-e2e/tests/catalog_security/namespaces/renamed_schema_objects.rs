@@ -38,11 +38,11 @@ fn finds_all_in_s2(on_step: impl Fn(&str) -> Step) -> Vec<Step> {
 
 /// Refs #2785.
 #[test]
-fn should_find_functions_procedures_and_types_under_the_new_name_of_their_schema() {
+fn should_find_every_routine_or_type_under_the_new_name_of_its_schema() {
     // Arrange
     let mut database = Database::with(SETUP);
     let mut script = vec![sql("ALTER SCHEMA s1 RENAME TO s2").succeeds()];
-    script.extend(finds_all_in_s2(|text| sql(text)));
+    script.extend(finds_all_in_s2(sql));
     script.extend(finds_all_in_s2(|text| on("other", text)));
     script.extend([
         sql("SELECT s1.h(1)").fails("42883"),

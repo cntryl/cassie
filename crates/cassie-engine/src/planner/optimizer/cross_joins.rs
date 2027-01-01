@@ -40,7 +40,8 @@ pub(super) fn bind_equalities(plan: &mut LogicalPlan, has_column: HasColumn<'_>)
         .iter()
         .any(|item| matches!(item, SelectItem::Wildcard));
     if !has_wildcard {
-        connect(&mut plan.source, &qualified);
+        terms.extend(&qualified);
+        connect(&mut plan.source, &qualified, &terms);
     }
     bind(&mut plan.source, &qualified);
 }
@@ -128,12 +129,13 @@ fn collect_stored_relations(source: &QuerySource, relations: &mut Vec<(String, S
 
 /// Join the comma-separated relations that equalities connect before they are
 /// multiplied with the others. The relations keep their written order otherwise.
-fn connect(source: &mut QuerySource, terms: &[&Expr]) {
+/// `terms` are all the terms of `WHERE`, which earlier steps copy into joins.
+fn connect(source: &mut QuerySource, equalities: &[&Expr], terms: &[&Expr]) {
     let mut relations = Vec::new();
     if !independent_relations(source, terms, &mut relations) || relations.len() < 3 {
         return;
     }
-    let groups = connected_groups(&relations, terms);
+    let groups = connected_groups(&relations, equalities);
     let wanted = groups
         .iter()
         .map(|group| {

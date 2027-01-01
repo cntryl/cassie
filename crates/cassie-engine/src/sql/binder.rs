@@ -145,6 +145,7 @@ pub(crate) mod clauses;
 mod definition_literals;
 mod enum_literals;
 mod network_literals;
+mod numeric_pairs;
 mod rollup_statements;
 mod session_constants;
 pub(crate) use definition_literals::definition_sql;

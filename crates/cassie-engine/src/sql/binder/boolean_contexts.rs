@@ -674,7 +674,7 @@ fn validate_binary(
         enum_operands::qualify_pair(op, left, right, types)?;
         canonicalize_boolean_pair(left, right, types)?;
         decimal_literals::narrow_pair(left, right, types);
-        coerce_numeric_pair(left, right, types, catalog);
+        super::numeric_pairs::coerce(left, right, types, catalog);
         validate_concatenation_comparison(left, right, types)?;
         comparison_operands::validate_columns(left, op, right, types)?;
     }
@@ -918,28 +918,6 @@ fn validate_case(
         validate_expression(result, types, catalog, context)?;
     }
     Ok(())
-}
-
-fn coerce_numeric_pair(left: &mut Expr, right: &mut Expr, types: &ResultTypes, catalog: &Catalog) {
-    use crate::sql::numeric_comparison::NumericComparisonDomain;
-
-    let (Some(left_type), Some(right_type)) =
-        (types.expression_type(left), types.expression_type(right))
-    else {
-        return;
-    };
-    // Carrier metadata alone cannot establish a PostgreSQL float8 signature.
-    if (left_type == DataType::Float && !types.proven_float8(left, catalog))
-        || (right_type == DataType::Float && !types.proven_float8(right, catalog))
-    {
-        return;
-    }
-
-    if NumericComparisonDomain::resolve(&left_type, &right_type) == NumericComparisonDomain::Float8
-    {
-        *left = cassie_binder::conditional::float_carrier(std::mem::replace(left, Expr::Null));
-        *right = cassie_binder::conditional::float_carrier(std::mem::replace(right, Expr::Null));
-    }
 }
 
 fn canonicalize_boolean_pair(

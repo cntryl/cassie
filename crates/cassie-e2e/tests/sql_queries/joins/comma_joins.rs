@@ -97,3 +97,47 @@ fn should_keep_the_meaning_of_comma_separated_tables() {
     assert!(answers[5].contains("ambiguous"), "{}", answers[5]);
     assert_eq!(answers[6], "[Int64(10)]");
 }
+
+/// Refs #2762
+#[test]
+fn should_join_decimals_to_floats_as_double_precision() {
+    // Arrange
+    let fixture = tables("comma-join-decimals");
+    for sql in [
+        "CREATE TABLE ty (n NUMERIC, f8 DOUBLE PRECISION, f4 REAL)",
+        "INSERT INTO ty VALUES (0.1, 0.1, 0.5), (1.5, 1.5, 0.1), ('NaN', 'NaN', 'NaN'), \
+         (9007199254740993, 9007199254740992, 16777216), (NULL, NULL, NULL)",
+        "CREATE TABLE tz (zn NUMERIC, zf8 DOUBLE PRECISION, zf4 REAL)",
+        "INSERT INTO tz SELECT * FROM ty",
+        "INSERT INTO tz VALUES (0.5, 0.5, 0.5)",
+        "CREATE TABLE whole (r REAL, d DOUBLE PRECISION)",
+        "INSERT INTO whole VALUES (3, 3), (4, 5), (4.5, 4)",
+    ] {
+        fixture.execute(sql).unwrap();
+    }
+
+    // Act
+    let answers = answers(
+        &fixture,
+        &[
+            "SELECT count(*) FROM ty, tz WHERE n = zf8",
+            "SELECT count(*) FROM ty, tz WHERE f8 = zn",
+            "SELECT count(*) FROM ty, tz WHERE ty.f4 = tz.zn",
+            "SELECT count(*) FROM ty JOIN tz ON n = zf8",
+            "SELECT count(*) FROM ty JOIN tz ON ty.n = tz.zf4",
+            "SELECT count(*) FROM ty JOIN tz ON ty.f4 = tz.zf8",
+            "SELECT count(*) FROM ty JOIN tz ON ty.f4 = tz.zf4",
+            "SELECT count(*) FROM ty JOIN b ON ty.f4 * 2 = b.b1",
+            "SELECT count(*) FROM whole JOIN b ON whole.r = b.b1",
+            "SELECT count(*) FROM whole JOIN b ON whole.r = b.b1 AND whole.d = b.b2",
+            "SELECT count(*) FROM ty LEFT JOIN tz ON n IS NOT DISTINCT FROM zf8",
+            "SELECT count(*) FROM ty WHERE n IN (SELECT zf8 FROM tz)",
+            "SELECT count(*) FROM ty WHERE EXISTS (SELECT 1 FROM tz WHERE zf8 = n)",
+        ],
+    );
+
+    // Assert
+    // PostgreSQL 19 gives these counts.
+    let counts = [4, 4, 2, 4, 1, 2, 5, 1, 2, 1, 5, 4, 4];
+    assert_eq!(answers, counts.map(|count| format!("[Int64({count})]")));
+}

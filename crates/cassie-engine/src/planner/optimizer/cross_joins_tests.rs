@@ -144,3 +144,36 @@ fn should_join_relations_by_bare_column_names_before_products() {
         ["(a = b)", "(a x (b = c))", "((a = c) x (b = d))", "(a x b)"]
     );
 }
+
+/// Refs #2474
+#[test]
+fn should_connect_relations_when_a_join_has_copies_of_other_conditions() {
+    // Arrange
+    let mut plan = logical_plan(
+        "SELECT a.id FROM a, b, c WHERE a.id = c.a AND b.id = c.b AND b.n = c.list[1]",
+    );
+    let QuerySource::Join { kind, on, .. } = &mut plan.source else {
+        panic!("a join");
+    };
+    *kind = JoinKind::Inner;
+    *on = plan.filter.clone().expect("WHERE filter");
+
+    // Act
+    bind_equalities(&mut plan, &|_, _| false);
+
+    // Assert
+    let QuerySource::Join { left, kind, .. } = &plan.source else {
+        panic!("a join");
+    };
+    assert_eq!(*kind, JoinKind::Inner);
+    assert!(
+        matches!(
+            &**left,
+            QuerySource::Join {
+                kind: JoinKind::Inner,
+                ..
+            }
+        ),
+        "{left:?}"
+    );
+}

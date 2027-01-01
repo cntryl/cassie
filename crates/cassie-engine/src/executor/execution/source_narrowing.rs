@@ -382,8 +382,8 @@ fn translated(term: &Expr, column: &impl Fn(&str) -> Option<Expr>) -> Option<Exp
     }
 }
 
-/// Whether `term` only compares columns and constants, so that it cannot fail
-/// for a row that the query rules out.
+/// Whether `term` only compares columns and constants. It gives the same answer
+/// for a row wherever it is checked, and fails only for a malformed constant.
 pub(super) fn is_plain_comparison(term: &Expr) -> bool {
     translated(term, &|name| Some(Expr::Column(name.to_owned()))).is_some()
 }

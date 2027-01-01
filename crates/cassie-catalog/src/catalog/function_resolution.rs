@@ -77,17 +77,6 @@ pub fn functions_for_scope(
         }
     }
 
-    // A call of such a function keeps its quotes.
-    let quoted: Vec<_> = visible
-        .iter()
-        .filter_map(|(name, function)| {
-            let (schema, local) = name.rsplit_once('.').unwrap_or(("", name));
-            let separator = if schema.is_empty() { "" } else { "." };
-            cassie_sql::syntax_names::is_syntax_name(local)
-                .then(|| (format!("{schema}{separator}\"{local}\""), function.clone()))
-        })
-        .collect();
-    visible.extend(quoted);
     visible
 }
 

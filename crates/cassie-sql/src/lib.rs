@@ -20,7 +20,6 @@ pub mod projection_slot;
 pub mod rollup_declarations;
 pub mod routine_declarations;
 pub mod sequence_default;
-pub mod syntax_names;
 pub mod type_publication;
 pub mod window_rows;
 pub mod with_reads;

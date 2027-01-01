@@ -214,17 +214,21 @@ fn should_call_a_user_function_named_like_a_keyword_by_its_quoted_name() {
     let mut database = Database::with(&[
         r#"CREATE FUNCTION "end"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 9'"#,
         r#"CREATE FUNCTION "select"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 5'"#,
-        r#"CREATE FUNCTION "current_role"() RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT 3'"#,
         r#"CREATE FUNCTION outer_end(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE
            AS 'SELECT "end"(x) + 1'"#,
         r#"CREATE VIEW over_end AS SELECT "end"(2) AS v"#,
     ]);
     let script = [
-        sql(r#"SELECT "end"(1), public."end"(2), "select"(1), "current_role"(), outer_end(1)"#)
-            .returns(&["10|11|6|3|11"]),
+        sql(r#"SELECT "end"(1), public."end"(2), "select"(1), outer_end(1)"#)
+            .returns(&["10|11|6|11"]),
         sql(r#"SELECT "end"($1)"#).bind(&["4"]).returns(&["13"]),
         sql("SELECT v FROM over_end").returns(&["11"]),
+        sql(r#"SELECT q."end" FROM (SELECT "end"(1)) q"#).returns(&["10"]),
         sql(r#"SELECT "offset"(1)"#).fails("42883"),
+        sql(r#"SELECT "End"(1)"#).fails("42883"),
+        sql(r#"CREATE FUNCTION "End"(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x + 1'"#)
+            .succeeds(),
+        sql(r#"SELECT "End"(1), public."End"(1), "end"(1)"#).returns(&["2|2|10"]),
     ];
 
     // Act

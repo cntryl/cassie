@@ -25,6 +25,30 @@ fn without_aggregate_schema(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Words that Cassie reads as syntax when they stand before parentheses.
+/// PostgreSQL has no function with these names, so a quoted one stays an unknown
+/// function.
+const SYNTAX_NAMES: [&str; 18] = [
+    "cast",
+    "coalesce",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_time",
+    "current_timestamp",
+    "greatest",
+    "grouping",
+    "json_array",
+    "json_exists",
+    "json_table",
+    "least",
+    "localtime",
+    "localtimestamp",
+    "nullif",
+    "some",
+    "trim",
+];
+
 /// A function name without quotes that it does not need: `"substring"`, as
 /// `pg_dump` writes it, is `substring`.
 fn without_needless_quotes(name: &str) -> Cow<'_, str> {
@@ -40,7 +64,7 @@ fn without_needless_quotes(name: &str) -> Cow<'_, str> {
                     && plain.bytes().all(|byte| {
                         byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
                     })
-                    && !crate::syntax_names::is_syntax_name(plain)
+                    && !SYNTAX_NAMES.contains(plain)
             })
             .unwrap_or(part)
     });

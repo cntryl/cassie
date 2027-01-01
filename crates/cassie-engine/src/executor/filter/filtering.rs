@@ -6,6 +6,9 @@ use super::{
 };
 use std::sync::OnceLock;
 
+#[path = "fixed_constants.rs"]
+mod fixed_constants;
+
 pub(crate) fn filter_rows<R>(
     rows: Vec<R>,
     expression: &Expr,
@@ -179,8 +182,23 @@ pub(crate) fn filter_batches(
         session,
         controls,
     );
+    let fixed = if batches.iter().map(Vec::len).sum::<usize>() > 1 {
+        fixed_constants::fix(expression, filter.context, controls)?
+    } else {
+        None
+    };
+    let (expression, context) = match &fixed {
+        Some(fixed) => (
+            &fixed.expression,
+            EvalContext {
+                params: &fixed.params,
+                ..filter.context
+            },
+        ),
+        None => (expression, filter.context),
+    };
     batches
         .into_iter()
-        .map(|batch| filter_rows_with_plan(batch, filter.expression, filter.context, &filter.plan))
+        .map(|batch| filter_rows_with_plan(batch, expression, context, &filter.plan))
         .collect()
 }

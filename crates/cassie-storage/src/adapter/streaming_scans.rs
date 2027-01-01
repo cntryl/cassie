@@ -9,6 +9,7 @@ use cassie_core::request::accounted::Accounted;
 mod accounted_page;
 mod cached_lanes;
 mod column_store;
+mod deadline_cadence;
 mod id_lanes;
 mod lane_proof;
 mod named_rows;
@@ -349,6 +350,8 @@ impl MidgeRowCursor {
                 self.read_storage_page(midge, limit, controls, &mut documents, read)?;
             }
         }
+        // The budget counts documents, so a page keeps no slots to spare.
+        documents.shrink_to_fit();
         Ok(documents)
     }
 
@@ -379,11 +382,14 @@ impl MidgeRowCursor {
             opened = Some((scan, query_key_memory));
         }
         let mut scanned_entries = 0usize;
+        let mut cadence = deadline_cadence::DeadlineCadence::default();
         // The schema, projection and alias mode stay fixed for this page.
         let integers = projection::PageIntegers::default();
 
         while documents.len() < result_limit {
-            check_controls(controls)?;
+            if controls.is_canceled() || self.storage != CursorStorage::Row || cadence.due() {
+                check_controls(controls)?;
+            }
             let entry = match opened.as_mut() {
                 Some((scan, _)) => scan.next().transpose().map_err(CassieError::from)?,
                 None => ahead.pop(),
@@ -394,8 +400,8 @@ impl MidgeRowCursor {
                 }
                 break;
             };
-            check_controls(controls)?;
             scanned_entries = scanned_entries.saturating_add(1);
+            cadence.read(raw_value.len());
             if let Some(pruning) = self.pruning.as_mut() {
                 if let Some(last_skipped) = pruning.skip_to(midge, &self.tx, &raw_key, controls)? {
                     let memory = controls.reserve_query_memory(last_skipped.len())?;
@@ -528,7 +534,7 @@ fn push_accounted_document(
     documents: &mut Vec<AccountedDocument>,
     document: AccountedDocument,
 ) -> Result<(), CassieError> {
-    documents.try_reserve_exact(1).map_err(|error| {
+    documents.try_reserve(1).map_err(|error| {
         CassieError::ResourceLimit(format!("unable to retain controlled storage page: {error}"))
     })?;
     documents.push(document);

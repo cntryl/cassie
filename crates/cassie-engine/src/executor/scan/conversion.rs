@@ -116,6 +116,18 @@ pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), Qu
     Ok(())
 }
 
+/// Cancellation on every row, and the deadline when it is due.
+pub(super) fn check_controls_at(
+    controls: &QueryExecutionControls,
+    row: usize,
+) -> Result<(), QueryError> {
+    if controls.is_canceled() || controls.deadline_due(row) {
+        check_controls(controls)
+    } else {
+        Ok(())
+    }
+}
+
 /// How the pages of one scan were converted, reported once for the scan.
 #[derive(Default)]
 pub(super) struct ConversionReport {
@@ -199,7 +211,7 @@ fn convert_serial(
 fn convert_batch(input: &InputBatch, request: &Request<'_>) -> Result<Batch, QueryError> {
     let mut rows = Vec::with_capacity(input.len());
     for index in 0..input.len() {
-        check_controls(request.controls)?;
+        check_controls_at(request.controls, index)?;
         let document = input.document(index);
         if request
             .filter
@@ -212,8 +224,8 @@ fn convert_batch(input: &InputBatch, request: &Request<'_>) -> Result<Batch, Que
         if let Some(after_row) = request.after_row {
             after_row();
         }
-        check_controls(request.controls)?;
     }
+    check_controls(request.controls)?;
     Ok(rows)
 }
 

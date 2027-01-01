@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use super::{check_controls, InputBatch, Request};
+use super::{check_controls_at, InputBatch, Request};
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
 use crate::types::{ArrayDimension, DataType, SqlArray, Value};
@@ -43,7 +43,7 @@ pub(super) fn conversion_bytes(
     }
     for input in inputs {
         for index in 0..input.len() {
-            check_controls(request.controls)?;
+            check_controls_at(request.controls, index)?;
             let document = input.document(index);
             bytes = add(bytes, request.rows.document_bytes(document)?)?;
         }

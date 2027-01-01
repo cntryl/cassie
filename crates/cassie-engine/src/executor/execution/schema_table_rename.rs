@@ -9,8 +9,10 @@ use cassie_ddl::lifecycle::relation_reference_text::{
     apply_relation_replacements, possible_table_reference, RelationRewriteNames,
 };
 
-use super::super::materialized_projection::query::{names_a_cte, projection_binding_context};
-use super::super::view_dependents::{definition_relation, definition_relations, parsed_select};
+use super::super::materialized_projection::query::names_a_cte;
+use super::super::view_dependents::{
+    definition_context, definition_relations, parsed_select, DefinitionNames,
+};
 
 struct Dependents {
     views: Vec<crate::catalog::ViewMeta>,
@@ -247,13 +249,7 @@ fn view_binding_context(
     view: &crate::catalog::ViewMeta,
     relations: &[String],
 ) -> cassie_binder::BindingContext {
-    if !relations.is_empty() {
-        // As a refresh of the materialized view binds its stored query.
-        let mut context = projection_binding_context(cassie, None, Some(&view.name))
-            .with_definition_relations(relations);
-        context
-            .search_path
-            .clone_from(&view.function_dependency_search_path);
+    if let Some(context) = definition_context(cassie, view, relations) {
         return context;
     }
     let raw_catalog_names =
@@ -343,10 +339,9 @@ fn prepare_column_view_renames(
             return Err(unsafe_dependent_view_error(&view.name, "column"));
         };
         let mut qualifiers = std::collections::BTreeSet::new();
-        let relations = definition_relations(cassie, &view.name);
         let reads = DefinitionTarget {
             cassie,
-            relations: &relations,
+            names: DefinitionNames::new(cassie, &view),
             target: &target,
         };
         reads.collect_qualifiers(&select.source, &mut qualifiers);
@@ -363,6 +358,12 @@ fn prepare_column_view_renames(
             {
                 reads.collect_qualifiers(&inner.source, &mut qualifiers);
             }
+        }
+        // `t.a` may then mean the column of either table.
+        if reads.names.reads_namesake_of(&target)
+            && qualifiers.contains(&crate::catalog::local_name(&target).to_ascii_lowercase())
+        {
+            return Err(unsafe_dependent_view_error(&view.name, "column"));
         }
         let references = crate::sql::binder::select_referenced_relations(&select);
         let unqualified_safe = references.iter().all(|written| {
@@ -427,13 +428,13 @@ fn prepare_column_view_renames(
 /// The table whose column is renamed, as the stored query of a view reads it.
 struct DefinitionTarget<'a> {
     cassie: &'a Cassie,
-    relations: &'a [String],
+    names: DefinitionNames<'a>,
     target: &'a str,
 }
 
 impl DefinitionTarget<'_> {
     fn collection(&self, written: &str) -> Option<crate::catalog::CollectionMeta> {
-        let name = definition_relation(self.cassie, self.relations, written)?;
+        let name = self.names.relation(written)?;
         self.cassie.catalog.get_collection(&name)
     }
 

@@ -373,3 +373,60 @@ fn should_keep_the_meaning_of_a_stored_query_when_its_table_changes() {
     // Assert
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Refs #2778.
+#[test]
+fn should_tell_two_sources_of_the_same_name_apart_when_a_column_changes() {
+    // Arrange
+    let queries = [
+        "SELECT t.a FROM a0.t y, t WHERE t.id = y.id",
+        "SELECT t.a FROM t, a0.t y WHERE t.id = y.id",
+        "SELECT t.a FROM a0.t y JOIN t ON t.id = y.id",
+        "SELECT t.a FROM t WHERE EXISTS (SELECT 1 FROM a0.t WHERE t.a = 50)",
+        "SELECT t.a FROM t WHERE 50 = (SELECT t.a FROM a0.t)",
+        "SELECT y.a - 49 AS a FROM a0.t y, t WHERE t.id = y.id",
+    ];
+    let changes = [
+        "ALTER TABLE a0.t RENAME COLUMN a TO c",
+        "ALTER TABLE public.t RENAME COLUMN a TO c",
+        "ALTER TABLE a0.t DROP COLUMN a",
+        "ALTER TABLE public.t DROP COLUMN a",
+    ];
+    let mut wrong = Vec::new();
+
+    // Act
+    for (query, change) in queries
+        .iter()
+        .flat_map(|query| changes.map(|change| (query, change)))
+    {
+        // The other table has a column `c`, which a wrong rewrite would read.
+        let [public, other] = if change.contains("a0.t") {
+            [", c INT DEFAULT 71", ""]
+        } else {
+            ["", ", c INT DEFAULT 71"]
+        };
+        let mut database = Database::with(&[
+            "CREATE SCHEMA a0",
+            &format!("CREATE TABLE public.t (id INT PRIMARY KEY, a INT{public})"),
+            &format!("CREATE TABLE a0.t (id INT PRIMARY KEY, a INT{other})"),
+            "INSERT INTO public.t (id, a) VALUES (1, 1)",
+            "INSERT INTO a0.t (id, a) VALUES (1, 50)",
+            &format!("CREATE MATERIALIZED VIEW m AS {query}"),
+        ]);
+        let mut differences = String::new();
+        let refused = database.differences(&[sql(change).succeeds()]);
+        if !refused.is_empty() && !refused.contains("2BP01") {
+            differences += &refused;
+        }
+        differences += &database.differences(&[
+            sql("REFRESH MATERIALIZED VIEW m").succeeds(),
+            sql("SELECT a FROM m").returns(&["1"]),
+        ]);
+        if !differences.is_empty() {
+            wrong.push(format!("{query} | {change}: {differences}"));
+        }
+    }
+
+    // Assert
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

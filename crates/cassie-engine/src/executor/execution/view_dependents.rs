@@ -62,19 +62,65 @@ pub(super) fn definition_relations(cassie: &Cassie, view: &str) -> Vec<String> {
         .map_or_else(Vec::new, |definition| definition.source_collections)
 }
 
-/// The stored name of the relation that `written` denotes in a definition that
-/// was created with `relations`. A newer relation of that name in another
-/// schema does not count.
-pub(super) fn definition_relation(
+/// The names of a stored query of a view, as a refresh resolves them.
+pub(super) struct DefinitionNames<'a> {
+    cassie: &'a Cassie,
+    relations: Vec<String>,
+    context: Option<cassie_binder::BindingContext>,
+}
+
+impl<'a> DefinitionNames<'a> {
+    pub(super) fn new(cassie: &'a Cassie, view: &ViewMeta) -> Self {
+        let relations = definition_relations(cassie, &view.name);
+        let context = definition_context(cassie, view, &relations);
+        Self {
+            cassie,
+            relations,
+            context,
+        }
+    }
+
+    /// The stored name of the relation that `written` denotes.
+    pub(super) fn relation(&self, written: &str) -> Option<String> {
+        self.context
+            .as_ref()
+            .and_then(|context| {
+                crate::sql::binder::resolve_relation_name(written, &self.cassie.catalog, context)
+                    .ok()
+            })
+            .and_then(|resolved| canonical_relation(self.cassie, &resolved))
+            .or_else(|| canonical_relation(self.cassie, written))
+    }
+
+    /// Whether the query reads another relation with the local name of `target`.
+    pub(super) fn reads_namesake_of(&self, target: &str) -> bool {
+        let local = crate::catalog::local_name(target);
+        self.relations
+            .iter()
+            .any(|relation| relation != target && crate::catalog::local_name(relation) == local)
+    }
+}
+
+/// The context that a refresh binds the stored query of `view` in, when it was
+/// created with `relations`.
+pub(super) fn definition_context(
     cassie: &Cassie,
+    view: &ViewMeta,
     relations: &[String],
-    written: &str,
-) -> Option<String> {
-    relations
-        .iter()
-        .find(|relation| crate::catalog::local_name(relation) == written)
-        .cloned()
-        .or_else(|| canonical_relation(cassie, written))
+) -> Option<cassie_binder::BindingContext> {
+    if relations.is_empty() {
+        return None;
+    }
+    let mut context = super::materialized_projection::query::projection_binding_context(
+        cassie,
+        None,
+        Some(&view.name),
+    )
+    .with_definition_relations(relations);
+    context
+        .search_path
+        .clone_from(&view.function_dependency_search_path);
+    Some(context)
 }
 
 /// Views whose definition reads `relation` directly.
@@ -279,7 +325,7 @@ fn uses_column(cassie: &Cassie, target: &str, column: &str, view: &ViewMeta) -> 
             target,
             column,
             view,
-            relations: definition_relations(cassie, &view.name),
+            names: DefinitionNames::new(cassie, view),
             scopes: Vec::new(),
             depth: 0,
             ctes: Vec::new(),
@@ -300,7 +346,7 @@ struct Walker<'a> {
     target: &'a str,
     column: &'a str,
     view: &'a ViewMeta,
-    relations: Vec<String>,
+    names: DefinitionNames<'a>,
     scopes: Vec<Vec<Source>>,
     /// Nesting depth below the view's own select (zero at the top level).
     depth: usize,
@@ -434,9 +480,7 @@ impl Walker<'_> {
                     .is_some_and(|name| self.ctes.iter().any(|cte| cte == name));
                 out.push(Source {
                     names: vec![local, fold(&written)],
-                    relation: (!is_cte)
-                        .then(|| definition_relation(self.cassie, &self.relations, &written))
-                        .flatten(),
+                    relation: (!is_cte).then(|| self.names.relation(&written)).flatten(),
                 });
             }
             QuerySource::Aliased { source, alias, .. } => {

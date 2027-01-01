@@ -359,10 +359,7 @@ fn prepare_column_view_renames(
                 reads.collect_qualifiers(&inner.source, &mut qualifiers);
             }
         }
-        // `t.a` may then mean the column of either table.
-        if reads.names.reads_namesake_of(&target)
-            && qualifiers.contains(&crate::catalog::local_name(&target).to_ascii_lowercase())
-        {
+        if reads.shares_a_qualifier(&qualifiers) {
             return Err(unsafe_dependent_view_error(&view.name, "column"));
         }
         let references = crate::sql::binder::select_referenced_relations(&select);
@@ -433,6 +430,12 @@ struct DefinitionTarget<'a> {
 }
 
 impl DefinitionTarget<'_> {
+    /// Whether `t.a` may mean the column of the table or of one with its name.
+    fn shares_a_qualifier(&self, qualifiers: &std::collections::BTreeSet<String>) -> bool {
+        self.names.reads_namesake_of(self.target)
+            && qualifiers.contains(&crate::catalog::local_name(self.target).to_ascii_lowercase())
+    }
+
     fn collection(&self, written: &str) -> Option<crate::catalog::CollectionMeta> {
         let name = self.names.relation(written)?;
         self.cassie.catalog.get_collection(&name)

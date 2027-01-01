@@ -260,6 +260,32 @@ fn should_publish_exact_copy_statistics_only_to_the_live_catalog() {
     );
 }
 
+/// Refs #2774.
+#[test]
+fn should_commit_a_view_refresh_after_copy_statistics_were_published() {
+    // Arrange
+    let (cassie, session, table) = fixture();
+    cassie.copy_statistics.shutdown();
+    sql(
+        &cassie,
+        &session,
+        "CREATE MATERIALIZED VIEW copied AS SELECT count(*) AS n FROM copy_stats",
+    );
+    copy(&cassie, &session, b"1,1\n2,1\n");
+    sql(&cassie, &session, "BEGIN");
+    sql(&cassie, &session, "REFRESH MATERIALIZED VIEW copied");
+    let (source, job) = source(&cassie, &table);
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let published = source.refresh(&job, &controls, || {}).expect("statistics");
+
+    // Act
+    let commit = cassie.execute_sql(&session, "COMMIT", vec![]);
+
+    // Assert
+    assert!(matches!(published, Outcome::Complete));
+    assert!(commit.is_ok(), "{commit:?}");
+}
+
 /// Refs #2701.
 #[test]
 fn should_discard_copy_statistics_given_a_replacement_table() {

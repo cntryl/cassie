@@ -307,6 +307,8 @@ mod rebuild_swap_restart;
 mod referencing_row_lookup;
 #[path = "sql_mutations/constraints/foreign_keys/referential_row_claims.rs"]
 mod referential_row_claims;
+#[path = "sql_mutations/transactions/refresh_beside_writes.rs"]
+mod refresh_beside_writes;
 #[path = "sql_mutations/ddl/rename_column_follows.rs"]
 mod rename_column_follows;
 #[path = "sql_mutations/ddl/renamed_sequence_inserts.rs"]

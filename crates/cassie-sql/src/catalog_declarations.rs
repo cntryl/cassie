@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use cassie_core::catalog::projection::{
     MaterializedProjectionState, ProjectionFreshness, ProjectionHashMeta,
     ProjectionIntegrityReportMeta, ProjectionKind, ProjectionRebuildState,
-    ProjectionRebuildVerificationMeta, ProjectionSwapMeta, ProjectionVersionMeta,
-    ProjectionVersionState,
+    ProjectionRebuildVerificationMeta, ProjectionSwapMeta, ProjectionVerificationState,
+    ProjectionVersionMeta, ProjectionVersionState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -478,6 +478,31 @@ pub struct ProjectionMeta {
 }
 
 impl ProjectionMeta {
+    /// Whether this is the record of a materialized view, which holds its
+    /// query as of the last refresh.
+    #[must_use]
+    pub fn is_sql_materialized_view(&self) -> bool {
+        self.materialized.as_ref().is_some_and(|materialized| {
+            materialized
+                .options
+                .get(SQL_MATERIALIZED_VIEW_OPTION)
+                .is_some_and(|value| value == "true")
+        })
+    }
+
+    /// Records `writes` committed source writes that the stored rows lack.
+    pub fn mark_stale(&mut self, writes: u64) {
+        if let Some(materialized) = self.materialized.as_mut() {
+            materialized.state = MaterializedProjectionState::Stale;
+        }
+        self.freshness = ProjectionFreshness::Stale;
+        self.hashes.rows.state = ProjectionVerificationState::Stale;
+        self.hashes.ranges.state = ProjectionVerificationState::Stale;
+        self.hashes.root.state = ProjectionVerificationState::Stale;
+        self.verification.state = ProjectionVerificationState::Pending;
+        self.lag = self.lag.saturating_add(writes);
+    }
+
     pub fn new(collection: impl Into<String>, schema_version: u32) -> Self {
         let collection = collection.into();
         Self {

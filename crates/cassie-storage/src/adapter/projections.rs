@@ -1,4 +1,3 @@
-use cassie_core::catalog::MaterializedProjectionState;
 use cassie_sql::catalog_declarations::MaterializedProjectionMeta;
 
 use super::transactions::{ExpectedStorageValue, StorageMutation};
@@ -419,8 +418,6 @@ impl Midge {
         projection: &str,
         source: &str,
     ) -> Result<Option<(ProjectionMeta, ProjectionMeta)>, CassieError> {
-        use crate::catalog::{ProjectionFreshness, ProjectionVerificationState};
-
         let collection = self.canonical_collection_name(projection);
         // The same-key write conflicts with an active-version publication
         // committed after this transaction began.
@@ -434,21 +431,15 @@ impl Midge {
             )));
         }
         let mut updated = previous.clone();
-        let Some(materialized) = updated.materialized.as_mut() else {
+        let Some(materialized) = updated.materialized.as_ref() else {
             return Ok(None);
         };
         let source = self.canonical_collection_name(source);
         if !self.materialized_projection_uses_source(materialized, &source) {
             return Ok(None);
         }
-        materialized.state = MaterializedProjectionState::Stale;
+        updated.mark_stale(1);
         self.require_projection_definition(&updated)?;
-        updated.freshness = ProjectionFreshness::Stale;
-        updated.hashes.rows.state = ProjectionVerificationState::Stale;
-        updated.hashes.ranges.state = ProjectionVerificationState::Stale;
-        updated.hashes.root.state = ProjectionVerificationState::Stale;
-        updated.verification.state = ProjectionVerificationState::Pending;
-        updated.lag = updated.lag.saturating_add(1);
         Self::save_projection_metadata_to_tx(&mut tx, &updated)?;
         check_projection_metadata_persistence_failure_point()?;
         tx.commit(self.write_options_buffered())

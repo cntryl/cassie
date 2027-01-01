@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cassie_core::catalog::scope::DatabaseMeta;
 use cassie_core::request::accounted::json::JSON_MAP_ENTRY_BYTES;
+use cassie_sql::catalog_declarations::ProjectionMeta;
 use cassie_sql::declarations::FieldConstraint;
 
 use super::rebase::{publication_guards, visit_changed};
@@ -45,7 +46,7 @@ where
         memory: controls.reserve(0)?,
     };
     Ok(
-        base.collect_row_writes(&live, owner, controls, &mut written)?
+        base.collect_row_writes(&live, &staged, owner, controls, &mut written)?
             && base.keeps_records_of(&staged, owner, &written.names, controls)?
             && base.keeps_types_and_projections(&staged, owner, controls)?
             && base.keeps_references_of(&staged, owner, &written.names, controls)?
@@ -75,6 +76,7 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
     fn collect_row_writes<C>(
         &self,
         live: &Self,
+        staged: &Self,
         owner: &DatabaseMeta,
         controls: &C,
         written: &mut WrittenTables<C>,
@@ -128,10 +130,38 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             ExactMetadataEq::exact_eq,
             controls,
             |key, _| {
+                if self.is_refresh_beside_stale_marks(live, staged, key, controls)? {
+                    return Ok(true);
+                }
                 written.insert(key)?;
                 self.projection_maintenance(live, key, controls)
             },
         )?)
+    }
+
+    /// Whether the pending change refreshes a materialized view whose live
+    /// record moved only because its sources were written. The commit carries
+    /// the stale marks over to the refreshed record.
+    fn is_refresh_beside_stale_marks<C>(
+        &self,
+        live: &Self,
+        staged: &Self,
+        key: &str,
+        controls: &C,
+    ) -> Result<bool, C::Error>
+    where
+        C: SnapshotControls<ExpressionAttachment = A>,
+    {
+        let (Some(before), Some(after)) = (self.projections.get(key), live.projections.get(key))
+        else {
+            return Ok(false);
+        };
+        if !before.is_sql_materialized_view() || !is_view(staged.projections.get(key)) {
+            return Ok(false);
+        }
+        let mut marked = before.clone();
+        marked.mark_stale(after.lag.saturating_sub(before.lag));
+        marked.exact_eq(after, controls)
     }
 
     /// Whether the pending change leaves every record of the written tables.
@@ -235,10 +265,11 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             ExactMetadataEq::exact_eq,
             controls,
             |key, _| {
-                Ok(staged
-                    .projections
-                    .get(key)
-                    .is_none_or(|projection| projection.materialized.is_none()))
+                let after = staged.projections.get(key);
+                Ok(
+                    after.is_none_or(|projection| projection.materialized.is_none())
+                        || is_view(self.projections.get(key)) && is_view(after),
+                )
             },
         )
     }
@@ -325,6 +356,12 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
         }
         Ok(true)
     }
+}
+
+/// Whether the record is that of a materialized view, which holds its query as
+/// of the last refresh and so needs no row written since.
+fn is_view(projection: Option<&ProjectionMeta>) -> bool {
+    projection.is_some_and(ProjectionMeta::is_sql_materialized_view)
 }
 
 fn same_entry<V, C>(

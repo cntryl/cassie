@@ -81,6 +81,13 @@ impl Cassie {
                     )
                 })
                 .transpose()?;
+            for view in self.midge.carry_stale_marks_to_refreshed_views(
+                database,
+                storage_overlay,
+                &controls.storage_request(),
+            )? {
+                staged.register_projection_metadata(view);
+            }
             self.refresh_ddl_sequence_cursors(staged, storage_overlay, controls)?;
             let removed_grants = if guarded_table {
                 Vec::new()

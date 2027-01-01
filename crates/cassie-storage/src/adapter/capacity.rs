@@ -447,6 +447,36 @@ mod tests {
         assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
     }
 
+    /// Refs #2760.
+    #[test]
+    fn should_stop_inside_a_capacity_scan_when_the_request_is_canceled() {
+        use crate::adapter::request_test_support::TestRequest;
+
+        // Arrange
+        let request = std::sync::Arc::new(TestRequest::default());
+        let canceling = std::sync::Arc::clone(&request);
+        let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = std::sync::Arc::clone(&read);
+        let rows = (0..10).map(move |_| {
+            if counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                canceling.cancel();
+            }
+            Ok((Bytes::from_static(b"k"), Bytes::from_static(b"v")))
+        });
+        let prefixes = key_encoding::capacity_key_prefixes();
+
+        // Act
+        CapacityReport::empty().record_family_scan(
+            &CapacityFamily::Database("canceled"),
+            Ok(ScanIterator::from_iter(rows, Direction::Forward)),
+            &prefixes,
+            Some(&request.context()),
+        );
+
+        // Assert
+        assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
     #[test]
     fn should_count_each_physical_family_once_in_capacity_totals() {
         // Arrange

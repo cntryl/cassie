@@ -26,7 +26,7 @@ caps do not replace capacity planning, tenant movement, or workload-specific ben
 | Source | Use |
 | --- | --- |
 | `GET /metrics` or `Cassie::metrics()` | Runtime, query, storage-family operation counts, cache occupancy, fallback counters, projection work, retention, rollup, time-series, search, vector, hybrid, pgwire, REST signals, and file bytes per family and database. |
-| `GET /metrics/capacity` | Exact entries and logical key/value bytes by family, database and category. It reads all stored data and stops at the query timeout. |
+| `GET /metrics/capacity` | Exact entries and logical key/value bytes by family, database and category. It reads all stored data and stops at the query timeout, or after 30 seconds at the latest. |
 | `EXPLAIN` and `EXPLAIN ANALYZE` | Access path, fallback reason, storage mode, selected index, rollup rewrite, time-series bucket diagnostics, projection freshness, and candidate strategy. |
 | `pg_catalog.pg_operational_assignments` | Local tenant, partition, node, and projection assignment metadata for external routers. |
 | `pg_catalog.pg_projection_operations` | Projection version, freshness, checkpoint, lag, rebuild, verification, and last-error state. |

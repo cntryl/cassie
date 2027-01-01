@@ -204,7 +204,7 @@ export const api = defineApi({
     .returns(json(s.object({  }, { additionalProperties: true }) as import("@askrjs/schema").Schema<{
 
 }>))
-    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "500": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) }),
+    .errors({ "401": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "403": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "408": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "500": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "503": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>), "504": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) }),
   getTargetz: get("/targetz")
     .returns(json(s.raw<Health>({}, value => validateHealth.safeParse(value)) as import("@askrjs/schema").Schema<Health>))
     .errors({ "500": json(s.raw<Error>({}, value => validateError.safeParse(value)) as import("@askrjs/schema").Schema<Error>) }),

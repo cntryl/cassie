@@ -179,6 +179,8 @@ mod tests {
         midge
             .raw_put(StorageFamily::Data, b"key", b"value")
             .expect("write a row");
+        let family = midge.database_family("postgres").expect("database family");
+        midge.engine.flush_cf(&family).expect("flush");
 
         // Act
         let report = midge.file_size_report();

@@ -83,10 +83,10 @@ impl Cassie {
             vector.extend(maintenance.clone());
         }
         let memory = self.memory_metrics();
-        // The file list has no timeout of its own, so a storage engine that did
-        // not answer in time above is not asked again.
+        // The file list has no short timeout, so a storage engine that did not
+        // answer above is not asked again.
         let capacity = if memory["storage"].is_null() {
-            FileSizeReport::unavailable("the storage engine did not answer in time")
+            FileSizeReport::unavailable("the storage engine did not answer")
         } else {
             self.midge.file_size_report()
         };

@@ -409,8 +409,9 @@ and reports 0. `supported` is `false`, with the reason in `errors`, when the siz
 `GET /metrics/capacity` reports advisory logical key/value bytes in stable `families` and
 `categories` objects, with `supported`, `entries`, `key_bytes`, `value_bytes` and `total_bytes`. It
 needs the same administrator login as `/metrics`. It reads every key and value, so its cost grows
-with the data. It stops at `CASSIE_QUERY_TIMEOUT_MS` or when the client disconnects, and uses a REST
-worker. Before this route existed, `metrics.capacity` held this report.
+with the data. It uses a REST worker, and stops at `CASSIE_QUERY_TIMEOUT_MS`, when the client
+disconnects, and after the 30 seconds of any REST request at the latest. A store that takes longer
+to read has no exact report over REST; use the file sizes, or `pg_database_size` over pgwire. Before this route existed, `metrics.capacity` held this report.
 
 None of these values are a compaction state, admission control, or cross-node capacity.
 

@@ -509,7 +509,13 @@ export type GetCapacityReportError_401 = Error;
 
 export type GetCapacityReportError_403 = Error;
 
+export type GetCapacityReportError_408 = Error;
+
 export type GetCapacityReportError_500 = Error;
+
+export type GetCapacityReportError_503 = Error;
+
+export type GetCapacityReportError_504 = Error;
 
 export type GetTargetzResponse200 = Health;
 

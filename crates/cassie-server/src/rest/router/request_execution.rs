@@ -562,6 +562,18 @@ impl RestRequestExecution {
     }
 }
 
+/// Runs a read of server state on a blocking thread. Shutdown waits for it with
+/// the connection that asked.
+pub(super) fn spawn_observation<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> task::JoinHandle<T> {
+    let connection_work = connections::current_work();
+    task::spawn_blocking(move || {
+        let _connection_work = connection_work;
+        read()
+    })
+}
+
 struct CancelOnDrop(Option<QueryCancellationHandle>);
 
 impl Drop for CancelOnDrop {

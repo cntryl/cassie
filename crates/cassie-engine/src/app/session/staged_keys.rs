@@ -9,10 +9,10 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
+use cassie_runtime::controls::QueryMemoryReservation;
 
-use super::collection_changes::{sum, StagedRow};
+use super::collection_changes::{StagedRow, sum};
 use super::shared_list::SharedList;
 use crate::app::unique_rules::{KeyDefinition, UniqueKey};
 
@@ -279,5 +279,74 @@ impl KeyedRow {
     /// The most that ordering this row can add: its key, and a split chunk.
     fn reserved_bytes(&self) -> usize {
         self.key_bytes() + SharedList::<Self>::CHUNK_BYTES
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use cassie_runtime::controls::QueryExecutionControls;
+    use serde_json::{Map, Value, json};
+
+    use super::*;
+    use crate::app::{CollectionChanges, TransactionRowChange};
+    use crate::config::CassieRuntimeLimits;
+    use crate::types::DataType;
+
+    #[test]
+    fn should_reserve_payload_decode_before_deriving_staged_keys() {
+        // Arrange
+        const BUDGET: usize = 8 * 1024 * 1024;
+        const REMAINING: usize = 256 * 1024;
+
+        let controls = QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: BUDGET,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        );
+        let definition = KeyDefinition::of_column("id", DataType::Int);
+        let mut changes = CollectionChanges::default();
+        for id in 0..17 {
+            changes
+                .insert(
+                    format!("row-{id}"),
+                    TransactionRowChange::upsert(&json!({"id": id})).expect("pack small row"),
+                    Some(&controls),
+                )
+                .expect("stage small row");
+        }
+        let _ordered = changes
+            .in_key_order(&definition)
+            .expect("establish unique-key directory");
+        let used = controls.current_query_memory_bytes();
+        let _filler = controls
+            .reserve_query_memory(BUDGET - used - REMAINING)
+            .expect("leave room for row staging but not payload decode");
+
+        let mut fields = Map::new();
+        fields.insert("id".to_owned(), json!(99));
+        for field in 0..10_000 {
+            fields.insert(format!("field-{field}"), json!(field));
+        }
+        let payload = Value::Object(fields);
+        let change = TransactionRowChange::upsert(&payload).expect("pack large row");
+        let TransactionRowChange::Upsert(document) = &change else {
+            panic!("upsert payload");
+        };
+        assert!(document.unpacking_bytes() > REMAINING);
+        assert!(document.heap_bytes() < REMAINING * 3 / 4);
+
+        // Act
+        let result = changes.insert("row-large".to_owned(), change, Some(&controls));
+
+        // Assert
+        let error = result.expect_err("key derivation decode must be admitted first");
+        assert!(
+            error.to_string().contains("query memory budget exceeded"),
+            "{error}"
+        );
     }
 }

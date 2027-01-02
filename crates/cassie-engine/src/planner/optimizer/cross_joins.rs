@@ -1,8 +1,8 @@
 //! Evaluate equijoin filters while joining comma-separated relations.
 use crate::planner::lateral_filter::{collect_qualifiers, conjuncts};
 use crate::planner::logical::LogicalPlan;
-use crate::sql::ast::{BinaryOp, Expr, JoinKind, QuerySource, SelectItem};
 use crate::sql::ColumnIdentifierPath;
+use crate::sql::ast::{BinaryOp, Expr, JoinKind, QuerySource, SelectItem};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -29,12 +29,14 @@ pub(super) fn bind_equalities(plan: &mut LogicalPlan, has_column: HasColumn<'_>)
     let Some(filter) = &plan.filter else { return };
     let mut terms = Vec::new();
     conjuncts(filter, &mut terms);
+    let mut relations = Vec::new();
+    collect_stored_relations(&plan.source, &mut relations);
     let shared = terms
         .iter()
-        .flat_map(|term| shared_conjuncts(term))
+        .flat_map(|term| shared_conjuncts(term, &relations, has_column))
         .collect::<Vec<_>>();
     terms.extend(shared);
-    let qualified = column_equalities(&plan.source, &terms, has_column);
+    let qualified = column_equalities(&relations, &terms, has_column);
     if qualified.is_empty() {
         return;
     }
@@ -53,7 +55,11 @@ pub(super) fn bind_equalities(plan: &mut LogicalPlan, has_column: HasColumn<'_>)
 
 /// The conditions that every branch of an `OR` repeats, which hold for each row
 /// that passes it.
-fn shared_conjuncts(term: &Expr) -> Vec<&Expr> {
+fn shared_conjuncts<'a>(
+    term: &'a Expr,
+    relations: &[(String, String)],
+    has_column: HasColumn<'_>,
+) -> Vec<&'a Expr> {
     let Expr::Binary {
         left,
         op: BinaryOp::Or,
@@ -65,14 +71,26 @@ fn shared_conjuncts(term: &Expr) -> Vec<&Expr> {
     let of_branch = |branch| {
         let mut terms = Vec::new();
         conjuncts(branch, &mut terms);
-        let nested = terms.iter().flat_map(|term| shared_conjuncts(term));
+        let nested = terms
+            .iter()
+            .flat_map(|term| shared_conjuncts(term, relations, has_column));
         let nested = nested.collect::<Vec<_>>();
         terms.extend(nested);
         terms
     };
     let others = of_branch(right);
     let mut shared = of_branch(left);
-    shared.retain(|term| others.iter().any(|other| other.structurally_eq(term)));
+    shared.retain(|term| {
+        others.iter().any(|other| {
+            match (
+                canonical_equality(term, relations, has_column),
+                canonical_equality(other, relations, has_column),
+            ) {
+                (Some(left), Some(right)) => left == right,
+                _ => term.structurally_eq(other),
+            }
+        })
+    });
     shared
 }
 
@@ -92,27 +110,10 @@ pub(super) fn has_cross_join(source: &QuerySource) -> bool {
 
 /// The equalities of two columns among `terms`, with the relation of each column.
 fn column_equalities(
-    source: &QuerySource,
+    relations: &[(String, String)],
     terms: &[&Expr],
     has_column: HasColumn<'_>,
 ) -> Vec<Expr> {
-    let mut relations = Vec::new();
-    collect_stored_relations(source, &mut relations);
-    let qualified = |name: &str| {
-        let path = ColumnIdentifierPath::parse(name).ok()?;
-        if path.is_qualified() {
-            return Some(name.to_owned());
-        }
-        // The binder has refused a name that several relations have.
-        let mut owners = relations
-            .iter()
-            .filter(|(stored, _)| has_column(stored, name));
-        let (_, qualifier) = owners.next()?;
-        owners
-            .next()
-            .is_none()
-            .then(|| format!("{qualifier}.{name}"))
-    };
     terms
         .iter()
         .filter_map(|term| {
@@ -128,12 +129,68 @@ fn column_equalities(
                 return None;
             };
             Some(Expr::Binary {
-                left: Box::new(Expr::Column(qualified(left)?)),
+                left: Box::new(Expr::Column(qualified_column(left, relations, has_column)?)),
                 op: BinaryOp::Eq,
-                right: Box::new(Expr::Column(qualified(right)?)),
+                right: Box::new(Expr::Column(qualified_column(
+                    right, relations, has_column,
+                )?)),
             })
         })
         .collect()
+}
+
+/// The canonical names of the two columns in an equality, independent of the
+/// written qualifier form and operand order.
+fn canonical_equality(
+    term: &Expr,
+    relations: &[(String, String)],
+    has_column: HasColumn<'_>,
+) -> Option<(String, String)> {
+    let Expr::Binary {
+        left,
+        op: BinaryOp::Eq,
+        right,
+    } = term
+    else {
+        return None;
+    };
+    let (Expr::Column(left), Expr::Column(right)) = (&**left, &**right) else {
+        return None;
+    };
+    let canonical = |name: &str| {
+        let qualified = qualified_column(name, relations, has_column)?;
+        ColumnIdentifierPath::parse(&qualified)
+            .ok()
+            .map(|path| path.namespace_key())
+    };
+    let left = canonical(left)?;
+    let right = canonical(right)?;
+    Some(if left <= right {
+        (left, right)
+    } else {
+        (right, left)
+    })
+}
+
+/// Qualify an unqualified column when the catalog identifies one owner.
+fn qualified_column(
+    name: &str,
+    relations: &[(String, String)],
+    has_column: HasColumn<'_>,
+) -> Option<String> {
+    let path = ColumnIdentifierPath::parse(name).ok()?;
+    if path.is_qualified() {
+        return Some(name.to_owned());
+    }
+    // The binder has refused a name that several relations have.
+    let mut owners = relations
+        .iter()
+        .filter(|(stored, _)| has_column(stored, name));
+    let (_, qualifier) = owners.next()?;
+    owners
+        .next()
+        .is_none()
+        .then(|| format!("{qualifier}.{name}"))
 }
 
 /// The names of the stored relations of `source` and what qualifies their columns.

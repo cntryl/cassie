@@ -2,25 +2,27 @@
 //! mutation (including `MERGE ... THEN UPDATE`) applies.
 
 use super::dml_joined::{
-    combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
-    payload_row, row_image_entries, source_rows, ExecutionScope, JoinedTarget, PairCondition,
-    SourceRows,
+    ExecutionScope, JoinedTarget, PairCondition, SourceRows, combined_row, current_target_rows,
+    joined_returning_schema, match_rows, pair_matches, payload_row, row_image_entries, source_rows,
 };
 use super::dml_missing_row::{check_skipped_row, claim_row};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::dml_target_rows::matching_target_rows;
 use super::dml_update::{
-    stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
+    AdmittedUpdateRows, AssignmentTarget, stored_assignments, updated_payload_from_row,
 };
 use super::{
-    check_timeout, dml_referential_actions, row_id_from_batch_row, update_assignment_to_json,
     BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
-    HashMap, QueryError, ReturningRows, Value,
+    HashMap, QueryError, ReturningRows, Value, check_timeout, dml_referential_actions,
+    row_id_from_batch_row, update_assignment_to_json,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
-use crate::sql::ast::{DeleteStatement, SelectItem, UpdateStatement};
-use cassie_runtime::controls::QueryExecutionControls;
+use crate::sql::ColumnIdentifierPath;
+use crate::sql::ast::{
+    BinaryOp, DeleteStatement, MutationSourceField, SelectItem, UpdateStatement,
+};
 use cassie_runtime::QueryResult;
+use cassie_runtime::controls::QueryExecutionControls;
 
 type PreparedJoinedAssignments = (
     Vec<(String, Expr)>,
@@ -208,14 +210,84 @@ fn first_matches(matches: &[Vec<usize>], target_count: usize) -> Vec<Option<usiz
     chosen
 }
 
-pub(super) fn joined_source(
+/// Runs a mutation source after applying source-only equality conjuncts from
+/// its WHERE clause, so comma-separated sources can connect before expansion.
+pub(super) fn joined_source_with_equalities(
     scope: &ExecutionScope<'_>,
     source: Option<&crate::sql::ast::MutationSource>,
+    condition: Option<&Expr>,
 ) -> Result<SourceRows, QueryError> {
-    source.map_or_else(
-        || Ok(SourceRows::single_empty_row()),
-        |source| source_rows(scope, source),
-    )
+    let Some(source) = source else {
+        return Ok(SourceRows::single_empty_row());
+    };
+    let mut source = source.clone();
+    let filter = source_join_equalities(condition, &source.fields);
+    if let (Some(query), Some(filter)) = (source.query.as_deref_mut(), filter) {
+        query.filter = Some(match query.filter.take() {
+            Some(existing) => Expr::Binary {
+                left: Box::new(existing),
+                op: BinaryOp::And,
+                right: Box::new(filter),
+            },
+            None => filter,
+        });
+    }
+    source_rows(scope, &source)
+}
+
+/// Keeps only top-level equality conditions whose two columns belong to the
+/// mutation source. The original mutation filter still checks every candidate.
+fn source_join_equalities(
+    condition: Option<&Expr>,
+    fields: &[MutationSourceField],
+) -> Option<Expr> {
+    let condition = condition?;
+    let mut terms = Vec::new();
+    crate::planner::lateral_filter::conjuncts(condition, &mut terms);
+    terms
+        .into_iter()
+        .filter_map(|term| {
+            let Expr::Binary {
+                left,
+                op: BinaryOp::Eq,
+                right,
+            } = term
+            else {
+                return None;
+            };
+            let (Expr::Column(left), Expr::Column(right)) = (&**left, &**right) else {
+                return None;
+            };
+            Some(Expr::Binary {
+                left: Box::new(Expr::Column(source_column(left, fields)?)),
+                op: BinaryOp::Eq,
+                right: Box::new(Expr::Column(source_column(right, fields)?)),
+            })
+        })
+        .reduce(|left, right| Expr::Binary {
+            left: Box::new(left),
+            op: BinaryOp::And,
+            right: Box::new(right),
+        })
+}
+
+/// Resolves a mutation filter column to one source field, when unambiguous.
+fn source_column(name: &str, fields: &[MutationSourceField]) -> Option<String> {
+    let path = ColumnIdentifierPath::parse(name).ok()?;
+    let key = path.namespace_key();
+    let field = path.field_lookup_key();
+    let mut matches = fields.iter().filter(|candidate| {
+        let candidate_name = candidate.qualified_name();
+        ColumnIdentifierPath::parse(&candidate_name).is_ok_and(|candidate_path| {
+            if path.is_qualified() {
+                candidate_path.namespace_key() == key
+            } else {
+                candidate_path.field_lookup_key() == field
+            }
+        })
+    });
+    let candidate = matches.next()?;
+    matches.next().is_none().then(|| candidate.qualified_name())
 }
 
 /// Find the originating source and target pairs for UPDATE.
@@ -249,7 +321,8 @@ pub(super) fn initial_update_join(
         &schema,
         statement.from.as_ref(),
     );
-    let source = joined_source(&scope, statement.from.as_ref())?;
+    let source =
+        joined_source_with_equalities(&scope, statement.from.as_ref(), statement.filter.as_ref())?;
     let targets = matching_target_rows(&scope, &target, &source, statement.filter.as_ref())?;
     AdmittedJoin::select(&scope, &target, &targets, source, statement.filter.as_ref())
 }
@@ -307,7 +380,11 @@ pub(super) fn execute_joined_update(
         let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (&join.source, matches)
     } else {
-        fresh_source = joined_source(&scope, statement.from.as_ref())?;
+        fresh_source = joined_source_with_equalities(
+            &scope,
+            statement.from.as_ref(),
+            statement.filter.as_ref(),
+        )?;
         targets = if let Some(targets) = admitted_targets {
             targets
         } else {
@@ -532,7 +609,11 @@ pub(super) fn execute_joined_delete(
         let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (targets, &join.source, matches)
     } else {
-        captured_source = joined_source(&scope, statement.using.as_ref())?;
+        captured_source = joined_source_with_equalities(
+            &scope,
+            statement.using.as_ref(),
+            statement.filter.as_ref(),
+        )?;
         let filter = statement.filter.as_ref();
         let targets = matching_target_rows(&scope, &target, &captured_source, filter)?;
         let matches = match_rows(

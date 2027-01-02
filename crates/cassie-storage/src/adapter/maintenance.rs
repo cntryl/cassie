@@ -134,7 +134,7 @@ impl Midge {
         (has_column_index, commit): (bool, cntryl_midge::WriteOptions),
     ) -> Result<bool, CassieError> {
         let native_buffered =
-            tx.publishes_natively() && commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
+            tx.publishes_natively() && commit == cntryl_midge::WriteOptions::buffered();
         let column_debt = Self::maintenance_debt_key(collection, COLUMN_BATCH_ARTIFACT);
         let skip_column_debt = native_buffered
             && !has_column_index
@@ -352,7 +352,7 @@ impl Midge {
             super::commit_source::CommitSource::HashMaintenance,
         );
         let native_buffered = !self.has_staged_transactional_ddl_scope()
-            && self.write_options_buffered().policy() == cntryl_midge::DurabilityPolicy::Buffered;
+            && self.write_options_buffered() == cntryl_midge::WriteOptions::buffered();
         let replayable_relation = match origin {
             HashFinish::Immediate => None,
             HashFinish::Acknowledged(relation) => relation,

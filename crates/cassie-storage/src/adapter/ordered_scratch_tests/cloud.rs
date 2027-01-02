@@ -96,7 +96,7 @@ fn open_cloud(directory: &ScratchDirectory) -> Midge {
     let options = OpenOptions::cloud_simulated(&directory.0, "cassie-test", "scratch")
         // Reserve time for the test to sample the exact provider lease object.
         .lease_ttl(Duration::from_secs(3600))
-        .background_compaction(false)
+        .background_compaction_for_testing(false)
         .build()
         .expect("build explicit simulated-cloud options");
     let store =

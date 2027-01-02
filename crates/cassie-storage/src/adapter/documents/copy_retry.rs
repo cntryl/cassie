@@ -44,7 +44,8 @@ impl<'a, 'request> CopyRetry<'a, 'request> {
     pub(super) fn record_failure(&mut self, error: &CassieError) -> Result<(), CassieError> {
         self.definitive_stall = matches!(
             error,
-            CassieError::Native(cntryl_midge::MidgeError::WriteStall(_))
+            CassieError::Native(cntryl_midge::MidgeError::WriteStall(stall))
+                if stall.reason().can_clear()
         );
         if self.definitive_stall {
             self.check_interruption()?;

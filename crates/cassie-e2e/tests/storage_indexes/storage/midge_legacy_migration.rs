@@ -12,7 +12,7 @@ fn put_legacy_data_key(path: &str, key: &[u8]) {
     cassie.midge.ensure_families_ready().unwrap();
     let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
     tx.put(key.to_vec(), b"{}".to_vec(), None).unwrap();
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn should_ignore_legacy_doc_key_written_after_bootstrap() {
         None,
     )
     .unwrap();
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 
     // Act
     let scanned = cassie.midge.scan_documents(&collection).unwrap();

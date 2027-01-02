@@ -433,7 +433,7 @@ pub fn prepare_projection_repair(context: &BenchContext) {
         .expect("open scaling projection corruption transaction");
     tx.put(row_hash_key, row_hash_value, None)
         .expect("write corrupted scaling projection row hash");
-    tx.commit(cntryl_midge::WriteOptions::sync())
+    tx.commit(cntryl_midge::WriteOptions::strict())
         .expect("commit corrupted scaling projection row hash");
     let verification = context
         .cassie

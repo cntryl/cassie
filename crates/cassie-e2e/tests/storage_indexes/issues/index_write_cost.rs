@@ -50,7 +50,7 @@ fn mark_membership(fixture: &SqlFixture) -> Vec<u8> {
         .put(key.clone(), UNTOUCHED.to_vec(), None)
         .expect("mark the entry");
     transaction
-        .commit(WriteOptions::sync())
+        .commit(WriteOptions::strict())
         .expect("commit the mark");
     key
 }

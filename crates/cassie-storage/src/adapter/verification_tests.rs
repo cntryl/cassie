@@ -904,8 +904,8 @@ fn should_publish_live_hashes_with_buffered_rebuild_commits() {
 
     // Assert
     assert_eq!(root.row_count, 600);
-    assert!(observed.local_buffered_attempts > 0);
-    assert_eq!(observed.local_sync_attempts, 0);
+    assert!(observed.buffered_attempts > 0);
+    assert_eq!(observed.strict_attempts, 0);
     assert_eq!(
         midge
             .root_hash("projection_hash_rebuild_frontier")

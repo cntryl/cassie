@@ -64,7 +64,7 @@ impl DocumentWriteBatchOptions {
                 // A projector may send events again that change nothing.
                 !replay.new_event_ids.is_empty()
             });
-        writes_rows && self.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered
+        writes_rows && self.commit == cntryl_midge::WriteOptions::buffered()
     }
 
     /// True when the batch must commit even without row changes.

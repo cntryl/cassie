@@ -67,7 +67,10 @@ fn refused(ordered: bool, bytes: usize) -> MidgeError {
     };
     check.follow(ConflictPolicy::AbortOnWriteConflict);
     check.count(0, bytes);
-    check.refusal(MidgeError::ResourceLimit("too large".to_owned()))
+    check.refusal(MidgeError::ResourceLimit(cntryl_midge::ResourceLimit::new(
+        cntryl_midge::ResourceLimitReason::Memory,
+        "too large".to_owned(),
+    )))
 }
 
 #[test]
@@ -120,7 +123,10 @@ fn should_not_blame_a_conflict_for_a_refusal_without_a_check() {
     let check = check
         .skip_when_first(&mut transaction, Some(&publication.epochs))
         .expect("no expected values");
-    let error = check.refusal(MidgeError::ResourceLimit("disk budget".to_owned()));
+    let error = check.refusal(MidgeError::ResourceLimit(cntryl_midge::ResourceLimit::new(
+        cntryl_midge::ResourceLimitReason::Memory,
+        "disk budget".to_owned(),
+    )));
 
     // Assert
     assert!(matches!(error, MidgeError::ResourceLimit(_)), "{error}");

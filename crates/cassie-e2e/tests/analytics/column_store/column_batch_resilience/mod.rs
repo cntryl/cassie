@@ -184,7 +184,7 @@ fn write_raw_value(fixture: &AmountFixture, key: Vec<u8>, value: Vec<u8>) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("open data transaction");
     tx.put(key, value, None).expect("write raw value");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit metadata mutation");
 }
 

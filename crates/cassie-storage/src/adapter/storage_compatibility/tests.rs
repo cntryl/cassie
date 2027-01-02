@@ -124,8 +124,8 @@ fn should_fence_a_local_marker_through_the_natural_wal_frontier_once() {
     // Assert
     first.unwrap();
     second.unwrap();
-    assert_eq!(first_writes.local_buffered_attempts, 1);
-    assert_eq!(first_writes.local_sync_attempts, 0);
+    assert_eq!(first_writes.buffered_attempts, 1);
+    assert_eq!(first_writes.strict_attempts, 0);
     assert!(first_frontier.wal_local_durable_seq >= first_frontier.current_sequence);
     assert_eq!(second_writes.attempted, 0);
 }
@@ -370,7 +370,7 @@ fn should_reuse_a_previously_fenced_v2_marker() {
             .engine
             .begin_tx(schema, cntryl_midge::TransactionMode::ReadOnly)
             .expect("current sequence")
-            .commit_with_sequence(cntryl_midge::WriteOptions::buffered())
+            .commit(cntryl_midge::WriteOptions::buffered())
             .expect("read snapshot sequence")
     };
     let first = sequence();
@@ -392,7 +392,7 @@ fn should_use_wal_backed_buffered_options_for_compatibility_anchors() {
         (WritePolicy::Local, cntryl_midge::WriteOptions::buffered()),
         (
             WritePolicy::CloudBackground,
-            cntryl_midge::WriteOptions::cloud_async(),
+            cntryl_midge::WriteOptions::buffered(),
         ),
     ];
     // Act

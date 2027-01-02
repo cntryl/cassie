@@ -293,7 +293,7 @@ fn should_report_integrity_failure_for_corrupt_row_hash() {
         let (key, value) = row_hash.stored_entry().unwrap();
         let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
         tx.put(key, value, None).unwrap();
-        tx.commit(WriteOptions::sync()).unwrap();
+        tx.commit(WriteOptions::strict()).unwrap();
 
         // Act
         let result = cassie

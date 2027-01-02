@@ -2,6 +2,7 @@
 
 #[doc(hidden)]
 pub use cntryl_midge::{
-    ConflictPolicy, DurabilityPolicy, MidgeError, OrderedScratchCancellation, OrderedScratchLimits,
-    OrderedScratchReader, OrderedScratchWriter, Query, Transaction, TransactionMode, WriteOptions,
+    ConflictPolicy, MidgeError, OrderedScratchCancellation, OrderedScratchLimits,
+    OrderedScratchReader, OrderedScratchWriter, Query, ResourceLimit, ResourceLimitReason,
+    Transaction, TransactionMode, WriteOptions, WriteStall, WriteStallReason,
 };

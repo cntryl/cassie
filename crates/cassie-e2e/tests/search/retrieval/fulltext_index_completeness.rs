@@ -63,7 +63,7 @@ fn delete_data_key(cassie: &Cassie, key: Vec<u8>) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("data transaction");
     tx.delete(key).expect("delete data key");
-    tx.commit(WriteOptions::sync()).expect("commit deletion");
+    tx.commit(WriteOptions::strict()).expect("commit deletion");
 }
 
 fn replace_artifact(cassie: &Cassie, magic: [u8; 4], replacement: Vec<u8>) {
@@ -76,7 +76,7 @@ fn replace_artifact(cassie: &Cassie, magic: [u8; 4], replacement: Vec<u8>) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("data transaction");
     tx.put(key, replacement, None).expect("replace artifact");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit artifact replacement");
 }
 

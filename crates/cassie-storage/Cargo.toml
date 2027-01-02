@@ -6,7 +6,7 @@ publish.workspace = true
 
 [features]
 replay-benchmark-observation = []
-storage-test-hooks = []
+storage-test-hooks = ["cntryl-midge/internal-testing"]
 sqrzl-scratch-probe = ["dep:cntryl-midge-core", "dep:cntryl-midge-storage"]
 scratch-held-write-test-hooks = [
     "storage-test-hooks",
@@ -24,8 +24,8 @@ cassie-vector.workspace = true
 bytes.workspace = true
 foldhash.workspace = true
 cntryl-midge.workspace = true
-cntryl-midge-core = { version = "=0.12.1", default-features = false, optional = true }
-cntryl-midge-storage = { version = "=0.12.1", default-features = false, optional = true, features = ["sqrzl-tests"] }
+cntryl-midge-core = { version = "=0.13.0", default-features = false, optional = true }
+cntryl-midge-storage = { version = "=0.13.0", default-features = false, optional = true, features = ["sqrzl-tests"] }
 cntryl-lexkey = { package = "cntryl-lexkey", version = "0.1.1" }
 lz4_flex = "1.0"
 parking_lot = { workspace = true, features = ["arc_lock"] }
@@ -43,6 +43,7 @@ uuid.workspace = true
 workspace = true
 
 [dev-dependencies]
+cntryl-midge = { workspace = true, features = ["internal-testing"] }
 cassie-catalog.workspace = true
 cassie-bench-support.workspace = true
 

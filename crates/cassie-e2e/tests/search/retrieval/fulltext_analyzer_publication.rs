@@ -220,7 +220,8 @@ fn replace_data(cassie: &Cassie, key: Vec<u8>, value: Vec<u8>) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("data transaction");
     tx.put(key, value, None).expect("replace artifact");
-    tx.commit(WriteOptions::sync()).expect("commit replacement");
+    tx.commit(WriteOptions::strict())
+        .expect("commit replacement");
 }
 
 fn seed_persisted_synonym_index(path: &str, table: &str) -> Cassie {

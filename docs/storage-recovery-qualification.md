@@ -67,7 +67,7 @@ power-loss and real-provider durability remain under
 | REC-05 | Database-image framing probes reject bad magic/version/count/hash, truncated or reordered frames, missing header, extra footer bytes and invalid lengths. Rejected prefixes never publish. Abort flushes uniquely owned disposable staging before Midge safe-drop and retains session ownership if cleanup errors. A database published while upload is staged must survive a rejected restore. Creation finalization also reads target absence in its publication transaction, so a creator journaled before a successful restore cannot overwrite that restore. |
 | REC-06 | `snapshot_restore` exercises nested paths, symlink aliases, invalid manifests and partial-copy cleanup while preserving the source. |
 | REC-07 | Projection replay witnesses exercise duplicate/concurrent/out-of-order events, batch duplicate IDs and monotonic checkpoints. Replay and checkpoint ownership remain in `app/replay.rs`. |
-| REC-08 | `storage_config.rs` selects one of two commit policies: `Buffered` on local and memory storage and `CloudAsync` on cloud storage. An acknowledged write is visible but not yet durable: on local storage a process or machine crash can lose the last commits that were not yet written to disk; on cloud storage a commit is on the local cache's disk when it is acknowledged, and losing that cache loses the commits that were not yet uploaded. A lost commit is lost as a whole, and the commits before it stay. Requests for synchronous durability, and a cloud configuration that asks for it, are refused. Local restart witnesses qualify adapter-visible integration. Midge WAL, lease and manifest internals remain external. |
+| REC-08 | `storage_config.rs` selects the commit policy `buffered()` on local, memory and cloud storage. An acknowledged write is visible but not yet durable: a process or machine crash can lose the last commits that were not yet written to disk, and on cloud storage losing the local cache loses the commits that were not yet uploaded. A lost commit is lost as a whole, and the commits before it stay. Requests for synchronous durability, and the cloud configuration value `strict`, are refused. Local restart witnesses qualify adapter-visible integration. Midge WAL, lease and manifest internals remain external. |
 
 The mixed-generation streaming defect was reproduced with 300 rows and one
 atomic update: the old implementation restored 256 old and 44 new values despite
@@ -96,8 +96,8 @@ but no fabricated runtime fault-injection proof is claimed.
 ## Midge 0.12.0 fresh-store boundary (2026-12-31)
 
 Midge 0.12.0 introduced database FORMAT 12 with SST V12. Cassie uses
-`cntryl-midge` 0.12.1, which keeps both formats, so a store written with 0.12.0
-needs no change. It refuses every store older than 0.12.0 with a compatibility
+`cntryl-midge` 0.13.0, which keeps both formats, so a store written with 0.12.0
+or 0.12.1 needs no change. It refuses every store older than 0.12.0 with a compatibility
 error and leaves its files as they are. There is no in-place upgrade and no
 rollback. This is intentional.
 

@@ -54,7 +54,7 @@ fn should_acknowledge_default_local_row_writes_without_sync_maintenance() {
             "explicit={explicit}: {observed:?}"
         );
         assert_eq!(
-            observed.local_sync_attempts, 0,
+            observed.strict_attempts, 0,
             "explicit={explicit}: {observed:?}"
         );
         assert_eq!(rows.rows(), &[vec![crate::types::Value::Int64(7)]]);
@@ -96,7 +96,7 @@ fn should_retire_eager_hash_debt_in_the_buffered_sql_publication() {
             observed.primary_buffered_attempts, 1,
             "{mode}: {observed:?}"
         );
-        assert_eq!(observed.local_sync_attempts, 0, "{mode}: {observed:?}");
+        assert_eq!(observed.strict_attempts, 0, "{mode}: {observed:?}");
         for (table, column, expected) in [
             ("replay_sql_data", "value", vec![1, 2]),
             ("replay_sql_checkpoint", "position", vec![1]),
@@ -362,7 +362,7 @@ fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
             "{mode}: {observed:?}"
         );
         assert!(observed.primary_buffered_attempts > 0);
-        assert_eq!(observed.local_sync_attempts, 0);
+        assert_eq!(observed.strict_attempts, 0);
     }
 }
 
@@ -414,7 +414,7 @@ fn should_buffer_transactional_copy_with_checkpoint() {
         commit.unwrap();
         assert_eq!(observed.empty_rollup_cleanup_skips, 2);
         assert!(observed.primary_buffered_attempts > 0);
-        assert_eq!(observed.local_sync_attempts, 0);
+        assert_eq!(observed.strict_attempts, 0);
         assert_eq!(rows.rows(), &[vec![crate::types::Value::Int64(7)]]);
         assert_eq!(checkpoint.rows(), &[vec![crate::types::Value::Int64(1)]]);
     }
@@ -532,7 +532,7 @@ fn should_use_buffered_wal_for_declared_sql_projection_transaction() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(writes.best_effort_attempts, 0);
     assert_eq!(
@@ -584,8 +584,8 @@ fn should_use_buffered_wal_for_mixed_projection_transaction() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_buffered"));
-    assert_eq!(writes.local_sync_attempts, 0);
+    assert_eq!(writes.first_policy, Some("buffered"));
+    assert_eq!(writes.strict_attempts, 0);
     assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(writes.best_effort_attempts, 0);
 }
@@ -621,7 +621,7 @@ fn should_keep_buffered_wal_after_setval_without_currval_assignment() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts > 0);
     assert!(
         currval.is_err(),
@@ -654,7 +654,7 @@ fn should_restore_default_policy_after_savepoint_rollback() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.local_sync_attempts, 0);
+    assert_eq!(writes.strict_attempts, 0);
     assert!(writes.primary_buffered_attempts > 0);
 }
 
@@ -684,7 +684,7 @@ fn should_retain_sequence_effect_classification_after_savepoint_rollback() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(writes.best_effort_attempts, 0);
 }
@@ -708,7 +708,7 @@ fn should_keep_the_buffered_policy_for_a_data_modifying_cte_row_write() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts >= 1);
 }
 
@@ -754,7 +754,7 @@ fn should_use_lazy_cloud_upload_for_declared_sql_projection_on_background_cloud(
     let policy = first_cloud_policy(false, mixed);
 
     // Assert
-    assert_eq!(policy, Some("cloud_async"));
+    assert_eq!(policy, Some("buffered"));
 }
 
 #[test]
@@ -771,7 +771,7 @@ fn should_reject_strict_cloud_configuration_before_open() {
 }
 
 #[test]
-fn should_keep_mixed_sql_projection_on_cloud_async() {
+fn should_keep_mixed_sql_projection_buffered_on_cloud() {
     // Arrange
     let mixed = true;
 
@@ -779,7 +779,7 @@ fn should_keep_mixed_sql_projection_on_cloud_async() {
     let policy = first_cloud_policy(false, mixed);
 
     // Assert
-    assert_eq!(policy, Some("cloud_async"));
+    assert_eq!(policy, Some("buffered"));
 }
 
 /// Runs a declared transaction whose deferred `ON CONFLICT DO UPDATE` loses to
@@ -844,7 +844,7 @@ fn should_keep_the_buffered_policy_for_a_lost_upsert_race_without_a_strict_effec
     let writes = commit_after_losing_upsert_race(resolve_with_sequence);
 
     // Assert
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts >= 1);
 }
 
@@ -857,6 +857,6 @@ fn should_keep_buffered_for_a_lost_upsert_race_resolved_with_a_sequence_effect()
     let writes = commit_after_losing_upsert_race(resolve_with_sequence);
 
     // Assert
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts > 0);
 }

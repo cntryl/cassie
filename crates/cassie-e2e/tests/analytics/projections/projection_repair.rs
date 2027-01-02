@@ -17,7 +17,7 @@ fn corrupt_first_row_hash(cassie: &Cassie, collection: &str) {
         .data_tx(cntryl_midge::TransactionMode::ReadWrite)
         .unwrap();
     tx.put(key, value, None).unwrap();
-    tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 }
 
 fn delete_column_batch_metadata(cassie: &Cassie, collection: &str, index_name: &str) {
@@ -37,7 +37,7 @@ fn delete_column_batch_metadata(cassie: &Cassie, collection: &str, index_name: &
             tx.delete(key).unwrap();
         }
     }
-    tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 }
 
 fn seed_full_rebuild_fixture(cassie: &Cassie, session: &CassieSession) -> String {

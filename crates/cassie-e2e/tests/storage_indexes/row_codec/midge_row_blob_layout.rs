@@ -24,7 +24,7 @@ fn put_legacy_document(cassie: &Cassie, collection: &str, id: &str, payload: &se
         None,
     )
     .unwrap();
-    tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 }
 
 #[test]

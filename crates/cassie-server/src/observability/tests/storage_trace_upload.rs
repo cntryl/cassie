@@ -16,7 +16,7 @@ use tokio_postgres::{NoTls, SimpleQueryMessage};
 const PROVIDER_BUCKET: &str = "private_wal_trace_bucket";
 const PROVIDER_PREFIX: &str = "private_wal_trace_namespace";
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(15);
-// The per-segment CommitLinks bound in published Midge 0.12.1.
+// The per-segment CommitLinks bound in published Midge 0.13.0.
 const MAX_LINKS_PER_SEGMENT: usize = 128;
 
 #[derive(Clone, Copy)]
@@ -258,14 +258,14 @@ fn logged_insert_commits<'a>(
             return Err("foreign or duplicate INSERT commit identity".to_owned());
         }
         // Midge instruments even read-only commits. Only successful nonempty
-        // CloudAsync transactions contribute one WAL record to this fixture.
+        // buffered transactions contribute one WAL record to this fixture.
         let Some(operations) = integer_attribute(commit, "midge.batch.operations") else {
             return Err("INSERT commit lacks its numeric operation count".to_owned());
         };
         if operations == 0 || failed(commit) {
             continue;
         }
-        if text_attribute(commit, "midge.durability") != Some("cloud_async")
+        if text_attribute(commit, "midge.durability") != Some("buffered")
             || commit.end_time_unix_nano > seal.acknowledged_at
         {
             return Err(
@@ -409,7 +409,7 @@ fn should_require_the_complete_insert_commit_link_set() {
             ),
             attribute(
                 "midge.durability",
-                AttributeValue::StringValue("cloud_async".to_owned()),
+                AttributeValue::StringValue("buffered".to_owned()),
             ),
         ],
         ..Span::default()

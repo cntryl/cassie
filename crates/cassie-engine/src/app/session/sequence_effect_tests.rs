@@ -234,7 +234,7 @@ fn should_commit_buffered_when_admitted_sequence_effect_has_not_reached_storage(
 
     // Assert
     commit.unwrap();
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(sequence.unwrap_err().sql_state(), "25000");
     let cursor = cassie

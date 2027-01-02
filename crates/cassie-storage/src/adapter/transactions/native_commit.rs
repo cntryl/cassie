@@ -65,16 +65,11 @@ impl super::AdapterTransaction {
 pub(super) fn require_buffered_policy(
     options: WriteOptions,
 ) -> Result<(), super::AdapterCommitError> {
-    if matches!(
-        options.policy(),
-        cntryl_midge::DurabilityPolicy::Buffered | cntryl_midge::DurabilityPolicy::CloudAsync
-    ) {
+    if options == WriteOptions::buffered() {
         Ok(())
     } else {
         Err(super::AdapterCommitError::Cassie(
-            super::CassieError::Unsupported(
-                "Cassie writes require WAL-backed buffered or cloud-async durability".to_owned(),
-            ),
+            super::CassieError::Unsupported("Cassie writes require buffered durability".to_owned()),
         ))
     }
 }
@@ -107,10 +102,10 @@ fn commit_native_transaction_with_sequence(
     }
     #[cfg(feature = "replay-benchmark-observation")]
     let result = super::super::native_metrics::observe_native_commit(options, hash_probe, || {
-        transaction.commit_with_sequence(options)
+        transaction.commit(options)
     });
     #[cfg(not(feature = "replay-benchmark-observation"))]
-    let result = transaction.commit_with_sequence(options);
+    let result = transaction.commit(options);
     NATIVE_COMMIT_GENERATION.fetch_add(1, Ordering::AcqRel);
     #[cfg(any(test, feature = "storage-test-hooks"))]
     if result.is_ok() && INJECT_NATIVE_COMMIT_UNKNOWN.with(|flag| flag.replace(false)) {

@@ -4,9 +4,10 @@
 
 Cassie-owned Midge transactions request WAL-backed buffered writes. This
 policy covers ordinary and explicit SQL, COPY, catalog, indexes, maintenance,
-repair and debt without requiring a per-transaction declaration. Local and
-memory writes request Midge `buffered()`. Cloud writes request `cloud_async()`.
-Acknowledged writes can be lost on power loss or before a later flush. When an
+repair and debt without requiring a per-transaction declaration. Local,
+memory and cloud writes request Midge `buffered()`. Acknowledged writes can be
+lost in a crash before a later sync, and on cloud storage also with the local
+cache before their upload. When an
 application retains source events and a checkpoint it can recover by replaying
 from the recovered checkpoint; callers without retained input cannot necessarily
 reconstruct lost writes. A single native transaction still publishes its rows,
@@ -20,9 +21,8 @@ discards both sets of writes, and a successful commit publishes both. Other
 sessions can see committed permanent rows and have no access to the temporary
 relation.
 
-[Midge 0.12.1](https://crates.io/crates/cntryl-midge/0.12.1) applies
-`WriteOptions` to the entire call to `Transaction::commit` or
-`commit_with_sequence`. Its `Transaction::put` and `Transaction::delete`
+[Midge 0.13.0](https://crates.io/crates/cntryl-midge/0.13.0) applies
+`WriteOptions` to the entire call to `Transaction::commit`. Its `Transaction::put` and `Transaction::delete`
 take no per-key durability option. `WriteOptions::best_effort` applies to
 all writes in that transaction, including permanent rows. A second native
 transaction would split the commit boundary. Omitting temporary rows from the
@@ -459,10 +459,8 @@ Evidence and remaining boundaries:
 - **Cloud policy evidence.** Against simulated cloud storage
   (`src/app/projection_sql_durability_tests.rs`, built with the
   `replay-benchmark-observation` feature), a declared replayable transaction's
-  first native commit uses lazy `cloud_async` on a background-cloud
-  configuration and stays `cloud_strict` on a cloud-strict one, and a mixed
-  transaction is promoted to `cloud_strict` on a background-cloud
-  configuration. This is the policy selected for the commit, not an upload or
+  first native commit uses `buffered()`, and so does the first commit of a mixed
+  transaction. This is the policy selected for the commit, not an upload or
   cloud-loss test.
 - **Performance evidence.** #1271 records a historical single-machine comparison
   at `a9231cd09`; this is not qualification of the current source. #1271 owns

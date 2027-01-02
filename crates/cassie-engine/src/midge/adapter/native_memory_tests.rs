@@ -43,7 +43,7 @@ fn should_forward_explicit_memory_limits_to_the_native_builder() {
         mode: "memory",
         total: options.memory_budget_bytes(),
         memtable_limit: options.memtable_size_limit(),
-        flush_threshold: options.memtable_flush_threshold(),
+        flush_threshold: options.memtable_size_limit(),
         transaction_pool: options.transaction_memory_pool_size(),
         cloud_wal_recovery_budget_bytes: None,
     };

@@ -26,8 +26,10 @@ impl UnrepairedIndex {
         error: CassieError,
     ) -> Result<Self, CassieError> {
         let reason = match error {
-            CassieError::ResourceLimit(reason)
-            | CassieError::Native(cntryl_midge::MidgeError::ResourceLimit(reason)) => reason,
+            CassieError::ResourceLimit(reason) => reason,
+            CassieError::Native(cntryl_midge::MidgeError::ResourceLimit(limit)) => {
+                limit.to_string()
+            }
             other => return Err(other),
         };
         Ok(Self {

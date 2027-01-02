@@ -1,7 +1,6 @@
 //! Deferred hash maintenance over the existing durable maintenance markers.
 
 use cntryl_lexkey::LexKey;
-use cntryl_midge::DurabilityPolicy;
 
 use crate::adapter::commit_source::{CommitSource, CommitSourceScope};
 use crate::adapter::transactions::ExpectedStorageValue;
@@ -77,7 +76,7 @@ impl Midge {
     ) -> Result<bool, CassieError> {
         self.check_storage_recovery_required()?;
         if self.has_staged_transactional_ddl_scope()
-            || self.write_options_buffered().policy() != DurabilityPolicy::Buffered
+            || self.write_options_buffered() != cntryl_midge::WriteOptions::buffered()
         {
             return Ok(true);
         }

@@ -27,7 +27,7 @@ fn put_legacy_document(cassie: &Cassie, collection: &str, id: &str, payload: &se
         None,
     )
     .unwrap();
-    tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+    tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn should_route_schema_data_temp_across_families() {
         let mut tx = cassie.midge.temp_tx(TransactionMode::ReadWrite).unwrap();
         tx.put(b"temp:marker".to_vec(), b"1".to_vec(), None)
             .unwrap();
-        tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+        tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
         let after_put = cassie
             .midge
@@ -228,7 +228,7 @@ fn should_reject_v1_data_prefix_after_reopen() {
             let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
             tx.put(b"doc:legacy:1".to_vec(), b"{}".to_vec(), None)
                 .unwrap();
-            tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+            tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
         }
 
         // Act
@@ -267,7 +267,7 @@ fn should_reject_older_layout_marker() {
         let mut tx = cassie.midge.schema_tx(TransactionMode::ReadWrite).unwrap();
         tx.put(marker_key, b"cassie-midge-lexkey-v4".to_vec(), None)
             .unwrap();
-        tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+        tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
     }
 
     // Act
@@ -333,7 +333,7 @@ fn should_preserve_temp_family_during_startup() {
             .unwrap();
         tx.put(b"temp_marker".to_vec(), b"keep-me".to_vec(), None)
             .unwrap();
-        tx.commit(cntryl_midge::WriteOptions::sync()).unwrap();
+        tx.commit(cntryl_midge::WriteOptions::strict()).unwrap();
 
         // Act
         cassie.startup().unwrap();

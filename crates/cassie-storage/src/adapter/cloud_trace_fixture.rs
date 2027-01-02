@@ -21,7 +21,7 @@ impl Midge {
         prefix: &str,
     ) -> Result<Self, StorageError> {
         let options = OpenOptions::cloud_simulated(cache, bucket, prefix)
-            .cloud_write_policy(CloudWritePolicy {
+            .cloud_write_policy_for_testing(CloudWritePolicy {
                 wal_seal_min_segment_bytes: usize::MAX,
                 wal_seal_max_flush_delay: Duration::from_secs(3_600),
                 wal_seal_max_pending_writes: usize::MAX,

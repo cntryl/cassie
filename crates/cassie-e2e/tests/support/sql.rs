@@ -152,7 +152,7 @@ pub fn put_legacy_document(
         None,
     )
     .unwrap();
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 /// # Panics
@@ -171,7 +171,7 @@ pub fn clear_normalized_sidecars(cassie: &Cassie, collection: &str, field: &str)
     for (key, _) in entries {
         tx.delete(key).unwrap();
     }
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 /// # Panics
@@ -227,7 +227,7 @@ pub fn clear_time_series_sidecars(cassie: &Cassie, collection: &str, index_name:
             tx.delete(key).unwrap();
         }
     }
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 /// # Panics

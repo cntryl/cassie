@@ -7,7 +7,7 @@ The filesystem simulator has its own regression in
 
 Run the network probe only against a disposable instance of the pinned emulator.
 The example uses `sqrzl-s3` through Cassie's normal storage configuration, with
-the published Midge 0.12.1 cloud provider. It creates a random bucket and prefix
+the published Midge 0.13.0 cloud provider. It creates a random bucket and prefix
 and checks the bucket is empty before it starts. Its temporary local caches are
 independent. The example does not run during Cargo tests, including all-feature
 tests. An explicit invocation fails if the endpoint is unavailable or the
@@ -35,7 +35,7 @@ lines. After the probe exits, stop the disposable emulator with
 `docker stop cassie-scratch-sqrzl`. The isolated emulator owns the test
 bucket for its lifetime.
 
-The probe acknowledges a row under cloud-async durability, waits for its
+The probe acknowledges a row under buffered durability, waits for its
 cloud WAL frontier, drains uploads, closes the writer and reopens the store.
 The Midge HTTP observation target records only method, status, body byte
 counts and transport outcome. Setup, inventory reads, native scratch work,

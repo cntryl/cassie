@@ -29,7 +29,10 @@ impl DocumentWriteStorageFailure {
                 cntryl_midge::MidgeError::WriteConflict("injected test conflict".to_string())
             }
             Self::WriteStall => {
-                cntryl_midge::MidgeError::WriteStall("injected test write stall".to_string())
+                cntryl_midge::MidgeError::WriteStall(cntryl_midge::WriteStall::new(
+                    cntryl_midge::WriteStallReason::MemtableMemory,
+                    "injected test write stall".to_owned(),
+                ))
             }
             Self::Fenced => cntryl_midge::MidgeError::Fenced("injected test fencing".to_string()),
         }

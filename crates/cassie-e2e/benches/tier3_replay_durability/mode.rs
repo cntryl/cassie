@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 
-pub(crate) const LOCAL_NATIVE_POLICY: &str = "local_buffered";
+pub(crate) const LOCAL_NATIVE_POLICY: &str = "buffered";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReplayMode {
@@ -18,7 +18,7 @@ impl ReplayMode {
             Some(value) if value == OsStr::new("local_strict") => {
                 Err("local_strict is unsupported by the buffered write policy")
             }
-            Some(value) if value == OsStr::new("local_buffered") => Ok(Self::Buffered),
+            Some(value) if value == OsStr::new("buffered") => Ok(Self::Buffered),
             Some(value) if value == OsStr::new("sql_default") => Ok(Self::SqlDefault),
             Some(value) if value == OsStr::new("sql_replayable") => Ok(Self::SqlReplayable),
             Some(_) => Err(
@@ -29,7 +29,7 @@ impl ReplayMode {
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Buffered => "local_buffered",
+            Self::Buffered => "buffered",
             Self::SqlDefault => "sql_default",
             Self::SqlReplayable => "sql_replayable",
         }

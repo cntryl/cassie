@@ -88,10 +88,8 @@ pub struct NativeCommitObservation {
     pub succeeded: u64,
     pub failed: u64,
     pub outcome_unknown: u64,
-    pub local_sync_attempts: u64,
-    pub local_buffered_attempts: u64,
-    pub cloud_async_attempts: u64,
-    pub cloud_strict_attempts: u64,
+    pub strict_attempts: u64,
+    pub buffered_attempts: u64,
     pub best_effort_attempts: u64,
     /// Attempts outside any post-write maintenance scope, such as the primary
     /// row and checkpoint commit.
@@ -102,7 +100,7 @@ pub struct NativeCommitObservation {
     pub column_maintenance_attempts: u64,
     pub hash_maintenance_attempts: u64,
     pub time_series_maintenance_attempts: u64,
-    /// Local-sync or cloud-strict attempts made inside a maintenance scope.
+    /// Strict attempts made inside a maintenance scope.
     pub maintenance_barrier_attempts: u64,
     /// Empty rollup-debt cleanups skipped after a confirmed buffered SQL commit.
     pub empty_rollup_cleanup_skips: u64,
@@ -320,22 +318,13 @@ pub(super) fn observe_native_commit(
     let source = current_commit_source();
     update_observations(|observed| {
         observed.attempted = observed.attempted.saturating_add(1);
-        let (name, count) = match options.policy() {
-            cntryl_midge::DurabilityPolicy::Sync => {
-                ("local_sync", &mut observed.local_sync_attempts)
-            }
-            cntryl_midge::DurabilityPolicy::Buffered => {
-                ("local_buffered", &mut observed.local_buffered_attempts)
-            }
-            cntryl_midge::DurabilityPolicy::CloudAsync => {
-                ("cloud_async", &mut observed.cloud_async_attempts)
-            }
-            cntryl_midge::DurabilityPolicy::CloudStrict => {
-                ("cloud_strict", &mut observed.cloud_strict_attempts)
-            }
-            cntryl_midge::DurabilityPolicy::BestEffort => {
-                ("best_effort", &mut observed.best_effort_attempts)
-            }
+        // On cloud storage a strict commit also waits for its upload.
+        let (name, count) = if options == cntryl_midge::WriteOptions::strict() {
+            ("strict", &mut observed.strict_attempts)
+        } else if options == cntryl_midge::WriteOptions::buffered() {
+            ("buffered", &mut observed.buffered_attempts)
+        } else {
+            ("best_effort", &mut observed.best_effort_attempts)
         };
         *count = count.saturating_add(1);
         let source_count = match source {
@@ -345,18 +334,11 @@ pub(super) fn observe_native_commit(
             CommitSource::TimeSeriesMaintenance => &mut observed.time_series_maintenance_attempts,
         };
         *source_count = source_count.saturating_add(1);
-        if source == CommitSource::Primary
-            && matches!(options.policy(), cntryl_midge::DurabilityPolicy::Buffered)
-        {
+        if source == CommitSource::Primary && options == cntryl_midge::WriteOptions::buffered() {
             observed.primary_buffered_attempts =
                 observed.primary_buffered_attempts.saturating_add(1);
         }
-        if source != CommitSource::Primary
-            && matches!(
-                options.policy(),
-                cntryl_midge::DurabilityPolicy::Sync | cntryl_midge::DurabilityPolicy::CloudStrict
-            )
-        {
+        if source != CommitSource::Primary && options == cntryl_midge::WriteOptions::strict() {
             observed.maintenance_barrier_attempts =
                 observed.maintenance_barrier_attempts.saturating_add(1);
         }

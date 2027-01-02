@@ -24,9 +24,9 @@ new-format data. An in-memory engine does not have a persistent downgrade fence.
 
 Cloud database-family lifecycle changes also have an ordering fence. Default
 database creation, explicit database creation and restore staging commit the
-create intent with CloudAsync, then wait for the cloud durable WAL frontier to
+create intent with `buffered()`, then wait for the cloud durable WAL frontier to
 cover that exact commit before requesting the native family creation. Drop
-commits the catalog removal with CloudAsync and retires the in-memory owner
+commits the catalog removal with `buffered()` and retires the in-memory owner
 before it waits for the catalog commit's sequence. Only then may native family
 removal proceed. Both waits observe normal Midge background upload. An
 interrupted create leaves its journal for recovery, and an interrupted drop
@@ -79,12 +79,13 @@ the declared setting and staged changes; separately published sequence effects
 remain subject to their existing transactional and rollback semantics, but no
 longer imply a synchronous durability barrier.
 
-Local and memory commits request Midge `WriteOptions::buffered()`. For local
+Every commit requests Midge `WriteOptions::buffered()`. For local
 storage, an acknowledged transaction can be lost on power failure before the
-WAL becomes durable. Cloud commits request `WriteOptions::cloud_async()`, so
-visibility and local acknowledgement can precede remote upload. Cassie rejects
-a strict cloud configuration before opening storage. Cassie-owned postcommit
-index and derived commits also request buffered publication. Resource-pressure
+WAL becomes durable. On cloud storage the
+acknowledgement also precedes the upload, so a crash or the loss of the local
+cache can lose the last commits. Cassie rejects the configuration
+value `strict` before opening storage; `background` is the only value. Cassie-owned postcommit
+index and derived commits use the same options. Resource-pressure
 flushes and Midge lifecycle operations use separate native APIs.
 
 Rows, transactional indexes, duplicate ledger and checkpoint share one commit,

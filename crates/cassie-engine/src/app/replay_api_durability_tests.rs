@@ -70,7 +70,7 @@ fn should_use_buffered_wal_for_default_replay() {
 
     // Assert
     assert_eq!(result.unwrap().applied_event_count, 1);
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(writes.best_effort_attempts, 0);
     assert_eq!(
@@ -129,8 +129,8 @@ fn should_use_replayable_policy_for_metadata_only_batches() {
     // Assert
     assert_eq!(empty_result.unwrap().applied_event_count, 0);
     assert_eq!(duplicate_result.unwrap().skipped_duplicate_count, 1);
-    assert_eq!(empty_writes.first_policy, Some("local_buffered"));
-    assert_eq!(duplicate_writes.first_policy, Some("local_buffered"));
+    assert_eq!(empty_writes.first_policy, Some("buffered"));
+    assert_eq!(duplicate_writes.first_policy, Some("buffered"));
     assert!(empty_writes.primary_buffered_attempts > 0);
     assert!(duplicate_writes.primary_buffered_attempts > 0);
     assert_eq!(empty_writes.best_effort_attempts, 0);
@@ -182,7 +182,7 @@ fn should_use_replayable_policy_for_missing_row_deletion() {
 
     // Assert
     assert_eq!(result.unwrap().applied_event_count, 1);
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert_eq!(writes.best_effort_attempts, 0);
     assert_eq!(
         cassie
@@ -265,12 +265,12 @@ fn should_apply_selected_cloud_policy_to_replay_commit() {
 
     // Assert
     assert_eq!(applied, 1);
-    assert_eq!(writes.first_policy, Some("cloud_async"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert_eq!(writes.best_effort_attempts, 0);
-    assert_eq!(writes.primary_buffered_attempts, 0);
-    assert_eq!(writes.cloud_async_attempts, writes.attempted, "{writes:?}");
-    assert!(writes.column_maintenance_attempts > 0, "{writes:?}");
-    assert!(writes.hash_maintenance_attempts > 1, "{writes:?}");
+    assert_eq!(writes.primary_buffered_attempts, 1);
+    assert_eq!(writes.buffered_attempts, writes.attempted, "{writes:?}");
+    // Maintenance is deferred past the acknowledgement, as on local storage.
+    assert_eq!(writes.attempted, writes.primary_attempts, "{writes:?}");
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn should_attribute_every_replay_acknowledgement_commit_to_one_source() {
     let maintenance = writes.column_maintenance_attempts
         + writes.hash_maintenance_attempts
         + writes.time_series_maintenance_attempts;
-    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.first_policy, Some("buffered"));
     assert!(writes.primary_attempts >= 1);
     assert_eq!(writes.attempted, writes.primary_attempts + maintenance);
     assert!(writes.maintenance_barrier_attempts <= maintenance);

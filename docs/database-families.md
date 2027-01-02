@@ -34,7 +34,7 @@ In cloud storage, the create intent must reach the cloud durable WAL frontier
 before Midge publishes the native family. A drop retires the catalog and
 in-memory owner, then waits for the catalog-removal commit to reach the cloud
 frontier before requesting native family removal. Cassie submits both commits
-with CloudAsync and observes normal background upload. If the wait fails or is
+with `buffered()` and then waits for normal background upload. If the wait fails or is
 interrupted, it leaves the journal for startup recovery.
 
 Once a drop's catalog commit is confirmed, SQL removes the retired database's

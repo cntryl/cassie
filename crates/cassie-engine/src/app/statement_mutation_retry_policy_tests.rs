@@ -8,7 +8,7 @@ use cassie_storage::adapter::{
     install_data_submission_observer, observe_native_commits, DataSubmission,
     NativeCommitObservation,
 };
-use cassie_storage::native::{DurabilityPolicy, WriteOptions};
+use cassie_storage::native::WriteOptions;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -122,7 +122,7 @@ enum Outcome {
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
     Initial {
-        policy: DurabilityPolicy,
+        policy: WriteOptions,
         outcome: Outcome,
         data: usize,
     },
@@ -134,7 +134,7 @@ enum Event {
         published: SequenceCursor,
     },
     Retry {
-        policy: DurabilityPolicy,
+        policy: WriteOptions,
         data: usize,
     },
 }
@@ -169,7 +169,7 @@ pub(super) fn after_initial<T>(
         };
         let unique = outcome == Outcome::UniqueViolation;
         witness.events.push(Event::Initial {
-            policy: options.policy(),
+            policy: options,
             outcome,
             data: current_data_submission_count().unwrap(),
         });
@@ -220,7 +220,7 @@ pub(super) fn before_retry(options: WriteOptions) {
     WITNESS.with(|slot| {
         if let Some(witness) = slot.borrow_mut().as_mut() {
             witness.events.push(Event::Retry {
-                policy: options.policy(),
+                policy: options,
                 data: current_data_submission_count().unwrap(),
             });
         }
@@ -376,7 +376,7 @@ fn assert_successful_retry(sequence_effect: bool) {
     } else {
         fixture.cursor
     };
-    let expected_policy = DurabilityPolicy::Buffered;
+    let expected_policy = WriteOptions::buffered();
 
     // Assert
     result.unwrap();
@@ -384,7 +384,7 @@ fn assert_successful_retry(sequence_effect: bool) {
         events,
         vec![
             Event::Initial {
-                policy: DurabilityPolicy::Buffered,
+                policy: WriteOptions::buffered(),
                 outcome: Outcome::UniqueViolation,
                 data: 0
             },
@@ -404,7 +404,7 @@ fn assert_successful_retry(sequence_effect: bool) {
         1,
         "actual native Data attempts: {report:?}"
     );
-    assert_eq!(report.data[0].policy, "local_buffered");
+    assert_eq!(report.data[0].policy, "buffered");
     assert!(report.data[0].succeeded);
     assert!(!report.data[0].outcome_unknown);
     assert_eq!(report.native.failed, 0);
@@ -483,7 +483,7 @@ fn should_commit_repeated_upserts_without_a_conflict_in_one_data_submission() {
     assert_eq!(
         events,
         vec![Event::Initial {
-            policy: DurabilityPolicy::Buffered,
+            policy: WriteOptions::buffered(),
             outcome: Outcome::Success,
             data: 1
         }]
@@ -514,13 +514,13 @@ fn should_fence_an_unknown_response_after_native_data_success_without_resolving_
     assert_eq!(
         events,
         vec![Event::Initial {
-            policy: DurabilityPolicy::Buffered,
+            policy: WriteOptions::buffered(),
             outcome: Outcome::Other("58030"),
             data: 1
         }]
     );
     assert_eq!(report.data.len(), 1);
-    assert_eq!(report.data[0].policy, "local_buffered");
+    assert_eq!(report.data[0].policy, "buffered");
     assert!(!report.data[0].succeeded);
     assert!(
         report.data[0].outcome_unknown,

@@ -743,7 +743,7 @@ impl Midge {
         tx: super::AdapterTransaction,
     ) -> Result<Option<u64>, CassieError> {
         let options = self.write_options_buffered();
-        if options.is_cloud_async() {
+        if self.is_remote() {
             return tx
                 .commit_with_native_sequence(options)
                 .map(Some)

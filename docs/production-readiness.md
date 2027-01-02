@@ -285,7 +285,7 @@ each selected profile. [Recorded disposition](https://github.com/cntryl/cassie/i
 | [#1752](https://github.com/cntryl/cassie/issues/1752) | Complete same-revision native Tier 1–6 capacity bundles, including the two-hour soak, three comparable runs, and a predeclared holdout. |
 | [#1753](https://github.com/cntryl/cassie/issues/1753) | Separate recovery rehearsals on the immutable release image for native Linux amd64 and arm64. |
 
-Cassie uses published Midge 0.12.1, which needs [fresh
+Cassie uses published Midge 0.13.0, which needs [fresh
 storage and versioned cloud buckets](storage-recovery-qualification.md#midge-0120-fresh-store-boundary-2026-12-31), and supports separate cloud runtime and
 startup WAL replay allowances. On a finite Linux cgroup, the server caps
 automatic cloud runtime at the same share used for local storage. It preserves

@@ -442,8 +442,8 @@ impl AdapterTransaction {
     ///
     /// # Errors
     /// Returns the native commit outcome, including an unknown outcome when Midge cannot confirm publication.
-    /// Cassie accepts only WAL-backed local `buffered()` and cloud `cloud_async()`;
-    /// explicit synchronous, cloud-strict and best-effort requests are rejected.
+    /// Cassie commits with `buffered()` on every storage. Strict and best-effort
+    /// requests are rejected.
     pub fn commit(self, options: WriteOptions) -> Result<(), AdapterCommitError> {
         self.commit_inner(
             options,

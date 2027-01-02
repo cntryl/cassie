@@ -47,6 +47,7 @@ impl<'a> Deletes<'a> {
             .document_change(self.collection, row_id)
             .is_some_and(|change| matches!(change, TransactionRowChange::Delete))
         {
+            self.deleted += 1;
             return Ok(());
         }
         let Some(current) =

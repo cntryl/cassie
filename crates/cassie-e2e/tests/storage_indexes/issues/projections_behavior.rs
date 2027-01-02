@@ -41,7 +41,7 @@ fn store_first_row_hash(cassie: &Cassie, version: &str, digest: String) {
         .expect("storage transaction");
     transaction.put(key, value, None).expect("store row hash");
     transaction
-        .commit(WriteOptions::sync())
+        .commit(WriteOptions::strict())
         .expect("commit row hash");
 }
 

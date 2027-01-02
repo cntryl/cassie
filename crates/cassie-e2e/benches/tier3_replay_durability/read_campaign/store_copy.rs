@@ -126,7 +126,7 @@ pub(crate) fn load_profile(
     )
     .map_err(|error| format!("producer closure: {error}"))?;
     let writer = match result.mode.as_str() {
-        "local_strict" | "local_buffered" => api,
+        "local_strict" | "buffered" => api,
         "sql_default" | "sql_replayable" => sql,
         _ => return Err("foreign producer mode".into()),
     };

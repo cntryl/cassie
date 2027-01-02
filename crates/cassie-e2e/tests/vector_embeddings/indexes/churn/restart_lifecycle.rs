@@ -93,7 +93,7 @@ fn plant_obsolete_artifacts(cassie: &Cassie, population: &Population, table: &st
         tx.put(key.clone(), value.clone(), None)
             .expect("plant obsolete key");
     }
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit obsolete keys");
     planted.len()
 }
@@ -394,7 +394,8 @@ fn should_take_the_diagnosed_fallback_for_stale_state_then_return_to_indexed_ser
             .expect("data transaction");
         tx.put(state_key, stale_state, None)
             .expect("restore stale state");
-        tx.commit(WriteOptions::sync()).expect("commit stale state");
+        tx.commit(WriteOptions::strict())
+            .expect("commit stale state");
         let before = counters(&cassie, algorithm);
 
         // Act

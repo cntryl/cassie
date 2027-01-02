@@ -160,7 +160,7 @@ names belong in `CASSIE_STORAGE_PROVIDER`, never in `CASSIE_STORAGE_MODE`.
 | `CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Separate Midge startup WAL recovery allowance for cloud storage. Setting it opts cloud storage into independent startup and runtime limits. |
 | `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size for memory or local storage. Midge validates it against its memory pools. |
 | `CASSIE_STORAGE_PROVIDER` | Provider identifier listed below | Unset | Required when `CASSIE_STORAGE_MODE=cloud`. |
-| `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge after an fsync of the local cache and upload asynchronously. Losing the cache before the upload can lose them. `strict` is rejected; Cassie does not offer synchronous cloud acknowledgment. Used only when `CASSIE_STORAGE_MODE=cloud`. |
+| `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge after their log is uploaded, so losing the local cache does not lose an acknowledged write. Each commit waits for that upload. `background` is the only value; `strict` is rejected. Used only when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_PREFIX` | Object-key prefix | Empty | Optional namespace prefix for cloud objects. |
 | `CASSIE_STORAGE_CACHE_PATH` | Directory path | `./.cassie-cloud-cache` | Local cache for cloud-backed storage. |
 | `CASSIE_STORAGE_WRITER_GENERATION` | Positive unsigned integer | Unset | Enables Midge's generation-ordered writer handoff for shared local or cloud storage. Supply a strictly higher generation for every replacement, including rollback to an older Cassie image; Cassie never generates a process-local value. |
@@ -316,10 +316,10 @@ percent-encoding in the authority are rejected, as are `localhost.`,
 `0.0.0.0`, and IPv4-mapped IPv6 addresses.
 
 All Cassie-owned bootstrap, schema, document, index, session, cache, recovery,
-and maintenance commits use cloud-async durability. Local and memory writes use
-WAL-backed buffered commits; cloud storage never receives Midge's local-only
-`buffered` policy. None of these acknowledgments guarantees survival before a
-later durability frontier.
+and maintenance commits use Midge's `strict()` option on cloud storage and wait
+for the upload of their log. Local and memory writes use WAL-backed `buffered()`
+commits, whose acknowledgment does not guarantee survival of a crash before a
+later sync.
 
 ### Cloud Credential Variables
 

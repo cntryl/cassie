@@ -78,7 +78,7 @@ fn corrupted_isolation_fixture() -> EncodedScanFixture {
         .expect("open write transaction");
     tx.put(ignored_key, ignored_chunk, None)
         .expect("corrupt ignored field");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit field corruption");
     EncodedScanFixture { cassie, session }
 }

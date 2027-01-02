@@ -188,10 +188,10 @@ pub fn midge_error(value: crate::native::MidgeError) -> CassieError {
         crate::native::MidgeError::OutcomeUnknown(detail) => CassieError::Storage(format!(
             "midge write outcome unknown: {detail}; reconcile the transaction after recovery before retrying"
         )),
-        crate::native::MidgeError::WriteStall(message) => CassieError::storage_retryable(
+        crate::native::MidgeError::WriteStall(stall) if stall.reason().can_clear() => CassieError::storage_retryable(
             cassie_runtime::StorageRetryKind::WriteStall,
             STORAGE_WRITE_STALL_PREFIX,
-            &message,
+            stall.message(),
         ),
         crate::native::MidgeError::Fenced(message) => CassieError::storage_retryable(
             cassie_runtime::StorageRetryKind::Fenced,
@@ -218,7 +218,7 @@ pub fn midge_error(value: crate::native::MidgeError) -> CassieError {
             )
         }
         crate::native::MidgeError::ResourceLimit(detail) => {
-            CassieError::ResourceLimit(detail)
+            CassieError::ResourceLimit(detail.to_string())
         }
         _ => CassieError::Storage(message),
     }

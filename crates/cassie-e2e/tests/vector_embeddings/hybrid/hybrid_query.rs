@@ -527,7 +527,7 @@ fn corrupt_matching_data_value(cassie: &Cassie, predicate: impl Fn(&serde_json::
         .expect("matching persisted artifact");
     let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
     tx.put(key, b"corrupt".to_vec(), None).unwrap();
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 fn corrupt_fulltext_artifact(cassie: &Cassie, collection: &str, index_name: &str) {
@@ -544,7 +544,7 @@ fn corrupt_fulltext_artifact(cassie: &Cassie, collection: &str, index_name: &str
         .expect("full-text manifest artifact");
     let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
     tx.put(key, b"corrupt".to_vec(), None).unwrap();
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 #[test]

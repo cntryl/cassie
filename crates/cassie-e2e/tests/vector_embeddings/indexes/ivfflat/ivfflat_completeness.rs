@@ -96,7 +96,7 @@ fn remove_one_membership(cassie: &Cassie, collection: &str) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("data transaction");
     tx.delete(key).expect("delete membership");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit membership corruption");
 }
 

@@ -28,7 +28,7 @@ fn clear_normalized_sidecars(cassie: &Cassie, collection: &str, field: &str) {
     for (key, _) in entries {
         tx.delete(key).unwrap();
     }
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 #[test]

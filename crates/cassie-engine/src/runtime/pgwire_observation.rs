@@ -55,9 +55,7 @@ pub struct PgwireWorkerTotals {
     pub native_hash_attempts: u64,
     pub native_time_series_attempts: u64,
     pub native_buffered_attempts: u64,
-    pub native_sync_attempts: u64,
-    pub native_cloud_async_attempts: u64,
-    pub native_cloud_strict_attempts: u64,
+    pub native_strict_attempts: u64,
     pub native_best_effort_attempts: u64,
     pub native_primary_buffered_attempts: u64,
     pub native_maintenance_barrier_attempts: u64,
@@ -176,16 +174,10 @@ impl RuntimeState {
             .saturating_add(native.time_series_maintenance_attempts);
         totals.native_buffered_attempts = totals
             .native_buffered_attempts
-            .saturating_add(native.local_buffered_attempts);
-        totals.native_sync_attempts = totals
-            .native_sync_attempts
-            .saturating_add(native.local_sync_attempts);
-        totals.native_cloud_async_attempts = totals
-            .native_cloud_async_attempts
-            .saturating_add(native.cloud_async_attempts);
-        totals.native_cloud_strict_attempts = totals
-            .native_cloud_strict_attempts
-            .saturating_add(native.cloud_strict_attempts);
+            .saturating_add(native.buffered_attempts);
+        totals.native_strict_attempts = totals
+            .native_strict_attempts
+            .saturating_add(native.strict_attempts);
         totals.native_best_effort_attempts = totals
             .native_best_effort_attempts
             .saturating_add(native.best_effort_attempts);

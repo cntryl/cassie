@@ -150,7 +150,7 @@ fn delete_row_storage_key(cassie: &Cassie, table: &str, id: &str) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("data transaction");
     tx.delete(key).expect("delete row");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit row deletion");
 }
 

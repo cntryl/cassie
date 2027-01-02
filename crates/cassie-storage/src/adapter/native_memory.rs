@@ -29,7 +29,7 @@ impl NativeMemoryConfiguration {
             },
             total: options.memory_budget_bytes(),
             memtable_limit: options.memtable_size_limit(),
-            flush_threshold: options.memtable_flush_threshold(),
+            flush_threshold: options.memtable_size_limit(),
             transaction_pool: options.transaction_memory_pool_size(),
             cloud_wal_recovery_budget_bytes: options.cloud_wal_recovery_memory_budget_bytes(),
         }
@@ -96,11 +96,11 @@ pub(super) fn build_cloud_options_with_flush_cap(
         return builder.build().map_err(CassieError::from);
     };
     let original = builder.clone().build()?;
-    if original.memtable_flush_threshold() <= cap.get() {
+    if original.memtable_size_limit() <= cap.get() {
         return Ok(original);
     }
     builder
-        .with_memtable_flush_threshold(cap.get())
+        .with_memtable_size_limit(cap.get())
         .build()
         .map_err(CassieError::from)
 }

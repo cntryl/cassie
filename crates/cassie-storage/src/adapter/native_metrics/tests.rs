@@ -7,8 +7,8 @@ use crate::adapter::StorageFamily;
 #[test]
 fn should_reject_nonbuffered_adapter_commit_options_before_publication() {
     for options in [
-        cntryl_midge::WriteOptions::sync(),
-        cntryl_midge::WriteOptions::cloud_strict(),
+        cntryl_midge::WriteOptions::strict(),
+        cntryl_midge::WriteOptions::strict(),
         cntryl_midge::WriteOptions::best_effort(),
     ] {
         // Arrange
@@ -200,10 +200,10 @@ fn should_distinguish_failed_native_commit_outcomes() {
 
     // Act
     let ((), observation) = observe_native_commits(|| {
-        let _ = observe_native_commit(cntryl_midge::WriteOptions::sync(), None, || {
+        let _ = observe_native_commit(cntryl_midge::WriteOptions::strict(), None, || {
             Err(cntryl_midge::MidgeError::Internal("failed".into()))
         });
-        let _ = observe_native_commit(cntryl_midge::WriteOptions::sync(), None, || {
+        let _ = observe_native_commit(cntryl_midge::WriteOptions::strict(), None, || {
             Err(cntryl_midge::MidgeError::OutcomeUnknown("unknown".into()))
         });
     });
@@ -225,10 +225,10 @@ fn should_report_native_commit_attempts_by_selected_policy() {
     // Act
     let ((), observation) = observe_native_commits(|| {
         for options in [
-            WriteOptions::sync(),
+            WriteOptions::strict(),
             WriteOptions::buffered(),
-            WriteOptions::cloud_async(),
-            WriteOptions::cloud_strict(),
+            WriteOptions::strict(),
+            WriteOptions::strict(),
             WriteOptions::best_effort(),
         ] {
             observe_native_commit(options, None, || Ok(1)).unwrap();
@@ -239,10 +239,10 @@ fn should_report_native_commit_attempts_by_selected_policy() {
     assert_eq!(observation.first_policy, Some("local_sync"));
     assert_eq!(observation.attempted, 5);
     assert_eq!(observation.succeeded, 5);
-    assert_eq!(observation.local_sync_attempts, 1);
-    assert_eq!(observation.local_buffered_attempts, 1);
-    assert_eq!(observation.cloud_async_attempts, 1);
-    assert_eq!(observation.cloud_strict_attempts, 1);
+    assert_eq!(observation.strict_attempts, 1);
+    assert_eq!(observation.buffered_attempts, 1);
+    assert_eq!(observation.strict_attempts, 1);
+    assert_eq!(observation.strict_attempts, 1);
     assert_eq!(observation.best_effort_attempts, 1);
 }
 
@@ -260,19 +260,19 @@ fn should_attribute_native_commits_to_the_outermost_maintenance_scope() {
         commit(WriteOptions::buffered()).unwrap();
         {
             let _column = CommitSourceScope::enter(CommitSource::ColumnMaintenance);
-            commit(WriteOptions::sync()).unwrap();
+            commit(WriteOptions::strict()).unwrap();
             let _nested = CommitSourceScope::enter(CommitSource::HashMaintenance);
             commit(WriteOptions::buffered()).unwrap();
         }
         {
             let _hash = CommitSourceScope::enter(CommitSource::HashMaintenance);
-            commit(WriteOptions::cloud_strict()).unwrap();
+            commit(WriteOptions::strict()).unwrap();
         }
         {
             let _series = CommitSourceScope::enter(CommitSource::TimeSeriesMaintenance);
             commit(WriteOptions::buffered()).unwrap();
         }
-        commit(WriteOptions::sync()).unwrap();
+        commit(WriteOptions::strict()).unwrap();
     });
 
     // Assert
@@ -318,11 +318,11 @@ fn should_buffer_every_hash_rebuild_publication() {
 
     // Assert
     assert_eq!(root.unwrap().row_count, 1);
-    assert!(observed.local_buffered_attempts >= 3);
-    assert_eq!(observed.local_sync_attempts, 0);
+    assert!(observed.buffered_attempts >= 3);
+    assert_eq!(observed.strict_attempts, 0);
     assert_eq!(
         observed.attempted,
-        observed.local_buffered_attempts + observed.local_sync_attempts
+        observed.buffered_attempts + observed.strict_attempts
     );
     assert_eq!(observed.best_effort_attempts, 0);
 }

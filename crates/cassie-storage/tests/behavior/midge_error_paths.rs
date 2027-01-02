@@ -4,7 +4,10 @@ use cntryl_midge::MidgeError;
 #[test]
 fn should_map_write_stall_to_retryable_storage_error() {
     // Arrange
-    let error = MidgeError::WriteStall("temporary write stall".to_string());
+    let error = MidgeError::WriteStall(cntryl_midge::WriteStall::new(
+        cntryl_midge::WriteStallReason::MemtableMemory,
+        "temporary write stall".to_owned(),
+    ));
 
     // Act
     let mapped = cassie_storage::runtime_error::midge_error(error);

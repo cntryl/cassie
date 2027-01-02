@@ -496,7 +496,7 @@ impl Midge {
             "startup",
         )
         .lease_ttl(lease_ttl)
-        .lease_clock_skew_tolerance(lease_clock_skew_tolerance)
+        .lease_clock_skew_tolerance_for_testing(lease_clock_skew_tolerance)
         .build()
         .map_err(CassieError::from)?;
         let write_policy = super::storage_config::WritePolicy::CloudBackground;
@@ -608,7 +608,7 @@ impl Midge {
 
     /// Whether reads that miss the local caches download from cloud storage.
     pub(super) fn is_remote(&self) -> bool {
-        self.write_options_buffered().is_cloud_async()
+        self.write_options_buffered() == cntryl_midge::WriteOptions::strict()
     }
 
     #[doc(hidden)]

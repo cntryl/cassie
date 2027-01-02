@@ -24,11 +24,11 @@ new-format data. An in-memory engine does not have a persistent downgrade fence.
 
 Cloud database-family lifecycle changes also have an ordering fence. Default
 database creation, explicit database creation and restore staging commit the
-create intent with CloudAsync, then wait for the cloud durable WAL frontier to
+create intent with `strict()`, then wait for the cloud durable WAL frontier to
 cover that exact commit before requesting the native family creation. Drop
-commits the catalog removal with CloudAsync and retires the in-memory owner
+commits the catalog removal with `strict()` and retires the in-memory owner
 before it waits for the catalog commit's sequence. Only then may native family
-removal proceed. Both waits observe normal Midge background upload. An
+removal proceed. The commits already wait for their upload, so both waits normally end at once. An
 interrupted create leaves its journal for recovery, and an interrupted drop
 leaves its retired family closed to writes for startup recovery. Ordinary
 transaction acknowledgement follows the buffered policy below.
@@ -81,10 +81,10 @@ longer imply a synchronous durability barrier.
 
 Local and memory commits request Midge `WriteOptions::buffered()`. For local
 storage, an acknowledged transaction can be lost on power failure before the
-WAL becomes durable. Cloud commits request `WriteOptions::cloud_async()`, so
-visibility and local acknowledgement can precede remote upload. Cassie rejects
-a strict cloud configuration before opening storage. Cassie-owned postcommit
-index and derived commits also request buffered publication. Resource-pressure
+WAL becomes durable. Cloud commits request `WriteOptions::strict()` and are
+acknowledged after the upload of their log. Cassie rejects the configuration
+value `strict` before opening storage; `background` is the only value. Cassie-owned postcommit
+index and derived commits use the same options. Resource-pressure
 flushes and Midge lifecycle operations use separate native APIs.
 
 Rows, transactional indexes, duplicate ledger and checkpoint share one commit,

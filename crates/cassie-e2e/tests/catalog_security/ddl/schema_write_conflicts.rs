@@ -252,7 +252,7 @@ fn write_database_sentinel(cassie: &Cassie, database: &str) -> DatabaseMeta {
         None,
     )
     .unwrap();
-    tx.commit(WriteOptions::sync()).expect("persist sentinel");
+    tx.commit(WriteOptions::strict()).expect("persist sentinel");
     owner
 }
 

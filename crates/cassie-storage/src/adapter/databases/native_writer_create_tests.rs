@@ -58,7 +58,7 @@ fn should_preserve_an_issued_native_commit_during_database_creation() {
         assert!(midge.get_database(created).unwrap().is_none());
         assert!(midge.engine.get_column_family(&pending_family).is_none());
         issued
-            .commit(WriteOptions::sync())
+            .commit(WriteOptions::strict())
             .expect("issued native writer commits while CREATE is live");
         midge
             .flush_data_family_for_collection("original.public.probe")
@@ -73,7 +73,7 @@ fn should_preserve_an_issued_native_commit_during_database_creation() {
     sentinel
         .put(key.to_vec(), created.as_bytes().to_vec(), None)
         .unwrap();
-    sentinel.commit(WriteOptions::sync()).unwrap();
+    sentinel.commit(WriteOptions::strict()).unwrap();
 
     // Assert
     assert_ne!(original_family.name(), pending_family);

@@ -98,14 +98,27 @@ pub(super) enum TruncatedPart {
     Whole,
 }
 
+/// The first key after every key that starts with `prefix`, if there is one.
+fn prefix_end(prefix: &[u8]) -> Option<Vec<u8>> {
+    let last = prefix.iter().rposition(|byte| *byte != u8::MAX)?;
+    let mut end = prefix[..=last].to_vec();
+    end[last] += 1;
+    Some(end)
+}
+
 /// The part of `query` inside `ranges`. Several ranges that cover it only
 /// together count as [`TruncatedPart::Some`].
 pub(super) fn truncated_part<'a>(
     ranges: impl Iterator<Item = (&'a [u8], &'a [u8])>,
     query: &Query,
 ) -> TruncatedPart {
-    let lower = query.effective_start().unwrap_or_default();
-    let upper = query.effective_end();
+    let prefix = query.prefix.as_deref().unwrap_or_default();
+    let lower = query.start.as_deref().unwrap_or_default().max(prefix);
+    let upper = match (query.end.as_deref(), prefix_end(prefix)) {
+        (Some(end), Some(after)) => Some(end.min(after.as_slice()).to_vec()),
+        (Some(end), None) => Some(end.to_vec()),
+        (None, after) => after,
+    };
     let upper = upper.as_deref();
     let mut part = TruncatedPart::None;
     for (start, end) in ranges {

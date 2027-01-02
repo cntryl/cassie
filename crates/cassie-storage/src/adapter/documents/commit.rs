@@ -253,8 +253,8 @@ impl Midge {
             );
         }
         Self::pause_before_index_publication(vector, fulltext_changed);
-        let native_buffered_commit = tx.publishes_natively()
-            && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
+        let native_buffered_commit =
+            tx.publishes_natively() && options.commit == cntryl_midge::WriteOptions::buffered();
         tx.commit(options.commit).map_err(CassieError::from)?;
         Ok(native_buffered_commit)
     }
@@ -377,7 +377,10 @@ mod tests {
     fn should_keep_a_write_stall_retry_window_long_enough_for_flush_recovery() {
         // Arrange
         let error = CassieError::from(cntryl_midge::MidgeError::WriteStall(
-            "flush in progress".to_string(),
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::MemtableMemory,
+                "flush in progress".to_owned(),
+            ),
         ));
 
         // Act
@@ -418,7 +421,12 @@ mod tests {
     #[test]
     fn should_back_off_linearly_before_retrying_a_write_stall() {
         // Arrange
-        let error = CassieError::from(cntryl_midge::MidgeError::WriteStall("full".to_string()));
+        let error = CassieError::from(cntryl_midge::MidgeError::WriteStall(
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::MemtableMemory,
+                "full".to_owned(),
+            ),
+        ));
 
         // Act
         let delay = document_write_retry_delay(&error, 3);
@@ -442,7 +450,12 @@ mod tests {
     #[test]
     fn should_stop_retrying_after_the_attempt_limit() {
         // Arrange
-        let error = CassieError::from(cntryl_midge::MidgeError::WriteStall("full".to_string()));
+        let error = CassieError::from(cntryl_midge::MidgeError::WriteStall(
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::MemtableMemory,
+                "full".to_owned(),
+            ),
+        ));
 
         // Act
         let delay = document_write_retry_delay(&error, DOCUMENT_WRITE_BATCH_ATTEMPTS);

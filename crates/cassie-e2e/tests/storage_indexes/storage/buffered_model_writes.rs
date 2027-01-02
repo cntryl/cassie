@@ -21,10 +21,7 @@ fn assert_buffered(native: &NativeCommitObservation) {
         "no native commit was observed: {native:?}"
     );
     assert_eq!(native.succeeded, native.attempted, "{native:?}");
-    assert_eq!(
-        native.local_buffered_attempts, native.attempted,
-        "{native:?}"
-    );
+    assert_eq!(native.buffered_attempts, native.attempted, "{native:?}");
 }
 
 #[test]

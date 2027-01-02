@@ -176,7 +176,7 @@ fn measure_batch(
         "native commit must match the selected benchmark profile"
     );
     assert_eq!(
-        commits.local_buffered_attempts, commits.attempted,
+        commits.buffered_attempts, commits.attempted,
         "every foreground commit must use the local buffered policy"
     );
     (elapsed_ns, commits)

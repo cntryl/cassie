@@ -299,7 +299,7 @@ pub fn write_database_record(cassie: &Cassie, key: Vec<u8>, record: Option<&serd
     } else {
         tx.delete(key).expect("delete record");
     }
-    tx.commit(WriteOptions::sync()).expect("commit record");
+    tx.commit(WriteOptions::strict()).expect("commit record");
 }
 
 pub struct OrphanPublicationArtifacts {

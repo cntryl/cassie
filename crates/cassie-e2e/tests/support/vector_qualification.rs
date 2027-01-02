@@ -277,7 +277,7 @@ pub fn remove_one_normalized_sidecar(cassie: &Cassie, collection: &str) {
         .delete(records.first().expect("nonempty sidecars").0.clone())
         .expect("delete one sidecar");
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .expect("commit");
 }
 
@@ -299,6 +299,6 @@ pub fn keep_one_normalized_sidecar(cassie: &Cassie, collection: &str) {
         transaction.delete(key).expect("delete partial sidecar");
     }
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .expect("commit");
 }

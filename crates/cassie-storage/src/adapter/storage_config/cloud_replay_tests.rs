@@ -72,10 +72,7 @@ fn should_keep_legacy_cloud_memory_geometry_without_replay_opt_in() {
         Some(baseline.memory_budget_bytes())
     );
     assert_eq!(legacy.memtable_size_limit(), baseline.memtable_size_limit());
-    assert_eq!(
-        legacy.memtable_flush_threshold(),
-        baseline.memtable_flush_threshold()
-    );
+    assert_eq!(legacy.memtable_size_limit(), baseline.memtable_size_limit());
 }
 
 #[test]
@@ -126,7 +123,7 @@ fn should_preserve_independent_cloud_allowances_under_the_flush_cap() {
         .expect("capped cloud runtime flush threshold");
 
     // Assert
-    assert_eq!(capped.memtable_flush_threshold(), cap.get());
+    assert_eq!(capped.memtable_size_limit(), cap.get());
     assert_eq!(capped.memory_budget_bytes(), 192 * MIB);
     assert_eq!(
         capped.cloud_wal_recovery_memory_budget_bytes(),

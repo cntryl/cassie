@@ -38,7 +38,7 @@ fn corrupt_one_posting(cassie: &Cassie) {
         .expect("persisted posting");
     let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
     tx.put(key, b"corrupt-posting".to_vec(), None).unwrap();
-    tx.commit(WriteOptions::sync()).unwrap();
+    tx.commit(WriteOptions::strict()).unwrap();
 }
 
 #[test]

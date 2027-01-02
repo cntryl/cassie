@@ -110,7 +110,9 @@ impl StorageError {
             Self::Native(cntryl_midge::MidgeError::WriteConflict(_)) => {
                 Some(StorageRetryKind::WriteConflict)
             }
-            Self::Native(cntryl_midge::MidgeError::WriteStall(_)) => {
+            Self::Native(cntryl_midge::MidgeError::WriteStall(stall))
+                if stall.reason().can_clear() =>
+            {
                 Some(StorageRetryKind::WriteStall)
             }
             Self::Native(cntryl_midge::MidgeError::Fenced(_)) => Some(StorageRetryKind::Fenced),
@@ -350,7 +352,12 @@ mod tests {
                 StorageRetryKind::WriteConflict,
             ),
             (
-                StorageError::from(cntryl_midge::MidgeError::WriteStall("full".into())),
+                StorageError::from(cntryl_midge::MidgeError::WriteStall(
+                    cntryl_midge::WriteStall::new(
+                        cntryl_midge::WriteStallReason::MemtableMemory,
+                        "full".to_owned(),
+                    ),
+                )),
                 StorageRetryKind::WriteStall,
             ),
             (

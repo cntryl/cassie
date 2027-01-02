@@ -125,7 +125,7 @@ fn open_generation(path: &Path, generation: u64) -> Result<Midge, CassieError> {
     let options = OpenOptions::local(path)
         .local_storage_budget(LOCAL_DISK_BYTES)
         .lease_ttl(Duration::from_secs(2))
-        .lease_clock_skew_tolerance(Duration::ZERO)
+        .lease_clock_skew_tolerance_for_testing(Duration::ZERO)
         .open_timeout(Duration::from_secs(5))
         .writer_handoff(WriterHandoffConfig::new(generation))
         .build()?;

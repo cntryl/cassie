@@ -153,7 +153,10 @@ fn should_preserve_retryable_stall_before_physical_family_publication() {
     // Act
     let stalled = midge.create_physical_family_with(name, || {
         Err(cntryl_midge::MidgeError::WriteStall(
-            "held WAL group".into(),
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::MemtableMemory,
+                "held WAL group".to_owned(),
+            ),
         ))
     });
 
@@ -527,6 +530,7 @@ fn write_after_drop_empty_check(
                 tx.put(key.to_vec(), row.to_vec(), None)
                     .map_err(CassieError::from)?;
                 tx.commit(midge.write_options_buffered())
+                    .map(|_sequence| ())
                     .map_err(CassieError::from)
             });
         release.send(()).expect("resume database retirement");

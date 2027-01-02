@@ -48,12 +48,12 @@ pub(super) fn observe_data_submission<T>(
         super::inject_native_commit_unknown_after_success();
     }
     let result = submit();
-    let policy = match options.policy() {
-        cntryl_midge::DurabilityPolicy::Sync => "local_sync",
-        cntryl_midge::DurabilityPolicy::Buffered => "local_buffered",
-        cntryl_midge::DurabilityPolicy::CloudAsync => "cloud_async",
-        cntryl_midge::DurabilityPolicy::CloudStrict => "cloud_strict",
-        cntryl_midge::DurabilityPolicy::BestEffort => "best_effort",
+    let policy = if options == cntryl_midge::WriteOptions::strict() {
+        "strict"
+    } else if options == cntryl_midge::WriteOptions::buffered() {
+        "buffered"
+    } else {
+        "best_effort"
     };
     if let Some(observer) = OBSERVER.get() {
         observer(DataSubmission {

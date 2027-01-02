@@ -106,7 +106,7 @@ def report(path):
     print("  Native attempts per COMMIT (medians)  " + "  ".join(
         f"{label} {per_commit(key):g}" for label, key in (
             ("total", "native_attempts"), ("buffered", "native_buffered_attempts"),
-            ("sync", "native_sync_attempts"), ("column", "native_column_attempts"),
+            ("strict", "native_strict_attempts"), ("column", "native_column_attempts"),
             ("hash", "native_hash_attempts"), ("time-series", "native_time_series_attempts"),
             ("outside named scopes", "native_primary_attempts"))))
     engine = []

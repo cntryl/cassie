@@ -84,16 +84,12 @@ fn should_keep_the_previous_cloud_replay_profile_with_supplied_native_limits() {
         default.memtable_size_limit()
     );
     assert_eq!(
-        supplied.memtable_flush_threshold(),
-        default.memtable_flush_threshold()
+        supplied.memtable_size_limit(),
+        default.memtable_size_limit()
     );
     assert_eq!(
         supplied.transaction_memory_pool_size(),
         default.transaction_memory_pool_size()
-    );
-    assert_eq!(
-        supplied.cloud_write_policy_value(),
-        default.cloud_write_policy_value()
     );
 }
 
@@ -470,7 +466,7 @@ fn should_reject_a_provider_name_in_storage_mode() {
 }
 
 #[test]
-fn should_map_background_cloud_durability_to_cloud_async_writes() {
+fn should_map_background_cloud_durability_to_strict_writes() {
     // Arrange
     let values = HashMap::from([
         ("CASSIE_STORAGE_MODE", "cloud"),
@@ -484,7 +480,7 @@ fn should_map_background_cloud_durability_to_cloud_async_writes() {
     let config = open_config_from(Path::new("./unused"), &reader(values)).expect("cloud config");
 
     // Assert
-    assert_eq!(config.write_policy.buffered(), WriteOptions::cloud_async());
+    assert_eq!(config.write_policy.buffered(), WriteOptions::strict());
 }
 
 #[test]
@@ -529,7 +525,7 @@ fn should_select_wal_backed_buffered_policies() {
     // Arrange
     let cases = [
         (WritePolicy::Local, WriteOptions::buffered()),
-        (WritePolicy::CloudBackground, WriteOptions::cloud_async()),
+        (WritePolicy::CloudBackground, WriteOptions::strict()),
     ];
 
     // Act
@@ -538,7 +534,7 @@ fn should_select_wal_backed_buffered_policies() {
     // Assert
     for (actual, expected) in actual {
         assert_eq!(actual, expected);
-        assert!(!actual.is_best_effort());
+        assert_ne!(actual, WriteOptions::best_effort());
     }
 }
 
@@ -547,7 +543,7 @@ fn should_use_buffered_policy_for_compatibility_publication() {
     // Arrange
     let cases = [
         (WritePolicy::Local, WriteOptions::buffered()),
-        (WritePolicy::CloudBackground, WriteOptions::cloud_async()),
+        (WritePolicy::CloudBackground, WriteOptions::strict()),
     ];
 
     // Act
@@ -556,7 +552,7 @@ fn should_use_buffered_policy_for_compatibility_publication() {
     // Assert
     for (actual, expected) in actual {
         assert_eq!(actual, expected);
-        assert!(!actual.is_best_effort());
+        assert_ne!(actual, WriteOptions::best_effort());
     }
 }
 

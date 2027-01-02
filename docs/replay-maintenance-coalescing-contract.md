@@ -26,9 +26,8 @@ While debt is pending, direct hash reads retain their incomplete-coverage behavi
 SQL projection views and export manifests must present pending coverage without
 advertising a prior root as current. Row and checkpoint reads remain available.
 The worker refreshes visible metadata only after a generation-fenced publication.
-The foreground and background commits keep the published Midge 0.12.1 buffered
-WAL policy on local storage. Cloud commits wait for the fsync of the local cache,
-but not for the upload. Cassie adds no wait of its own. The
+The foreground and background commits keep the published Midge 0.13.0 buffered
+WAL policy on local storage. Cloud commits wait for the upload of their log. Cassie adds no wait of its own. The
 released native WAL writer can still serialize writes with already-running syncs.
 
 The same-binary local pgwire experiment accepted all 150 measured indexed replay
@@ -44,7 +43,7 @@ the previous inline path and its retained fallbacks.
 
 Cassie-owned Midge transactions request WAL-backed publication under the
 [SQL transaction contract](sql-replayable-transaction-contract.md). Local and
-memory writes use `Buffered` and cloud writes use `CloudAsync`. Ordinary SQL and
+memory writes use `buffered()` and cloud writes use `strict()`. Ordinary SQL and
 maintenance use this policy without a transaction declaration. Synchronous
 durability requests are rejected. Compatibility admission and native lifecycle
 and resource-pressure flushes have their own ordering requirements.

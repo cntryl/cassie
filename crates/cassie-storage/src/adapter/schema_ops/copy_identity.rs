@@ -116,6 +116,7 @@ impl Midge {
             None,
         )?;
         tx.commit(self.write_options_buffered())
+            .map(|_sequence| ())
             .map_err(CassieError::from)
     }
 

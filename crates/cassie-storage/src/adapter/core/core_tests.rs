@@ -64,7 +64,7 @@ fn should_bootstrap_a_fresh_cloud_backed_namespace() {
                 .into()
         )
     );
-    assert_eq!(midge.write_options_buffered(), WriteOptions::cloud_async());
+    assert_eq!(midge.write_options_buffered(), WriteOptions::strict());
     drop(midge);
     for attempt in 0..10 {
         match std::fs::remove_dir_all(&cache) {

@@ -91,6 +91,6 @@ fn rewrite_sidecar_generation(cassie: &Cassie, collection: &str, generation: u64
         raw[5..13].copy_from_slice(&generation.to_be_bytes());
         tx.put(key, raw, None).expect("write stale sidecar");
     }
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit stale sidecar");
 }

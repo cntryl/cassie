@@ -107,7 +107,7 @@ fn should_commit_a_single_row_write_at_most_twice() {
     for (sql, (native, appends)) in writes.into_iter().zip(commits) {
         assert_eq!(native.attempted, 2, "{sql}: {native:?}");
         assert_eq!(native.succeeded, 2, "{sql}: {native:?}");
-        assert_eq!(native.local_buffered_attempts, 2, "{sql}: {native:?}");
+        assert_eq!(native.buffered_attempts, 2, "{sql}: {native:?}");
         assert_eq!(native.primary_attempts, 1, "{sql}: {native:?}");
         assert_eq!(native.hash_maintenance_attempts, 1, "{sql}: {native:?}");
         assert_eq!(appends, 2, "{sql}: WAL appends");
@@ -550,7 +550,7 @@ fn should_rebuild_a_damaged_column_index_at_startup() {
         .expect("open a transaction");
     tx.put(segment, b"damaged".to_vec(), None)
         .expect("damage the segment");
-    tx.commit(WriteOptions::sync()).expect("store the damage");
+    tx.commit(WriteOptions::strict()).expect("store the damage");
     drop(store);
 
     // Act

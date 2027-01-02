@@ -63,7 +63,10 @@ mod tests {
 
     fn stall() -> CassieError {
         CassieError::from(cntryl_midge::MidgeError::WriteStall(
-            "memtable full".to_string(),
+            cntryl_midge::WriteStall::new(
+                cntryl_midge::WriteStallReason::MemtableMemory,
+                "memtable full".to_owned(),
+            ),
         ))
     }
 

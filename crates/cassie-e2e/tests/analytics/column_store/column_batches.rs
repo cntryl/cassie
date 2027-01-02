@@ -316,7 +316,7 @@ fn should_fallback_to_row_blobs_for_corrupt_column_segment() {
         let mut tx = cassie.midge.data_tx(TransactionMode::ReadWrite).unwrap();
         tx.put(segment_key, b"not-json".to_vec(), None)
             .unwrap();
-        tx.commit(WriteOptions::sync()).unwrap();
+        tx.commit(WriteOptions::strict()).unwrap();
 
         // Act
         let result = cassie

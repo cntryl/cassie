@@ -64,7 +64,7 @@ impl WritePolicy {
     pub(super) fn buffered(self) -> WriteOptions {
         match self {
             Self::Local => WriteOptions::buffered(),
-            Self::CloudBackground => WriteOptions::cloud_async(),
+            Self::CloudBackground => WriteOptions::strict(),
         }
     }
 }

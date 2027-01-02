@@ -51,7 +51,7 @@ fn put_strict(storage: &Midge, database: &str) {
         .expect("issue native writer");
     tx.put(KEY.to_vec(), database.as_bytes().to_vec(), None)
         .expect("stage database-specific sentinel");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("acknowledge strict native commit");
 }
 

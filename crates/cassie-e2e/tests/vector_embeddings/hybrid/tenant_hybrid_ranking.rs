@@ -339,7 +339,7 @@ fn damage_fulltext_manifest(cassie: &Cassie) {
         .data_tx(TransactionMode::ReadWrite)
         .expect("transaction");
     tx.put(key, b"corrupt".to_vec(), None).expect("damage");
-    tx.commit(WriteOptions::sync()).expect("commit damage");
+    tx.commit(WriteOptions::strict()).expect("commit damage");
 }
 
 #[test]

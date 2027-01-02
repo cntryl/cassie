@@ -82,7 +82,7 @@ fn should_retry_bootstrap_after_initial_layout_admission_fails() {
             .expect("marker writer");
         tx.put(key_encoding::layout_marker_key(), value.to_vec(), None)
             .expect("write marker");
-        tx.commit(cntryl_midge::WriteOptions::sync())
+        tx.commit(cntryl_midge::WriteOptions::strict())
             .expect("commit marker");
     };
     write_marker(b"unsupported marker");

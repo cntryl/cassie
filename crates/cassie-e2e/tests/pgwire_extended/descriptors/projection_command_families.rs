@@ -348,7 +348,7 @@ fn corrupt_first_row_hash(cassie: &Cassie, table: &str) {
         .put(key, value, None)
         .expect("stage stale row hash");
     transaction
-        .commit(cntryl_midge::WriteOptions::sync())
+        .commit(cntryl_midge::WriteOptions::strict())
         .expect("commit stale row hash");
 }
 

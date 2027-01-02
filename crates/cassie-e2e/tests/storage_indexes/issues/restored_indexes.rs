@@ -37,7 +37,7 @@ fn make_the_column_index_old(cassie: &Cassie) {
         .database_tx("shop", TransactionMode::ReadWrite)
         .expect("open a transaction");
     tx.put(key, raw, None).expect("write the old manifest");
-    tx.commit(WriteOptions::sync())
+    tx.commit(WriteOptions::strict())
         .expect("commit the manifest");
 }
 

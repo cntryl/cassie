@@ -46,8 +46,7 @@ fn should_name_the_two_commit_policies_that_cassie_uses() {
         .expect("REC-08");
 
     // Act
-    let named = ["Buffered", "CloudAsync", "CloudStrict"]
-        .map(|policy| record.to_lowercase().contains(&policy.to_lowercase()));
+    let named = ["`buffered()`", "`strict()`", "CloudAsync"].map(|policy| record.contains(policy));
 
     // Assert
     assert_eq!(named, [true, true, false], "{record}");

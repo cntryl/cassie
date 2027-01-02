@@ -108,6 +108,11 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
     } else {
         None
     };
+    let bpchar_argument = function
+        .args
+        .first()
+        .is_some_and(|argument| is_bpchar_expression(argument, row));
+    let blank_padded_nullif = nullif_uses_blank_padded_comparison(function, row);
     evaluate_pg_input_is_valid(name, args, controls).or_else(|| {
         crate::types::extended::operations::function(name, args)
             .map(|result| {
@@ -131,6 +136,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                     args,
                     controls,
                     super::conditional::jsonb(function, row),
+                    blank_padded_nullif,
                 )
             })
             .or_else(|| {
@@ -170,7 +176,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                         .and_then(|metadata| regex_functions::evaluate(metadata.id, args, controls))
                 })
                 .or_else(|| text_transform::evaluate(local, args, controls))
-                .or_else(|| text_scalar::evaluate(local, args))
+                .or_else(|| text_scalar::evaluate(local, args, bpchar_argument))
                 .or_else(|| text_format::evaluate(local, args, controls))
                 .or_else(|| evaluate_text_function(local, args))
             })
@@ -181,6 +187,34 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
             .or_else(|| evaluate_cast_function(name, args, controls))
             .or_else(|| (name == "time_bucket").then(|| evaluate_time_bucket(args)))
     })
+}
+
+fn nullif_uses_blank_padded_comparison<R: RowAccess + ?Sized>(
+    function: &FunctionCall,
+    row: &R,
+) -> bool {
+    let name = function.name.rsplit('.').next().unwrap_or(&function.name);
+    let [left, right] = function.args.as_slice() else {
+        return false;
+    };
+    name.eq_ignore_ascii_case("nullif")
+        && is_bpchar_expression(left, row)
+        && (is_bpchar_expression(right, row) || matches!(right, Expr::StringLiteral(_)))
+}
+
+fn is_bpchar_expression<R: RowAccess + ?Sized>(expression: &Expr, row: &R) -> bool {
+    match expression {
+        Expr::Cast { data_type, .. } => {
+            matches!(data_type.flattened(), DataType::Char { .. })
+        }
+        Expr::Column(name) => row
+            .column_type(name)
+            .is_some_and(|data_type| matches!(data_type.flattened(), DataType::Char { .. })),
+        Expr::Subquery(subquery) => subquery
+            .result_type()
+            .is_some_and(|data_type| matches!(data_type.flattened(), DataType::Char { .. })),
+        _ => false,
+    }
 }
 
 fn path_owner<'a>(name: &str, context: EvalContext<'a>) -> Option<&'a super::EvaluationMemory> {

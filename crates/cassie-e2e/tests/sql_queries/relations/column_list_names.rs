@@ -164,6 +164,36 @@ fn should_keep_the_quoted_names_that_a_short_list_leaves_out() {
     assert_eq!(viewed, vec![ints(&[1, 2])]);
 }
 
+/// Refs #2779.
+#[test]
+fn should_keep_unbounded_bpchar_as_the_ctas_column_type() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2779-bpchar-ctas",
+        &["CREATE TABLE t (b bpchar)", "INSERT INTO t VALUES ('abc')"],
+    );
+
+    // Act
+    fixture
+        .execute("CREATE TABLE c AS SELECT b FROM t")
+        .expect("create table as keeps the selected type");
+    let direct_column = fixture.rows("SELECT length(b), nullif(b, 'abc '::bpchar) FROM t");
+    let source = fixture
+        .execute("SELECT b FROM t")
+        .expect("read source type");
+    let copied = fixture
+        .execute("SELECT b FROM c")
+        .expect("read copied type");
+
+    // Assert
+    assert_eq!(source.columns()[0].type_oid, 1_042);
+    assert_eq!(source.columns()[0].atttypmod, -1);
+    assert_eq!(copied.columns()[0].type_oid, 1_042);
+    assert_eq!(copied.columns()[0].atttypmod, -1);
+    assert_eq!(direct_column, vec![vec![Value::Int64(3), Value::Null]]);
+    assert_eq!(copied.rows(), &[vec![Value::String("abc".to_owned())]]);
+}
+
 #[test]
 fn should_refuse_more_names_than_declared_columns() {
     // Arrange

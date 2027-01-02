@@ -269,8 +269,8 @@ fn should_apply_selected_cloud_policy_to_replay_commit() {
     assert_eq!(writes.best_effort_attempts, 0);
     assert_eq!(writes.primary_buffered_attempts, 1);
     assert_eq!(writes.buffered_attempts, writes.attempted, "{writes:?}");
-    assert!(writes.column_maintenance_attempts > 0, "{writes:?}");
-    assert!(writes.hash_maintenance_attempts > 1, "{writes:?}");
+    // Maintenance is deferred past the acknowledgement, as on local storage.
+    assert_eq!(writes.attempted, writes.primary_attempts, "{writes:?}");
 }
 
 #[test]

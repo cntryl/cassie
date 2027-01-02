@@ -697,3 +697,35 @@ fn should_check_the_statement_of_a_call_as_its_transaction_allows() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2868.
+#[test]
+fn should_store_sql_null_from_a_row_subquery_in_a_json_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, j JSONB, n INT)",
+        "CREATE TABLE needed (id INT PRIMARY KEY, j JSONB NOT NULL, n INT)",
+        r#"INSERT INTO t VALUES (1, '{"a":1}', 1), (2, '{"a":1}', 1), (3, '{"a":1}', 1)"#,
+        r#"INSERT INTO needed VALUES (1, '{"a":1}', 1)"#,
+    ]);
+    let script = [
+        sql("UPDATE t SET (j, n) = (SELECT NULL::jsonb, 2) WHERE id = 1").completes("UPDATE 1"),
+        sql("MERGE INTO t USING (SELECT 2 AS id) s ON t.id = s.id \
+             WHEN MATCHED THEN UPDATE SET (j, n) = (SELECT NULL::jsonb, 3)")
+        .completes("MERGE 1"),
+        sql("UPDATE t SET (j, n) = (SELECT 'null'::jsonb, 4) WHERE id = 3").completes("UPDATE 1"),
+        sql("SELECT id, j IS NULL, j, n FROM t ORDER BY id").returns(&[
+            "1|t|NULL|2",
+            "2|t|NULL|3",
+            "3|f|null|4",
+        ]),
+        sql("UPDATE needed SET (j, n) = (SELECT NULL::jsonb, 2)").fails("23502"),
+        sql("SELECT n FROM needed").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

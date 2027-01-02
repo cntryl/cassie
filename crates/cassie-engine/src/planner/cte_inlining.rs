@@ -112,6 +112,10 @@ fn expand(
         let Some(input) = Input::new(&plan.source, cte, select, controls)? else {
             break;
         };
+        // A reader that the definition cannot be written into keeps the shared evaluation.
+        if !accepts(plan, &input, controls)? {
+            return Ok(changed);
+        }
         let extra = estimate(plan, &input, controls)?;
         memory.try_grow(mul(
             add(
@@ -215,7 +219,9 @@ fn references(
             if !eligibility::select(select, catalog, controls)? {
                 return Ok(false);
             }
-            let select = producer::copy(cte, select, controls, memory)?;
+            let Some(select) = producer::copy(cte, select, controls, memory)? else {
+                return Ok(false);
+            };
             *source = QuerySource::Subquery {
                 alias: name.clone(),
                 select,
@@ -225,6 +231,51 @@ fn references(
         }
         _ => Ok(false),
     }
+}
+
+/// Whether every expression of the reader can be rewritten over the definition.
+fn accepts(
+    plan: &LogicalPlan,
+    input: &Input<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<bool, CassieError> {
+    for item in &plan.projection {
+        let accepted = match item {
+            SelectItem::Column { name, .. } => input.binds(name),
+            SelectItem::Expr { expr, .. } => input.accepts(expr, controls)?,
+            SelectItem::Function { function, .. } => {
+                let mut accepted = true;
+                for expr in function.expressions() {
+                    accepted &= input.accepts(expr, controls)?;
+                }
+                accepted
+            }
+            SelectItem::Wildcard | SelectItem::WindowFunction { .. } => false,
+        };
+        if !accepted {
+            return Ok(false);
+        }
+    }
+    let order = plan
+        .order
+        .iter()
+        .map(|item| &item.expr)
+        .filter(|expr| !output_alias(expr, &plan.projection));
+    for expr in plan
+        .filter
+        .iter()
+        .chain(plan.having.iter())
+        .chain(&plan.group_by)
+        .chain(&plan.distinct_on)
+        .chain(plan.limit.iter())
+        .chain(plan.offset.iter())
+        .chain(order)
+    {
+        if !input.accepts(expr, controls)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn estimate(

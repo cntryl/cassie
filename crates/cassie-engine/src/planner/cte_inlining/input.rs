@@ -121,6 +121,30 @@ impl<'a> Input<'a> {
         let field = path.field_lookup_key();
         self.bindings.get(&field)
     }
+    pub(super) fn binds(&self, name: &str) -> bool {
+        self.column(name).is_some()
+    }
+    /// Whether `rewrite` can express `expr`: each column is one of the definition, and no
+    /// subquery, whose own names would need the same substitution, is part of it.
+    pub(super) fn accepts(
+        &self,
+        expr: &Expr,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        controls.check_interruption()?;
+        if let Expr::Column(name) = expr {
+            return Ok(self.binds(name));
+        }
+        if expr.is_subquery_node() {
+            return Ok(false);
+        }
+        let mut accepted = true;
+        expr.try_visit_children(|child| {
+            accepted = accepted && self.accepts(child, controls)?;
+            Ok::<_, CassieError>(())
+        })?;
+        Ok(accepted)
+    }
     pub(super) fn estimate(
         &self,
         expr: &Expr,

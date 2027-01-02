@@ -10,9 +10,12 @@ fn evaluate_without_numeric_power(
     name: &str,
     args: &[Value],
 ) -> Option<Result<Value, Error<Infallible>>> {
-    evaluate(name, args, |_, _| {
-        unreachable!("numeric power was not expected")
-    })
+    evaluate(
+        name,
+        args,
+        |_, _| unreachable!("numeric power was not expected"),
+        || Ok(()),
+    )
 }
 
 #[test]
@@ -25,10 +28,15 @@ fn should_choose_numeric_power_for_exact_decimal_inputs() {
     let mut admitted_inputs = None;
 
     // Act
-    let result = evaluate("power", &args, |base, exponent| {
-        admitted_inputs = Some((base.clone(), exponent.clone()));
-        Ok::<_, Infallible>(Numeric::from_i64(8))
-    });
+    let result = evaluate(
+        "power",
+        &args,
+        |base, exponent| {
+            admitted_inputs = Some((base.clone(), exponent.clone()));
+            Ok::<_, Infallible>(Numeric::from_i64(8))
+        },
+        || Ok(()),
+    );
 
     // Assert
     assert_eq!(
@@ -52,10 +60,15 @@ fn should_choose_float_power_when_float_input_selects_that_overload() {
     let mut numeric_kernel_called = false;
 
     // Act
-    let result = evaluate("power", &args, |_, _| {
-        numeric_kernel_called = true;
-        Ok::<_, Infallible>(Numeric::from_i64(8))
-    });
+    let result = evaluate(
+        "power",
+        &args,
+        |_, _| {
+            numeric_kernel_called = true;
+            Ok::<_, Infallible>(Numeric::from_i64(8))
+        },
+        || Ok(()),
+    );
 
     // Assert
     assert!(!numeric_kernel_called);
@@ -140,4 +153,32 @@ fn should_report_float_power_range_errors() {
         underflow_result,
         Some(Err(Error::FloatPowerUnderflow))
     ));
+}
+
+/// Refs #2959
+#[test]
+fn should_pass_an_interruption_through_numeric_logarithms() {
+    // Arrange
+    let numeric = |value| Value::Typed(TypedValue::Numeric(Numeric::from_i64(value)));
+    let calls: [(&str, Vec<Value>); 4] = [
+        ("ln", vec![numeric(2)]),
+        ("log", vec![numeric(2)]),
+        ("log10", vec![numeric(2)]),
+        ("log", vec![numeric(2), numeric(3)]),
+    ];
+
+    // Act
+    let results = calls.map(|(name, args)| {
+        evaluate(
+            name,
+            &args,
+            |_, _| unreachable!("numeric power was not expected"),
+            || Err("canceled"),
+        )
+    });
+
+    // Assert
+    for result in results {
+        assert!(matches!(result, Some(Err(Error::Caller("canceled")))));
+    }
 }

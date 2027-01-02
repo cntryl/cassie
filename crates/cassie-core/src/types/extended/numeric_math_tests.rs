@@ -420,6 +420,77 @@ fn should_preserve_near_unity_numeric_powers_with_large_integral_exponents() {
     assert_eq!(actual, cases.map(|(_, _, expected)| expected));
 }
 
+/// Refs #2959
+#[test]
+fn should_take_the_logarithm_of_a_very_small_numeric() {
+    // Arrange
+    let tiny = numeric("1e-2000");
+    let smallest = numeric("1e-16383");
+    let digits = numeric("1.25e-1500");
+    let zeros = "0".repeat(1000);
+
+    // Act
+    let natural = text(ln(&tiny));
+    let ordinary = text(ln(&numeric("10")));
+    let sum = text(ln(&digits));
+    let logarithms = [
+        text(log(&numeric("10"), &tiny)),
+        text(log(&numeric("10"), &smallest)),
+        text(log(&numeric("0.1"), &tiny)),
+        text(log(&tiny, &numeric("10"))),
+    ];
+
+    // Assert
+    assert!(natural.starts_with("-4605.170185988091368035982909368728415202202977257545952066655"));
+    assert!(ordinary.starts_with("2.302585092994045"));
+    // -1500 * ln(10) + ln(1.25)
+    assert!(sum.starts_with("-3453.654495939"));
+    for result in [&natural, &sum] {
+        assert_eq!(result.split_once('.').expect("fraction").1.len(), 1000);
+    }
+    assert_eq!(
+        logarithms,
+        [
+            format!("-2000.{zeros}"),
+            format!("-16383.{zeros}"),
+            format!("2000.{zeros}"),
+            format!("-0.0005{}", "0".repeat(996)),
+        ]
+    );
+}
+
+/// Refs #2959
+#[test]
+fn should_stop_logarithms_between_their_steps() {
+    // Arrange
+    let value = numeric("1.25e-1500");
+    let ten = numeric("10");
+    let stop_at = |limit: usize, seen: &std::cell::Cell<usize>| {
+        seen.set(seen.get() + 1);
+        if seen.get() == limit {
+            Err("canceled")
+        } else {
+            Ok(())
+        }
+    };
+    let (natural_seen, based_seen) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+
+    // Act
+    let natural = super::ln_with_check(&value, &mut || stop_at(40, &natural_seen));
+    let based = super::log_with_check(&ten, &value, &mut || stop_at(40, &based_seen));
+
+    // Assert
+    assert!(matches!(
+        natural,
+        Err(super::PowerError::Interruption("canceled"))
+    ));
+    assert!(matches!(
+        based,
+        Err(super::PowerError::Interruption("canceled"))
+    ));
+    assert_eq!((natural_seen.get(), based_seen.get()), (40, 40));
+}
+
 /// Refs #2960
 #[test]
 fn should_take_the_square_root_of_a_numeric_with_a_large_scale() {

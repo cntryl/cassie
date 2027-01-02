@@ -3,7 +3,7 @@ use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
-use super::{pow10, Numeric, TypeInputError, MAX_DISPLAY_SCALE, MAX_DSCALE};
+use super::{pow10, small, Numeric, TypeInputError, MAX_DISPLAY_SCALE, MAX_DSCALE};
 
 /// `NUMERIC_MIN_SIG_DIGITS`.
 const MIN_SIG_DIGITS: i64 = 16;
@@ -518,14 +518,34 @@ fn exp_fixed_with_check<E>(
     Ok(sum)
 }
 
-/// `ln(x)` for a positive fixed-point `x`.
-fn ln_fixed(work: &Fixed, x: &BigInt) -> BigInt {
-    match ln_fixed_with_check(work, x, &mut || Ok::<(), std::convert::Infallible>(())) {
-        Ok(value) => value,
-        Err(never) => match never {},
+/// `ln(mantissa / 10^scale)` for a positive `mantissa`. Powers of ten are taken
+/// out before the value is cut to the working digits, which would turn a value
+/// with more decimal places than that into zero.
+fn ln_decimal_with_check<E>(
+    work: &Fixed,
+    mantissa: &BigInt,
+    scale: u32,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<BigInt, E> {
+    check()?;
+    let digits = i64::try_from(small::digit_count(mantissa.magnitude())).unwrap_or(i64::MAX);
+    let weight = digits - i64::from(scale);
+    // Values from 0.1 up to 10 are in the range of the series as they are.
+    let (tens, scale) = if matches!(weight, 0 | 1) {
+        (0, scale)
+    } else {
+        (weight - 1, u32::try_from(digits - 1).unwrap_or(u32::MAX))
+    };
+    let x = Fixed::from_numeric(mantissa, scale, work.digits);
+    let result = ln_fixed_with_check(work, &x.value, check)?;
+    if tens == 0 {
+        return Ok(result);
     }
+    let ten = Fixed::from_numeric(&BigInt::from(10u8), 0, work.digits);
+    Ok(result + ln_fixed_with_check(work, &ten.value, check)? * tens)
 }
 
+/// `ln(x)` for a positive fixed-point `x`.
 fn ln_fixed_with_check<E>(
     work: &Fixed,
     x: &BigInt,
@@ -644,15 +664,37 @@ fn working_digits(scale: u32, magnitude: i64) -> u32 {
     u32::try_from(i64::from(scale) + magnitude.max(0) + 20).unwrap_or(u32::MAX)
 }
 
+/// Runs an interruptible calculation that nothing interrupts.
+fn uninterrupted(
+    result: Result<Numeric, PowerError<std::convert::Infallible>>,
+) -> Result<Numeric, TypeInputError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(PowerError::TypeInput(error)) => Err(error),
+        Err(PowerError::Interruption(never)) => match never {},
+    }
+}
+
 /// `ln(numeric)`.
 ///
 /// # Errors
 /// Returns `2201E` for zero or negative input.
 pub fn ln(value: &Numeric) -> Result<Numeric, TypeInputError> {
+    uninterrupted(ln_with_check(value, &mut || Ok(())))
+}
+
+/// [`ln`] that stops when `check` fails.
+///
+/// # Errors
+/// Returns `2201E` for zero or negative input, or the error of `check`.
+pub fn ln_with_check<E>(
+    value: &Numeric,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Numeric, PowerError<E>> {
     match value {
         Numeric::NaN | Numeric::Infinity => return Ok(value.clone()),
         Numeric::NegInfinity => {
-            return Err(error("2201E", "cannot take logarithm of a negative number"))
+            return Err(error("2201E", "cannot take logarithm of a negative number").into())
         }
         Numeric::Finite { .. } => {}
     }
@@ -663,8 +705,8 @@ pub fn ln(value: &Numeric) -> Result<Numeric, TypeInputError> {
         value: BigInt::zero(),
         digits: working_digits(result_scale, 0),
     };
-    let x = Fixed::from_numeric(&mantissa, scale, work.digits);
-    let value = ln_fixed(&work, &x.value);
+    let value =
+        ln_decimal_with_check(&work, &mantissa, scale, check).map_err(PowerError::Interruption)?;
     Ok(Fixed {
         value,
         digits: work.digits,
@@ -677,16 +719,29 @@ pub fn ln(value: &Numeric) -> Result<Numeric, TypeInputError> {
 /// # Errors
 /// Returns `2201E` for invalid logarithm inputs and `22012` for base 1.
 pub fn log(base: &Numeric, value: &Numeric) -> Result<Numeric, TypeInputError> {
+    uninterrupted(log_with_check(base, value, &mut || Ok(())))
+}
+
+/// [`log`] that stops when `check` fails.
+///
+/// # Errors
+/// Returns `2201E` for invalid logarithm inputs, `22012` for base 1, or the
+/// error of `check`.
+pub fn log_with_check<E>(
+    base: &Numeric,
+    value: &Numeric,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Numeric, PowerError<E>> {
     if base.is_nan() || value.is_nan() {
         return Ok(Numeric::NaN);
     }
     let (base_mantissa, base_scale) = match base {
         Numeric::Infinity => {
-            return if matches!(value, Numeric::Infinity) {
-                Ok(Numeric::NaN)
-            } else {
-                ln_checked(value).map(|_| Numeric::from_i64(0))
+            if matches!(value, Numeric::Infinity) {
+                return Ok(Numeric::NaN);
             }
+            ln_checked(value)?;
+            return Ok(Numeric::from_i64(0));
         }
         base => ln_checked(base)?,
     };
@@ -704,17 +759,13 @@ pub fn log(base: &Numeric, value: &Numeric) -> Result<Numeric, TypeInputError> {
         value: BigInt::zero(),
         digits: working_digits(result_scale, result_dweight.abs()),
     };
-    let ln_base = ln_fixed(
-        &work,
-        &Fixed::from_numeric(&base_mantissa, base_scale, work.digits).value,
-    );
+    let ln_base = ln_decimal_with_check(&work, &base_mantissa, base_scale, check)
+        .map_err(PowerError::Interruption)?;
     if ln_base.is_zero() {
-        return Err(division_by_zero());
+        return Err(division_by_zero().into());
     }
-    let ln_value = ln_fixed(
-        &work,
-        &Fixed::from_numeric(&mantissa, scale, work.digits).value,
-    );
+    let ln_value =
+        ln_decimal_with_check(&work, &mantissa, scale, check).map_err(PowerError::Interruption)?;
     let quotient = work.divide(&ln_value, &ln_base);
     Ok(Fixed {
         value: quotient,

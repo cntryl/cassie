@@ -1,4 +1,5 @@
 #![allow(unused_imports, dead_code)]
+use crate::support_sql_fixture::sql_fixture_with_config;
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{
@@ -61,6 +62,36 @@ fn should_not_apply_column_defaults_during_update_or_upsert() {
 
             let _ = std::fs::remove_dir_all(path);
         });
+}
+
+/// Refs #2773
+#[test]
+fn should_join_comma_sources_for_update_from_equalities() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+    config.limits.query_memory_budget_bytes = 32 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("update-comma-source-join", &[], config);
+    for sql in [
+        "CREATE TABLE a (k INT PRIMARY KEY, x INT)",
+        "CREATE TABLE b (k INT PRIMARY KEY)",
+        "CREATE TABLE c3 (k INT PRIMARY KEY, cx INT)",
+        "INSERT INTO a SELECT k, k FROM generate_series(1, 20000) AS rows(k)",
+        "INSERT INTO b SELECT k FROM generate_series(1, 5000) AS rows(k)",
+        "INSERT INTO c3 VALUES (10, 1)",
+    ] {
+        fixture.execute(sql).unwrap();
+    }
+
+    // Act
+    let update = fixture.execute(
+        "UPDATE c3 SET cx = 0 FROM a, b \
+         WHERE a.x = b.k AND c3.k = a.k AND (a.k > 7 OR b.k < 9)",
+    );
+    let rows = fixture.rows("SELECT cx FROM c3 WHERE k = 10");
+
+    // Assert
+    assert_eq!(update.expect("update joined sources").command(), "UPDATE 1");
+    assert_eq!(rows, vec![vec![Value::Int64(0)]]);
 }
 
 #[test]

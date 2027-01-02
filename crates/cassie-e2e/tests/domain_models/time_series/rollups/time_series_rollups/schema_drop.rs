@@ -42,7 +42,7 @@ fn totals(cassie: &Cassie, session: &cassie::app::CassieSession) -> Vec<Vec<Valu
 
 /// Refs #2817
 #[test]
-fn should_drop_rollups_and_retention_policies_with_their_schema() {
+fn should_drop_rollups_as_well_as_retention_policies_with_their_schema() {
     // Arrange
     use_local_storage();
     let _rollup_guard = ROLLUP_FAILPOINT_GUARD.lock().unwrap();

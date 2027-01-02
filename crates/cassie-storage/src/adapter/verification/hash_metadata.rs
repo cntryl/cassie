@@ -63,7 +63,6 @@ impl HashChanges<'_> {
 #[derive(Clone, Copy)]
 pub(super) enum HashPublication<'a> {
     Eager {
-        contents: (&'a [RowHashRecord], &'a [RangeHashRecord]),
         root: &'a RootHashRecord,
         changes: &'a HashChanges<'a>,
     },
@@ -114,8 +113,6 @@ impl Midge {
     pub(super) fn update_projection_hash_metadata(
         &self,
         collection: &str,
-        rows: &[RowHashRecord],
-        ranges: &[RangeHashRecord],
         root: &RootHashRecord,
     ) -> Result<(), CassieError> {
         let mut metadata = self.projection_metadata(collection)?.unwrap_or_else(|| {
@@ -124,7 +121,7 @@ impl Midge {
                 u32::try_from(root.schema_epoch).unwrap_or(u32::MAX),
             )
         });
-        Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
+        Self::populate_projection_hash_metadata(&mut metadata, root);
         #[cfg(feature = "replay-benchmark-observation")]
         {
             self.put_projection_metadata_for_hash_stage(&metadata, HashCommitStage::LegacyMetadata)
@@ -137,8 +134,6 @@ impl Midge {
 
     pub(super) fn populate_projection_hash_metadata(
         metadata: &mut ProjectionMeta,
-        rows: &[RowHashRecord],
-        ranges: &[RangeHashRecord],
         root: &RootHashRecord,
     ) {
         let state = root.state.as_projection_state();
@@ -146,12 +141,12 @@ impl Midge {
         metadata.hashes = crate::catalog::ProjectionHashMeta {
             algorithm: hash_algorithm_metadata(),
             rows: crate::catalog::ProjectionHashCoverageMeta {
-                state: if rows.is_empty() {
+                state: if root.row_count == 0 {
                     crate::catalog::ProjectionVerificationState::Empty
                 } else {
                     state.clone()
                 },
-                row_count: rows.len() as u64,
+                row_count: root.row_count,
                 range_count: 0,
                 source_checkpoint: metadata.source_checkpoint.clone(),
                 projection_version_id: metadata.active_version.clone(),
@@ -160,13 +155,13 @@ impl Midge {
                 last_error: None,
             },
             ranges: crate::catalog::ProjectionHashCoverageMeta {
-                state: if ranges.is_empty() {
+                state: if root.range_count == 0 {
                     crate::catalog::ProjectionVerificationState::Empty
                 } else {
                     state.clone()
                 },
-                row_count: rows.len() as u64,
-                range_count: ranges.len() as u64,
+                row_count: root.row_count,
+                range_count: root.range_count,
                 source_checkpoint: metadata.source_checkpoint.clone(),
                 projection_version_id: metadata.active_version.clone(),
                 last_computed_ms: computed_ms,
@@ -273,12 +268,8 @@ impl Midge {
         };
         let publish = || -> Result<(), CassieError> {
             match publication {
-                HashPublication::Eager {
-                    contents: (rows, ranges),
-                    root,
-                    changes,
-                } => {
-                    Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
+                HashPublication::Eager { root, changes } => {
+                    Self::populate_projection_hash_metadata(&mut metadata, root);
                     changes.stage(&mut tx)?;
                     super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
                 }

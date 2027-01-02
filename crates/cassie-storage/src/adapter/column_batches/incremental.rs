@@ -5,13 +5,16 @@ use super::{
     ColumnBatchMetadata, ColumnBatchRow, ColumnBatchSegmentMeta, IndexMeta, Midge,
 };
 use crate::adapter::AdapterTransaction;
-use crate::column_batch_format_v1::encode_manifest;
+use crate::column_batch_format_v1::{decode_manifest, encode_manifest};
 use crate::row_blob::RowSchema;
 
 mod segments;
 use segments::{
     allocate_segment, compact_touched_ranges, split_oversized_segments, WorkingSegment,
 };
+
+/// Each commit then stays far below the size that Midge validates at once.
+const GARBAGE_KEYS_PER_COMMIT: usize = 1_000;
 
 pub(super) struct IncrementalWork {
     manifest_read_bytes: usize,
@@ -154,29 +157,53 @@ impl Midge {
     pub(super) fn garbage_collect_column_batch_revisions(
         &self,
         index: &IndexMeta,
-        metadata: &ColumnBatchMetadata,
+    ) -> Result<usize, CassieError> {
+        let removed = self.remove_unnamed_column_batches(index)?;
+        self.record_column_batch_orphan_cleanup(removed);
+        Ok(removed)
+    }
+
+    /// Removes the keys of `index` that its stored manifest does not name. A pass
+    /// collects keys only, and never all of them: the values can be as large as
+    /// the table.
+    pub(super) fn remove_unnamed_column_batches(
+        &self,
+        index: &IndexMeta,
     ) -> Result<usize, CassieError> {
         let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+        let tx = self.begin_data_readonly_tx_for(&index.collection)?;
+        let manifest = tx
+            .get(&Self::column_batch_metadata_key(relation_id, index_id))
+            .map_err(CassieError::from)?
+            .and_then(|raw| decode_manifest(&raw).ok());
+        let Some(manifest) = manifest else {
+            return Ok(0);
+        };
         let expected =
-            super::validation::expected_column_batch_keys(metadata, relation_id, index_id);
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        let entries = super::collect_scan(
-            tx.scan(
-                &super::Query::new()
-                    .prefix(Self::column_batch_index_prefix(relation_id, index_id).into()),
-            )
-            .map_err(CassieError::from)?,
-        )?;
-        let mut removed = 0usize;
-        for (key, _) in entries {
-            if !expected.contains(&key) {
-                tx.delete(key).map_err(CassieError::from)?;
-                removed = removed.saturating_add(1);
-            }
-        }
-        tx.commit(self.write_options_buffered())
+            super::validation::expected_column_batch_keys(&manifest, relation_id, index_id);
+        let prefix = Self::column_batch_index_prefix(relation_id, index_id);
+        let mut scan = tx
+            .scan(&super::Query::new().prefix(prefix.into()))
             .map_err(CassieError::from)?;
-        self.record_column_batch_orphan_cleanup(removed);
+        let mut removed = 0usize;
+        loop {
+            let mut keys = Vec::new();
+            while keys.len() < GARBAGE_KEYS_PER_COMMIT {
+                let Some(entry) = scan.next() else { break };
+                let (key, _) = entry.map_err(CassieError::from)?;
+                if !expected.contains(key.as_ref()) {
+                    keys.push(key.to_vec());
+                }
+            }
+            if keys.is_empty() {
+                break;
+            }
+            self.commit_index_build_batch(&index.collection, |tx| {
+                keys.iter()
+                    .try_for_each(|key| tx.delete(key.clone()).map_err(CassieError::from))
+            })?;
+            removed = removed.saturating_add(keys.len());
+        }
         Ok(removed)
     }
 }

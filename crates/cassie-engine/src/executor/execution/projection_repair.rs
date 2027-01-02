@@ -167,11 +167,16 @@ fn execute_repair_action(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     match plan.scope {
-        ProjectionRepairScope::Row | ProjectionRepairScope::Range => cassie
-            .midge
-            .repair_projection_hashes(&plan.target_collection)
-            .map(|_| ())
-            .map_err(QueryError::from),
+        ProjectionRepairScope::Row | ProjectionRepairScope::Range => {
+            let repaired = cassie
+                .midge
+                .repair_projection_hashes(&plan.target_collection);
+            if repaired.is_err() {
+                // A repair that stopped halfway has marked the hashes stale.
+                let _ = cassie.refresh_projection_metadata(&plan.target_collection);
+            }
+            repaired.map(|_| ()).map_err(QueryError::from)
+        }
         ProjectionRepairScope::Index => cassie
             .midge
             .with_collection_write_gates(std::slice::from_ref(&plan.target_collection), || {

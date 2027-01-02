@@ -38,16 +38,14 @@ fn fixture() -> Fixture {
         .midge
         .put_fresh_documents(COLLECTION, rows)
         .expect("seed controlled rows");
-    cassie
-        .execute_sql(
-            &session,
-            &format!(
-                "CREATE INDEX controlled_column_metadata_idx ON {COLLECTION} USING column \
+    crate::support_sql::build_with_default_budget(
+        &cassie,
+        &session,
+        &format!(
+            "CREATE INDEX controlled_column_metadata_idx ON {COLLECTION} USING column \
                  (score, label) WITH (segment_size = 1)"
-            ),
-            vec![],
-        )
-        .expect("create metadata-heavy column index");
+        ),
+    );
     Fixture { cassie }
 }
 

@@ -9,13 +9,11 @@ use super::{CassieError, Midge, RowDecode, SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE};
 use crate::adapter::vector_indexes::retry_bulk_write_stall;
 use crate::adapter::{
     AdapterTransaction, DocumentRef, NativePublicationControlScope, NativeRequestControls,
-    QueryMemoryReservation, RowTraversal, StorageRequestContext,
+    RowTraversal, StorageRequestContext,
 };
-use cassie_core::request::accounted::{json::retained_bytes, retained::add};
 use cassie_core::request::{
     Interruption, RequestCancellation, RequestMemory, DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
 };
-use std::mem::size_of;
 
 impl Midge {
     /// Commits what `stage` adds to a transaction on the data of `collection`.
@@ -114,30 +112,6 @@ impl Midge {
             |row| visit(row).map(|()| true),
         )
         .map(|_| ())
-    }
-
-    /// Every row of `collection` in the order of their ids, with the memory
-    /// that the current statement pays for them.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rows cannot be read or do not fit the budget.
-    pub(in crate::adapter) fn charged_table_rows(
-        &self,
-        collection: &str,
-    ) -> Result<(Vec<DocumentRef>, QueryMemoryReservation), CassieError> {
-        let mut memory = Self::build_controls().reserve_query_memory(0)?;
-        let mut rows = Vec::new();
-        self.visit_table_rows(collection, |row| {
-            let payload = retained_bytes(&row.payload)?;
-            memory.try_grow(add(
-                payload,
-                add(row.id.capacity(), 2 * size_of::<DocumentRef>())?,
-            )?)?;
-            rows.push(row);
-            Ok::<_, CassieError>(())
-        })?;
-        Ok((rows, memory))
     }
 
     pub(in crate::adapter) fn flush_index_build(

@@ -165,3 +165,46 @@ fn should_preserve_retention_results_when_a_partitioned_time_series_index_is_pre
     assert_eq!(outcomes[0], outcomes[1]);
     assert_eq!(outcomes[1].2, [[Value::Int64(0)]]);
 }
+
+/// Refs #2879.
+#[test]
+fn should_count_expired_rows_that_a_cascade_of_the_enforcement_removed_first() {
+    for rows in [
+        "(1, NULL, '2026-01-01'), (2, 1, '2026-01-01')",
+        "(1, 2, '2026-01-01'), (2, NULL, '2026-01-01')",
+        "(1, 2, '2026-01-01'), (2, 1, '2026-01-01')",
+    ] {
+        for at in ["AT", "DUE AT"] {
+            // Arrange
+            let fixture = sql_fixture(
+                "retention-cascaded-rows",
+                &[
+                    "CREATE TABLE events (id INT PRIMARY KEY, parent INT, event_at TIMESTAMP)",
+                    &format!("INSERT INTO events VALUES {rows}"),
+                    "ALTER TABLE events ADD FOREIGN KEY (parent) REFERENCES events (id) \
+                     ON DELETE CASCADE",
+                    "CREATE RETENTION POLICY keep ON events USING event_at RETAIN FOR '1 day'",
+                ],
+            );
+            if at == "DUE AT" {
+                fixture
+                    .execute(
+                        "ALTER RETENTION POLICY keep SCHEDULE DAILY START AT '2026-01-03T00:00:00Z'",
+                    )
+                    .expect("schedule");
+            }
+
+            // Act
+            let enforced = fixture.execute(&format!(
+                "ENFORCE RETENTION POLICY keep {at} '2026-01-03T00:00:00Z'"
+            ));
+
+            // Assert
+            assert_eq!(
+                enforced.as_ref().map(QueryResult::command).ok(),
+                Some("ENFORCE RETENTION 2"),
+                "{at} of {rows}"
+            );
+        }
+    }
+}

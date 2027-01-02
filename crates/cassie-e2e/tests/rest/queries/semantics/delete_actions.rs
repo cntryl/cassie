@@ -131,3 +131,32 @@ fn should_delete_a_diamond_of_cascades_in_another_database_over_rest() {
     );
     assert_eq!(rows_of_diamond(&cassie, &session), 0);
 }
+
+/// Refs #2879.
+#[test]
+fn should_report_the_delete_of_a_document_in_a_circle_of_cascades_over_rest() {
+    // Arrange
+    let (cassie, session) = server(
+        "postgres",
+        &[
+            "CREATE TABLE ring (id INT PRIMARY KEY, next INT)",
+            "INSERT INTO ring VALUES (1, 2), (2, 1)",
+            "ALTER TABLE ring ADD FOREIGN KEY (next) REFERENCES ring (id) ON DELETE CASCADE",
+        ],
+    );
+    let documents = cassie.midge.scan_documents("postgres.public.ring");
+    let first = documents.expect("scan").swap_remove(0).id;
+
+    // Act
+    let deleted = documents::delete(&cassie, "postgres.public.ring", &first);
+
+    // Assert
+    assert_eq!(
+        deleted.expect("REST delete")["deleted"],
+        serde_json::Value::Bool(true)
+    );
+    assert_eq!(
+        rows(&cassie, &session, "SELECT id FROM ring"),
+        [] as [Vec<Value>; 0]
+    );
+}

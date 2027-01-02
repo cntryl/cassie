@@ -3,10 +3,11 @@ use crate::catalog::{
     local_name, name_matches, normalize_role_name, parse_name, ExtensionMeta, FunctionMeta,
     MaintenanceDebtMeta, MaterializedProjectionMeta, NamespaceMeta, ParsedName, ProcedureMeta,
     ProjectionKind, ProjectionMeta, ProjectionVerificationState, RetentionPolicyMeta,
-    RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege, RollupMeta, ViewMeta,
-    PUBLIC_ROLE_ID,
+    RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege, RollupMeta, RollupState,
+    ViewMeta, PUBLIC_ROLE_ID,
 };
 use crate::revisions::MaterializedNames;
+use cassie_runtime::CassieError;
 use std::collections::BTreeSet;
 
 impl Catalog {
@@ -760,6 +761,36 @@ impl Catalog {
             .collect::<Vec<_>>();
         out.sort_by_key(RoleObjectGrantMeta::catalog_key);
         out
+    }
+
+    /// Removes a collection and every catalog entry keyed by it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `CollectionNotFound` when no collection is stored under exactly
+    /// `collection`; dependent entries under that key are still cleared.
+    pub fn unregister_collection(&self, collection: &str) -> Result<(), CassieError> {
+        self.state
+            .objects()
+            .rollups
+            .write()
+            .retain(|_, rollup| rollup.source_collection != collection);
+        self.forget_collection(collection)
+    }
+
+    /// Forgets a maintained output that the caller makes anew. The rollups
+    /// built on it stay and are stale.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::unregister_collection`].
+    pub fn unregister_replaced(&self, collection: &str) -> Result<(), CassieError> {
+        for rollup in self.state.objects().rollups.write().values_mut() {
+            if rollup.source_collection == collection {
+                rollup.state = RollupState::Stale;
+            }
+        }
+        self.forget_collection(collection)
     }
 
     pub fn register_rollup(&self, metadata: RollupMeta) {

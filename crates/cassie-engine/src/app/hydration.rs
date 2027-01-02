@@ -371,16 +371,14 @@ impl Cassie {
             CassieError::Storage(format!("list rollups: {error}"))
         })?;
         self.runtime.record_storage_access("schema", false, true);
+        // Only startup may write: an open schema change holds its database.
+        let rollups = if startup {
+            self.repair_stale_rollups(rollups)?
+        } else {
+            rollups
+        };
         for metadata in rollups {
-            // Only startup may write: an open schema change holds its database.
-            let current = if startup {
-                self.repair_stale_rollup(metadata)?
-            } else {
-                Some(metadata)
-            };
-            if let Some(metadata) = current {
-                self.catalog.register_rollup(metadata);
-            }
+            self.catalog.register_rollup(metadata);
         }
 
         let retention_policies = self.midge.list_retention_policies().map_err(|error| {

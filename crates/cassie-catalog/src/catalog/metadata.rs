@@ -418,13 +418,9 @@ impl Catalog {
         self.bump_version();
     }
 
-    /// Removes a collection and every catalog entry keyed by it.
-    ///
-    /// # Errors
-    ///
-    /// Returns `CollectionNotFound` when no collection is stored under exactly
-    /// `collection`; dependent entries under that key are still cleared.
-    pub fn unregister_collection(&self, collection: &str) -> Result<(), CassieError> {
+    /// Removes a collection and every catalog entry keyed by it, except its
+    /// rollups.
+    pub(super) fn forget_collection(&self, collection: &str) -> Result<(), CassieError> {
         let removed = self
             .state
             .collections()
@@ -445,11 +441,6 @@ impl Catalog {
             .write()
             .retain(|_, record| record.collection != collection);
         self.state.objects().cardinality.write().remove(collection);
-        self.state
-            .objects()
-            .rollups
-            .write()
-            .retain(|_, rollup| rollup.source_collection != collection);
         self.state
             .objects()
             .retention_policies

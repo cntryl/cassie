@@ -7,50 +7,84 @@ use crate::catalog::{RollupMeta, RollupState};
 use cassie_runtime::CassieError;
 
 impl Cassie {
-    /// Forgets a stored rollup whose source table is gone, and marks one stale
-    /// that was built from an earlier table with the name of its source.
-    /// Queries then read the table until the rollup is refreshed.
+    /// Forgets the stored rollups whose source table is gone, and marks those
+    /// stale that were built from an earlier table with the name of their
+    /// source. Queries then read the table until the rollup is refreshed.
     ///
+    /// A refresh makes the output of a rollup or a materialized projection
+    /// anew, so a stop in between leaves it missing. The rollups built on that
+    /// output stay: the next refresh brings it back.
+    pub(super) fn repair_stale_rollups(
+        &self,
+        mut rollups: Vec<RollupMeta>,
+    ) -> Result<Vec<RollupMeta>, CassieError> {
+        // Without a rollup and its output, those built on it are orphans too.
+        while let Some(orphan) = self.find_orphan(&rollups)? {
+            let rollup = rollups.swap_remove(orphan);
+            self.remove_orphan(&rollup)?;
+        }
+        for rollup in &mut rollups {
+            if rollup.state != RollupState::Stale && self.is_older_than_source(rollup)? {
+                rollup.state = RollupState::Stale;
+                self.midge.put_rollup(rollup)?;
+            }
+        }
+        Ok(rollups)
+    }
+
+    fn find_orphan(&self, rollups: &[RollupMeta]) -> Result<Option<usize>, CassieError> {
+        for (index, rollup) in rollups.iter().enumerate() {
+            let source = &rollup.source_collection;
+            let is_maintained = rollups
+                .iter()
+                .any(|other| other.output_collection == *source)
+                || self
+                    .catalog
+                    .materialized_projection_for_output(source)
+                    .is_some();
+            if !is_maintained && self.midge.current_row_schema_identity(source)?.is_none() {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
     /// The record goes last, so a startup that stopped in between still finds
     /// the output table.
-    pub(super) fn repair_stale_rollup(
-        &self,
-        mut rollup: RollupMeta,
-    ) -> Result<Option<RollupMeta>, CassieError> {
+    fn remove_orphan(&self, rollup: &RollupMeta) -> Result<(), CassieError> {
+        let output = &rollup.output_collection;
+        tracing::warn!(
+            rollup = %rollup.name,
+            table = %rollup.source_collection,
+            "the rollup of a dropped or renamed table is removed: create it again if needed"
+        );
+        if self.midge.current_row_schema_identity(output)?.is_some() {
+            if let Err(error) = self.midge.drop_collection(output) {
+                tracing::warn!(
+                    table = %output,
+                    %error,
+                    "the output of a removed rollup stays: drop it"
+                );
+            } else {
+                let _ = self.catalog.unregister_collection(output);
+            }
+        }
+        self.midge.delete_rollup(&rollup.name)?;
+        Ok(())
+    }
+
+    /// Identities only grow, and a full refresh makes the output table anew.
+    fn is_older_than_source(&self, rollup: &RollupMeta) -> Result<bool, CassieError> {
         let source = self
             .midge
             .current_row_schema_identity(&rollup.source_collection)?;
         let output = self
             .midge
             .current_row_schema_identity(&rollup.output_collection)?;
-        let Some(source) = source else {
-            tracing::warn!(
-                rollup = %rollup.name,
-                table = %rollup.source_collection,
-                "the rollup of a dropped or renamed table is removed: create it again if needed"
-            );
-            if output.is_some() {
-                if let Err(error) = self.midge.drop_collection(&rollup.output_collection) {
-                    tracing::warn!(
-                        table = %rollup.output_collection,
-                        %error,
-                        "the output of a removed rollup stays: drop it"
-                    );
-                } else {
-                    let _ = self
-                        .catalog
-                        .unregister_collection(&rollup.output_collection);
-                }
-            }
-            self.midge.delete_rollup(&rollup.name)?;
-            return Ok(None);
-        };
-        // Identities only grow, and a refresh makes the output table anew.
-        let built_before_source = output.is_some_and(|output| output != 0 && source > output);
-        if built_before_source && rollup.state != RollupState::Stale {
-            rollup.state = RollupState::Stale;
-            self.midge.put_rollup(&rollup)?;
-        }
-        Ok(Some(rollup))
+        Ok(match (source, output) {
+            (None, _) => true,
+            (Some(source), Some(output)) => output != 0 && source > output,
+            (Some(_), None) => false,
+        })
     }
 }

@@ -14,6 +14,7 @@ mod payload;
 #[path = "materialized_projection_verification.rs"]
 mod verification;
 pub(super) use super::command_output::empty as empty_command;
+use super::schema_command::{drop_rollup_outputs, rollup_outputs};
 pub(crate) use verification::projection_verification_column_definitions;
 pub(super) use verification::{verify_projection, verify_projection_state};
 #[path = "materialized_projection/read_equivalence.rs"]
@@ -573,6 +574,7 @@ fn drop_materialized_projection_gated(
         .unregister_projection_comparison_reports(&comparison_reports);
     cassie.catalog.unregister_projection_metadata(projection);
     for version in &metadata.versions {
+        let rollups = rollup_outputs(cassie, &version.output_collection);
         if let Err(error) = cassie.midge.drop_collection(&version.output_collection) {
             tracing::warn!(
                 collection = version.output_collection.as_str(),
@@ -583,6 +585,8 @@ fn drop_materialized_projection_gated(
         let _ = cassie
             .catalog
             .unregister_collection(&version.output_collection);
+        let staged = cassie.midge.has_active_transactional_ddl_scope();
+        drop_rollup_outputs(cassie, staged, rollups)?;
     }
     Ok(())
 }
@@ -959,22 +963,11 @@ fn replace_output_rows_gated(
     let mut output_rows = payload::encode(rows, schema, controls)?;
 
     if cassie.midge.collection_schema(output_collection).is_some() {
-        let _ = cassie.midge.drop_collection(output_collection);
-        let _ = cassie.catalog.unregister_collection(output_collection);
+        let _ = cassie.midge.drop_replaced_collection(output_collection);
+        let _ = cassie.catalog.unregister_replaced(output_collection);
         crate::executor::projection_refresh_hooks::pause_after_materialized_projection_drop();
     }
-    cassie
-        .midge
-        .create_collection(output_collection, schema.clone())
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_collection(
-        output_collection,
-        schema
-            .fields
-            .iter()
-            .map(|field| (field.name.clone(), field.data_type.clone()))
-            .collect(),
-    );
+    super::maintained_output::create(cassie, output_collection, schema)?;
 
     let (report, root) = output_rows.publish_with(|documents| {
         cassie

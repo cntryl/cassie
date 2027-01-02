@@ -6,6 +6,7 @@ use super::{
     check_collection_drop_failure_point, collect_scan, key_encoding, schema_ops_helpers,
     CassieError, Midge, Query, RetentionPolicyMeta,
 };
+use cassie_sql::rollup_declarations::RollupState;
 
 /// Keys that one commit of a cleanup deletes at most.
 const CLEANUP_BATCH_KEYS: usize = 5_000;
@@ -13,17 +14,46 @@ const CLEANUP_BATCH_KEYS: usize = 5_000;
 const CLEANUP_BATCH_BYTES: usize = 4 * 1024 * 1024;
 const CLEANUP_FLUSH_INTERVAL_BATCHES: usize = 10;
 
+/// What happens to the stored rollups of a table whose descriptor is removed.
+#[derive(Clone, Copy)]
+enum DependentRollups {
+    /// The table is gone. A later table with its name must not answer queries
+    /// from them.
+    Drop,
+    /// The table is made anew at once, with a generation that starts over, so
+    /// that the generation alone does not show that their rows are old.
+    MarkStale,
+}
+
 impl Midge {
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn drop_collection(&self, name: &str) -> Result<(), CassieError> {
+        self.drop_collection_now(name, DependentRollups::Drop)
+    }
+
+    /// Drops a maintained output that the caller makes anew. The rollups built
+    /// on it stay and are stale.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when validation, storage, or execution fails.
+    pub fn drop_replaced_collection(&self, name: &str) -> Result<(), CassieError> {
+        self.drop_collection_now(name, DependentRollups::MarkStale)
+    }
+
+    fn drop_collection_now(
+        &self,
+        name: &str,
+        rollups: DependentRollups,
+    ) -> Result<(), CassieError> {
         let name_storage = self.canonical_collection_name(name);
         let name = name_storage.as_str();
         let write_gate = self.collection_write_gate(name);
         let _write_guard = write_gate.lock();
         self.ensure_no_pending_table_publication(name, true)?;
-        let relation_id = self.unlink_collection_metadata(name)?;
+        let relation_id = self.unlink_collection_metadata(name, rollups)?;
         check_collection_drop_failure_point()?;
         self.delete_collection_data(name, relation_id)
     }
@@ -60,7 +90,7 @@ impl Midge {
         if self.has_staged_transactional_ddl_scope() {
             // Free the private name for a new identity without reclaiming the
             // retired relation's physical data before its readers finish.
-            self.unlink_collection_metadata(&table)?;
+            self.unlink_collection_metadata(&table, DependentRollups::Drop)?;
             self.delete_collection_data_parts(&table, None, true)?;
         }
         Ok(())
@@ -91,13 +121,17 @@ impl Midge {
         });
         if drop_pending {
             self.ensure_no_pending_table_publication(name, true)?;
-            self.unlink_collection_metadata(name)?;
+            self.unlink_collection_metadata(name, DependentRollups::Drop)?;
             self.delete_collection_data_parts(name, None, true)?;
         }
         Ok(())
     }
 
-    fn unlink_collection_metadata(&self, name: &str) -> Result<u64, CassieError> {
+    fn unlink_collection_metadata(
+        &self,
+        name: &str,
+        rollups: DependentRollups,
+    ) -> Result<u64, CassieError> {
         let mut schema_tx = self.begin_data_rw_tx_for(name)?;
         let schema_key = Self::collection_schema_key(name);
         if schema_tx
@@ -160,10 +194,16 @@ impl Midge {
         for key in retention_keys {
             schema_tx.delete(key).map_err(CassieError::from)?;
         }
-        // A rollup cannot outlive its source: a later table with the name would
-        // answer queries from it.
-        for (key, _) in schema_ops_helpers::collection_rollups(&schema_tx, name)? {
-            schema_tx.delete(key).map_err(CassieError::from)?;
+        for (key, mut rollup) in schema_ops_helpers::collection_rollups(&schema_tx, name)? {
+            match rollups {
+                DependentRollups::Drop => schema_tx.delete(key).map_err(CassieError::from)?,
+                DependentRollups::MarkStale => {
+                    rollup.state = RollupState::Stale;
+                    let value = serde_json::to_vec(&rollup)
+                        .map_err(|error| CassieError::Parse(error.to_string()))?;
+                    schema_tx.put(key, value, None).map_err(CassieError::from)?;
+                }
+            }
         }
         Self::delete_collection_metadata_to_tx(&mut schema_tx, name)?;
 

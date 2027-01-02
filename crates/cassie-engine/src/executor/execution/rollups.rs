@@ -11,6 +11,7 @@ use crate::executor::batch::{self, Batch, BatchRow};
 use crate::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use crate::types::{DataType, FieldSchema, Schema, Value};
 
+use super::schema_command::{drop_rollup_outputs, rollup_outputs};
 use super::source::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 use super::{
     aggregate_exec, check_timeout, filter, projection, projection_handoff::ProjectionOutputMemory,
@@ -220,6 +221,7 @@ fn drop_rollup_data(cassie: &Cassie, name: &str, if_exists: bool) -> Result<(), 
             "rollup '{name}' does not exist"
         )));
     };
+    let dependent_outputs = rollup_outputs(cassie, &meta.output_collection);
     cassie
         .midge
         .with_collection_gates(std::slice::from_ref(&meta.output_collection), || {
@@ -243,7 +245,9 @@ fn drop_rollup_data(cassie: &Cassie, name: &str, if_exists: bool) -> Result<(), 
                 .map_err(|error| QueryError::General(error.to_string()))?;
             cassie.catalog.unregister_rollup(&current_meta.name);
             Ok(())
-        })
+        })?;
+    // Rollups built on the output left with it.
+    drop_rollup_outputs(cassie, false, dependent_outputs)
 }
 
 pub(super) fn refresh_rollups_for_source(
@@ -629,22 +633,10 @@ fn create_rollup_collection(cassie: &Cassie, meta: &RollupMeta) -> Result<(), Qu
             };
             columns(&stored) != columns(&schema)
         });
-    let _ = cassie.midge.drop_collection(&meta.output_collection);
-    let _ = cassie
-        .catalog
-        .unregister_collection(&meta.output_collection);
-    cassie
-        .midge
-        .create_collection(&meta.output_collection, schema.clone())
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_collection(
-        &meta.output_collection,
-        schema
-            .fields
-            .iter()
-            .map(|field| (field.name.clone(), field.data_type.clone()))
-            .collect(),
-    );
+    let output = &meta.output_collection;
+    let _ = cassie.midge.drop_replaced_collection(output);
+    let _ = cassie.catalog.unregister_replaced(output);
+    super::maintained_output::create(cassie, output, &schema)?;
     if is_retyped {
         // A refresh after a write is no statement that would do this itself.
         cassie.invalidate_plan_cache();

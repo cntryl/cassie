@@ -1,3 +1,4 @@
+use super::single_worker::{block_on, send_cancel, start};
 use super::support_pgwire as support;
 
 use cassie::app::Cassie;
@@ -394,4 +395,31 @@ fn should_reject_qualified_restore_database_name_before_copy_in() {
         "invalid target must fail before CopyInResponse"
     );
     assert_eq!(error_code.as_deref(), Some("42601"));
+}
+
+/// Refs #2950
+#[test]
+fn should_cancel_an_idle_database_restore() {
+    block_on(async {
+        // Arrange
+        let (_cassie, server, mut connection) = start(&["CREATE DATABASE analytics"]).await;
+        connection
+            .send(vec![query_frame("RESTORE DATABASE restored FROM STDIN")])
+            .await;
+        let started = connection.read_to(b"G").await;
+        assert_eq!(support::error_code(&started), None);
+
+        // Act
+        send_cancel(&server, connection.backend).await;
+        let canceled = connection.ready().await;
+        let image = backup_database(&mut connection.reader, &mut connection.writer).await;
+        restore_database(&mut connection.reader, &mut connection.writer, &image).await;
+        let next = connection.statement("SELECT 1").await;
+        server.stop().await;
+
+        // Assert
+        assert_eq!(support::error_code(&canceled).as_deref(), Some("57014"));
+        assert_eq!(canceled.last(), Some(&(b'Z', b"I".to_vec())));
+        assert_eq!(support::data_rows(&next), [[Some("1".to_string())]]);
+    });
 }

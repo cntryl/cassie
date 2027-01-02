@@ -2,27 +2,28 @@
 //! mutation (including `MERGE ... THEN UPDATE`) applies.
 
 use super::dml_joined::{
-    ExecutionScope, JoinedTarget, PairCondition, SourceRows, combined_row, current_target_rows,
-    joined_returning_schema, match_rows, pair_matches, payload_row, row_image_entries, source_rows,
+    combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
+    payload_row, row_image_entries, source_rows, ExecutionScope, JoinedTarget, PairCondition,
+    SourceRows,
 };
 use super::dml_missing_row::{check_skipped_row, claim_row};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::dml_target_rows::matching_target_rows;
 use super::dml_update::{
-    AdmittedUpdateRows, AssignmentTarget, stored_assignments, updated_payload_from_row,
+    stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
 };
 use super::{
+    check_timeout, dml_referential_actions, row_id_from_batch_row, update_assignment_to_json,
     BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
-    HashMap, QueryError, ReturningRows, Value, check_timeout, dml_referential_actions,
-    row_id_from_batch_row, update_assignment_to_json,
+    HashMap, QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
-use crate::sql::ColumnIdentifierPath;
 use crate::sql::ast::{
     BinaryOp, DeleteStatement, MutationSourceField, SelectItem, UpdateStatement,
 };
-use cassie_runtime::QueryResult;
+use crate::sql::ColumnIdentifierPath;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 
 type PreparedJoinedAssignments = (
     Vec<(String, Expr)>,

@@ -505693,7 +505693,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 265,
-      "sha256": "dc0a7b3ac7cc30c71f8d9502664e2c3ddee6c8e9cbfb8bb49a99228f11fd5231",
+      "sha256": "7792493c06a804ade24003bd76d1fee7b36530034795e9fb000bf9eb9dabce23",
       "test_declarations": 5,
       "registered_suites": [
         "sql_mutations"
@@ -507793,7 +507793,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 600,
-      "sha256": "4e040283822d38787ee483a755503416880f35e96e0722175fc264ed6e7fc94b",
+      "sha256": "7c3c6052db4ece0e1567c59dd6b23b19a456a57ac02f62475f846c2bcf5748f0",
       "test_declarations": 12,
       "registered_suites": [
         "sql_mutations"
@@ -510478,7 +510478,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 421,
-      "sha256": "33bbf90694aacbcb71ad73a1cd6b7e10e8773aab48f29f16a2e337d569077cb8",
+      "sha256": "3c2bc11f1a58d386d462c46a1cc5d93d702599da265820529724c93407a6d10b",
       "test_declarations": 9,
       "registered_suites": [
         "sql_queries"

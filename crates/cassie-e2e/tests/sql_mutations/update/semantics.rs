@@ -3,8 +3,8 @@ use crate::support_sql_fixture::sql_fixture_with_config;
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{
-    DEFAULT_EMBEDDING_MODEL, DistanceMetric, VectorIndexMetadata, VectorIndexRecord,
-    VectorIndexType, openai::OpenAiConfig,
+    openai::OpenAiConfig, DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
+    DEFAULT_EMBEDDING_MODEL,
 };
 use cassie::types::{DataType, FieldSchema, Schema, Value, Vector};
 use cassie_storage::adapter::StorageFamily;

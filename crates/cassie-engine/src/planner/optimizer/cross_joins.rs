@@ -1,8 +1,8 @@
 //! Evaluate equijoin filters while joining comma-separated relations.
 use crate::planner::lateral_filter::{collect_qualifiers, conjuncts};
 use crate::planner::logical::LogicalPlan;
-use crate::sql::ColumnIdentifierPath;
 use crate::sql::ast::{BinaryOp, Expr, JoinKind, QuerySource, SelectItem};
+use crate::sql::ColumnIdentifierPath;
 use std::collections::BTreeSet;
 
 #[cfg(test)]

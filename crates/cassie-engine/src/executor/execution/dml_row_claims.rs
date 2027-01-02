@@ -19,14 +19,14 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::dml_joined::{
-    ExecutionScope, JoinedTarget, SourceRows, join_condition, matching_pairs, source_rows,
+    join_condition, matching_pairs, source_rows, ExecutionScope, JoinedTarget, SourceRows,
 };
 use super::dml_joined_update::{joined_schema_and_qualifier, joined_source_with_equalities};
 use super::dml_target_rows::matching_target_rows;
 use super::dml_update::matched_dml_rows;
 use super::{
-    BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, QueryError, row_id_from_batch_row,
-    row_id_ref_from_batch_row,
+    row_id_from_batch_row, row_id_ref_from_batch_row, BatchRow, Cassie, CassieSession,
+    FunctionMeta, HashMap, QueryError,
 };
 use crate::app::{FailureAuthorityIdentity, RowKeyClaim, TransactionUniqueWaits};
 use crate::sql::ast::{DeleteStatement, Expr, MergeMatch, MergeStatement};

@@ -11,6 +11,10 @@ use uuid::Uuid;
 type Captured = Option<(Uuid, u64)>;
 
 enum Action {
+    BeforeImplicitDdlCommit {
+        entered: SyncSender<()>,
+        resume: Receiver<()>,
+    },
     AfterCapture {
         captured: SyncSender<Captured>,
         resume: Receiver<()>,
@@ -79,6 +83,19 @@ pub(crate) fn install_after_root_capture(
     install(cassie, session, Action::AfterCapture { captured, resume })
 }
 
+pub(crate) fn install_before_implicit_ddl_commit(
+    cassie: &Cassie,
+    session: &CassieSession,
+    entered: SyncSender<()>,
+    resume: Receiver<()>,
+) -> Guard {
+    install(
+        cassie,
+        session,
+        Action::BeforeImplicitDdlCommit { entered, resume },
+    )
+}
+
 pub(crate) fn install_after_healthy_recovery_check(
     cassie: &Cassie,
     session: &CassieSession,
@@ -143,6 +160,30 @@ pub(crate) fn install_after_admission_before_capture(
 fn matching(hook: &Hook, cassie: &Cassie, session: &CassieSession) -> bool {
     hook.runtime == Arc::as_ptr(&cassie.runtime) as usize
         && hook.session.captures_session_for_test(session)
+}
+
+pub(super) fn before_implicit_ddl_commit(cassie: &Cassie, session: &CassieSession) {
+    let hook = NEXT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().is_some_and(|hook| {
+            matching(hook, cassie, session)
+                && matches!(&hook.action, Action::BeforeImplicitDdlCommit { .. })
+        }) {
+            slot.take()
+        } else {
+            None
+        }
+    });
+    if let Some(Hook {
+        action: Action::BeforeImplicitDdlCommit { entered, resume },
+        ..
+    }) = hook
+    {
+        entered.send(()).expect("implicit DDL staged before commit");
+        resume
+            .recv_timeout(Duration::from_secs(30))
+            .expect("resume implicit DDL commit");
+    }
 }
 
 pub(super) fn after_healthy_recovery_check(cassie: &Cassie, session: &CassieSession) {

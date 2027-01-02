@@ -105,7 +105,7 @@ fn should_join_comma_sources_for_delete_using_equalities() {
 
     // Assert
     assert_eq!(delete.expect("delete joined sources").command(), "DELETE 1");
-    assert!(rows.is_empty());
+    assert_eq!(rows, Vec::<Vec<Value>>::new());
 }
 
 #[test]

@@ -76,6 +76,11 @@ impl Cassie {
             let staged = rebased
                 .as_ref()
                 .map_or(staged, |snapshot| snapshot.catalog());
+            if rebased.is_some() {
+                staged.keep_live_table_records(&self.publication_catalog, |table| {
+                    storage_overlay.stores_projection_record(table)
+                });
+            }
             self.ensure_session_database_access(session)?;
             let _directories = rebased
                 .as_ref()
@@ -87,6 +92,11 @@ impl Cassie {
                     )
                 })
                 .transpose()?;
+            self.midge.rebase_staged_changes_over_hash_repair(
+                database,
+                storage_overlay,
+                &controls.storage_request(),
+            )?;
             for view in self.midge.carry_stale_marks_to_staged_views(
                 database,
                 storage_overlay,

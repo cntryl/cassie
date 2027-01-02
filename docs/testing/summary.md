@@ -4,10 +4,10 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 2309 |
-| Rust files | 2277 |
-| Rust test declarations | 15405 |
-| Static Rust registration instances | 15417 |
+| Files under `tests/` | 2409 |
+| Rust files | 2291 |
+| Rust test declarations | 15500 |
+| Static Rust registration instances | 15512 |
 | Cargo test targets | 17 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -26,9 +26,9 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 
 | Owner | Source declarations | Review required |
 | --- | ---: | ---: |
-| [bench_diagnostics](inventory/bench_diagnostics.md) | 106 | 0 |
+| [bench_diagnostics](inventory/bench_diagnostics.md) | 116 | 0 |
 | [cassie_test_support](inventory/cassie_test_support.md) | 8 | 0 |
-| [catalog_security](inventory/catalog_security.md) | 1372 | 0 |
+| [catalog_security](inventory/catalog_security.md) | 1394 | 0 |
 | [compatibility](inventory/compatibility.md) | 587 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 9 | 0 |
 | [everyday_queries](inventory/everyday_queries.md) | 49 | 0 |
@@ -38,10 +38,10 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [search](inventory/search.md) | 557 | 0 |
 | [server](inventory/server.md) | 182 | 0 |
 | [sql_grammar](inventory/sql_grammar.md) | 1658 | 0 |
-| [sql_mutations](inventory/sql_mutations.md) | 2011 | 0 |
-| [sql_queries](inventory/sql_queries.md) | 3401 | 0 |
-| [storage_indexes](inventory/storage_indexes.md) | 887 | 0 |
-| [types](inventory/types.md) | 989 | 0 |
+| [sql_mutations](inventory/sql_mutations.md) | 2024 | 0 |
+| [sql_queries](inventory/sql_queries.md) | 3426 | 0 |
+| [storage_indexes](inventory/storage_indexes.md) | 899 | 0 |
+| [types](inventory/types.md) | 1002 | 0 |
 
 ## Cargo targets
 

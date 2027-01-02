@@ -38,6 +38,7 @@ fn operation_name(statement: &str) -> Option<&'static str> {
     statement
         .split_ascii_whitespace()
         .next()
+        .and_then(|word| word.split('(').next())
         .is_some_and(|keyword| keyword.eq_ignore_ascii_case("copy"))
         .then_some("COPY")
 }

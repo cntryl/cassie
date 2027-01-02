@@ -313,6 +313,7 @@ pub(super) fn is_streaming_copy(statement: &str) -> bool {
     statement
         .split_ascii_whitespace()
         .next()
+        .and_then(|word| word.split('(').next())
         .is_some_and(|keyword| {
             keyword.eq_ignore_ascii_case("copy")
                 || keyword.eq_ignore_ascii_case("backup")

@@ -1,4 +1,4 @@
-//! Option value spellings: single-quoted and `E''` strings, quoted and
+//! Option value spellings: single-quoted, `E''` and `$$` strings, quoted and
 //! unquoted words, and PostgreSQL's boolean option values.
 
 use super::{diagnostic, CopyWireFormat};
@@ -119,6 +119,9 @@ pub(super) fn string_literal(raw: &str) -> Result<String, CassieError> {
     let raw = raw.trim();
     if !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()) {
         return Ok(raw.to_owned());
+    }
+    if let Some(content) = crate::sql::parser::dollar_quoted_content(raw) {
+        return Ok(content.to_owned());
     }
     let (escape, body) = match raw.strip_prefix(['e', 'E']) {
         Some(rest) if rest.starts_with('\'') => (true, rest),

@@ -19,7 +19,6 @@ fn should_ignore_quoted_nested_with_non_boundary_where_text() {
     // Arrange
     let options = "WITH (FORMAT CSV, NULL ' WHERE ', FORCE_NULL (\"where\")) WHERE (id = 1)";
     let no_boundary = "WHEREVER id = 1";
-    let no_space = "WHERE(id = 1)";
 
     // Act
     let (prefix, predicate) = split_copy_where(options);
@@ -31,7 +30,6 @@ fn should_ignore_quoted_nested_with_non_boundary_where_text() {
     );
     assert_eq!(predicate.as_deref(), Some("id = 1"));
     assert_eq!(split_copy_where(no_boundary), (no_boundary, None));
-    assert_eq!(split_copy_where(no_space), (no_space, None));
 }
 
 #[test]

@@ -32,7 +32,7 @@ impl Cassie {
         self.hydrate_programmable_metadata()?;
         let _healed = self.catalog.reconcile_embedded_composites();
         let _healed_enums = self.catalog.reconcile_embedded_enums();
-        self.hydrate_time_series_metadata()?;
+        self.hydrate_time_series_metadata(changed_database.is_none())?;
         self.hydrate_maintenance_debt()?;
         self.hydrate_roles(changed_database.is_none())?;
         self.hydrate_role_object_grants()?;
@@ -365,14 +365,22 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_time_series_metadata(&self) -> Result<(), CassieError> {
+    fn hydrate_time_series_metadata(&self, startup: bool) -> Result<(), CassieError> {
         let rollups = self.midge.list_rollups().map_err(|error| {
             self.runtime.record_storage_access("schema", false, false);
             CassieError::Storage(format!("list rollups: {error}"))
         })?;
         self.runtime.record_storage_access("schema", false, true);
         for metadata in rollups {
-            self.catalog.register_rollup(metadata);
+            // Only startup may write: an open schema change holds its database.
+            let current = if startup {
+                self.repair_stale_rollup(metadata)?
+            } else {
+                Some(metadata)
+            };
+            if let Some(metadata) = current {
+                self.catalog.register_rollup(metadata);
+            }
         }
 
         let retention_policies = self.midge.list_retention_policies().map_err(|error| {

@@ -17,7 +17,7 @@ use super::{
     check_field_drop_failure_point, check_field_rename_failure_point, collect_scan, key_encoding,
     CassieError, CollectionMeta, DocumentWriteBatchOptions, DocumentWriteOp, FieldConstraint,
     FieldSchema, IndexKind, IndexMeta, Midge, NamespaceMeta, ProjectionMeta, Query,
-    RetentionPolicyMeta, RowSchema, Schema,
+    RetentionPolicyMeta, RollupMeta, RowSchema, Schema,
 };
 
 #[path = "schema_ops_field_maintenance.rs"]
@@ -624,6 +624,7 @@ impl Midge {
             current_name,
             next_name,
         )?;
+        schema_ops_helpers::rename_collection_rollups(&mut schema_tx, current_name, next_name)?;
         schema_ops_helpers::transfer_collection_sidecars(&mut schema_tx, current_name, next_name)?;
         Self::rename_projection_event_ledger(&mut schema_tx, current_name, next_name)?;
         schema_ops_helpers::save_renamed_dependents(self, &mut schema_tx, views, projections)?;

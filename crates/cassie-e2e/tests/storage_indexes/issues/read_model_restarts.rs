@@ -190,3 +190,146 @@ fn should_refresh_a_rollup_after_a_type_change_across_a_restart() {
     // Assert
     assert!(refreshed.is_ok(), "{:?}", refreshed.err());
 }
+
+const CREATE_EVENTS: &str = "CREATE TABLE ev (id INT PRIMARY KEY, g TEXT, n INT, at TIMESTAMPTZ)";
+const CREATE_EVENT_ROLLUP: &str =
+    "CREATE ROLLUP r ON ev USING time_bucket('1 day', at) GROUP BY g AGGREGATES SUM(n) AS total";
+
+fn daily_totals(table: &str) -> String {
+    format!(
+        "SELECT g, SUM(n) AS total FROM {table} GROUP BY time_bucket('1 day', at), g ORDER BY g"
+    )
+}
+
+/// Refs #2816
+#[test]
+fn should_forget_a_rollup_with_its_table_after_a_restart() {
+    // Arrange
+    let directory = stored(
+        "rollup-dropped-table",
+        &[
+            CREATE_EVENTS,
+            "INSERT INTO ev VALUES (1, 'a', 10, '2026-01-01 01:00+00')",
+            CREATE_EVENT_ROLLUP,
+            "DROP TABLE ev",
+            CREATE_EVENTS,
+            "INSERT INTO ev VALUES (1, 'a', 100, '2026-01-01 01:00+00')",
+        ],
+    );
+
+    // Act
+    let server = Server::open(&directory);
+    let rollups = server.rows("SELECT rollup_name FROM pg_catalog.pg_rollups");
+    let totals = server.rows(&daily_totals("ev"));
+    let output =
+        server
+            .cassie
+            .execute_sql(&server.session, "SELECT * FROM __cassie_rollup_r", vec![]);
+
+    // Assert
+    assert!(rollups.is_empty(), "{rollups:?}");
+    assert_eq!(totals, [[text("a"), Value::Int64(100)]]);
+    assert!(
+        output.is_err(),
+        "the output table must go with the source table"
+    );
+}
+
+/// Refs #2816
+#[test]
+fn should_keep_a_rollup_on_its_renamed_table_after_a_restart() {
+    // Arrange
+    let directory = stored(
+        "rollup-renamed-table",
+        &[
+            CREATE_EVENTS,
+            "INSERT INTO ev VALUES (1, 'a', 10, '2026-01-01 01:00+00')",
+            CREATE_EVENT_ROLLUP,
+            "ALTER TABLE ev RENAME TO ev2",
+        ],
+    );
+
+    // Act
+    let server = Server::open(&directory);
+    let source = server
+        .cassie
+        .catalog
+        .get_rollup("r")
+        .map(|rollup| rollup.source_collection);
+    server.rows("INSERT INTO ev2 VALUES (2, 'a', 5, '2026-01-01 02:00+00')");
+    server.rows("REFRESH ROLLUP r");
+    let totals = server.rows(&daily_totals("ev2"));
+    let state = server.rows("SELECT state FROM pg_catalog.pg_rollups");
+
+    // Assert
+    assert_eq!(source.as_deref(), Some("postgres.public.ev2"));
+    assert_eq!(totals, [[text("a"), Value::Int64(15)]]);
+    assert_eq!(state, [[text("ready")]]);
+}
+
+/// An earlier version kept the record of a rollup whose table was dropped.
+///
+/// Refs #2816
+#[test]
+fn should_remove_a_stored_rollup_without_a_table_at_startup() {
+    // Arrange
+    let directory = stored(
+        "rollup-orphan-record",
+        &[CREATE_EVENTS, CREATE_EVENT_ROLLUP],
+    );
+    {
+        let server = Server::open(&directory);
+        let rollups = server.cassie.midge.list_rollups().expect("stored rollups");
+        server.rows("DROP TABLE ev");
+        for rollup in rollups {
+            server.cassie.midge.put_rollup(&rollup).expect("old record");
+        }
+    }
+
+    // Act
+    let server = Server::open(&directory);
+    let known = server.rows("SELECT rollup_name FROM pg_catalog.pg_rollups");
+    let stored = server.cassie.midge.list_rollups().expect("stored rollups");
+
+    // Assert
+    assert!(known.is_empty(), "{known:?}");
+    assert!(stored.is_empty(), "{stored:?}");
+}
+
+/// An earlier version kept the rollup of a dropped table, and a new table with
+/// the name took it over. Its output is then older than the table.
+///
+/// Refs #2816
+#[test]
+fn should_not_answer_from_a_rollup_older_than_its_table_after_a_restart() {
+    // Arrange
+    let directory = stored(
+        "rollup-older-output",
+        &[
+            "CREATE TABLE earlier_output (id INT PRIMARY KEY)",
+            CREATE_EVENTS,
+            "INSERT INTO ev VALUES (1, 'a', 10, '2026-01-01 01:00+00')",
+            CREATE_EVENT_ROLLUP,
+        ],
+    );
+    {
+        let server = Server::open(&directory);
+        let rollups = server.cassie.midge.list_rollups().expect("stored rollups");
+        server.rows("DROP TABLE ev");
+        server.rows(CREATE_EVENTS);
+        server.rows("INSERT INTO ev VALUES (1, 'a', 100, '2026-01-01 01:00+00')");
+        for mut rollup in rollups {
+            rollup.output_collection = "postgres.public.earlier_output".to_owned();
+            server.cassie.midge.put_rollup(&rollup).expect("old record");
+        }
+    }
+
+    // Act
+    let server = Server::open(&directory);
+    let state = server.rows("SELECT state FROM pg_catalog.pg_rollups");
+    let totals = server.rows(&daily_totals("ev"));
+
+    // Assert
+    assert_eq!(state, [[text("stale")]]);
+    assert_eq!(totals, [[text("a"), Value::Int64(100)]]);
+}

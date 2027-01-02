@@ -229,6 +229,7 @@ pub(crate) mod sequence_blocks;
 mod sequence_name_repair;
 mod snapshots;
 mod stale_check_repair;
+mod stale_rollup_repair;
 mod statement_mutation;
 mod table_alteration;
 mod temporary_tables;

@@ -28,6 +28,7 @@ fn key() -> ExecutionResultCacheKey {
         user: "reader".to_owned(),
         database: Some("postgres".to_owned()),
         search_path: vec!["public".to_owned()],
+        temporary_schema: None,
         settings_fingerprint: 0,
         mode: ExecutionMode::SimpleQuery,
         wire_output: false,

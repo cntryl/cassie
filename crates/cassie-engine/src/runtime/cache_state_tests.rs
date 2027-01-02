@@ -14,6 +14,7 @@ fn key(id: u64) -> ExecutionResultCacheKey {
         user: "reader".into(),
         database: Some("postgres".into()),
         search_path: vec!["public".into()],
+        temporary_schema: None,
         settings_fingerprint: 0,
         mode: ExecutionMode::SimpleQuery,
         wire_output: false,

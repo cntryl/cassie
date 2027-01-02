@@ -407,6 +407,10 @@ fn key_clone_bytes(
         key.user.capacity(),
         key.database.as_ref().map_or(0, String::capacity),
     )?;
+    let strings = add(
+        strings,
+        key.temporary_schema.as_ref().map_or(0, String::capacity),
+    )?;
     key.search_path.iter().try_fold(
         add(
             strings,

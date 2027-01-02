@@ -16,6 +16,7 @@ pub(super) fn key(id: i64) -> ExecutionResultCacheKey {
         user: "reader".into(),
         database: Some("app".into()),
         search_path: vec!["app".into(), "public".into()],
+        temporary_schema: None,
         settings_fingerprint: 0,
         mode: ExecutionMode::ExtendedQuery,
         wire_output: false,

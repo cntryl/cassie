@@ -483,7 +483,7 @@ fn should_hide_notices_below_client_min_messages() {
 
 /// Refs #2900.
 #[test]
-fn should_describe_and_close_a_statement_that_sql_prepared() {
+fn should_describe_a_statement_that_sql_prepared_until_it_is_closed() {
     // Arrange
     let mut client = Client::with(&[
         "CREATE TABLE prepared_rows (id INT PRIMARY KEY)",

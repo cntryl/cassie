@@ -89,8 +89,8 @@ impl Midge {
                 fields,
                 ValidationDepth::ColumnStore,
             )? {
-                ColumnBatchSummaryDecision::Ready(metadata) => {
-                    let _ = self.garbage_collect_column_batch_revisions(expected, &metadata);
+                ColumnBatchSummaryDecision::Ready(_) => {
+                    let _ = self.garbage_collect_column_batch_revisions(expected);
                     Ok(StartupCheck::Ready)
                 }
                 ColumnBatchSummaryDecision::Fallback(reason) => Ok(StartupCheck::Rebuild(reason)),

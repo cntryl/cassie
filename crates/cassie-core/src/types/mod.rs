@@ -22,6 +22,7 @@ pub mod lanes;
 pub mod name;
 pub mod numeric;
 pub mod object_id;
+pub mod packed_document;
 pub mod row;
 pub mod row_identity;
 pub mod schema;

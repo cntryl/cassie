@@ -172,7 +172,7 @@ impl Cassie {
                     parameter_types,
                     ExecutionMode::ExtendedQuery,
                     session.database.clone(),
-                    &session.search_path(),
+                    &scoped_cassie.binding_search_path(session),
                 );
                 scoped_cassie
                     .resolve_physical_plan_with_parameter_oids(

@@ -41,6 +41,8 @@ mod array_bound_limits;
 mod bulk_memory;
 #[path = "sql_mutations/ddl/call_argument_expressions.rs"]
 mod call_argument_expressions;
+#[path = "sql_mutations/constraints/foreign_keys/cascaded_matches.rs"]
+mod cascaded_matches;
 #[path = "sql_mutations/dml/case_twin_outer_writes.rs"]
 mod case_twin_outer_writes;
 #[path = "sql_mutations/constraints/unique/char_unique_trailing_blanks.rs"]
@@ -71,6 +73,8 @@ mod constraint_names;
 mod copy_array_text_input;
 #[path = "sql_mutations/copy/copy_csv_null_fields.rs"]
 mod copy_csv_null_fields;
+#[path = "sql_mutations/copy/copy_empty_row_id.rs"]
+mod copy_empty_row_id;
 #[path = "sql_mutations/copy/copy_transaction_boundaries.rs"]
 mod copy_transaction_boundaries;
 #[path = "sql_mutations/ddl/covered_column_drops.rs"]
@@ -259,6 +263,8 @@ mod like_composite_primary_key;
 mod like_identity_sequence_restart;
 #[path = "sql_mutations/ddl/like_sequence_default_follow.rs"]
 mod like_sequence_default_follow;
+#[path = "sql_mutations/constraints/foreign_keys/long_cascade_chain.rs"]
+mod long_cascade_chain;
 #[path = "sql_mutations/ddl/materialized_view_rename.rs"]
 mod materialized_view_rename;
 #[path = "sql_mutations/ddl/materialized_view_storage_catalogs.rs"]

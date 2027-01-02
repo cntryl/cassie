@@ -26,6 +26,7 @@ fn run(
         controls: Some(controls),
         memory: None,
         deletion_memory: Some(owner),
+        results: None,
     };
     eval_cast_expr(
         row,

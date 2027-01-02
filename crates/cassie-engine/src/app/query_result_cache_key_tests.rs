@@ -190,7 +190,7 @@ fn should_skip_result_key_admission_when_the_cache_is_disabled() {
             oids,
             mode,
             session.database.clone(),
-            &session.search_path(),
+            &cassie.binding_search_path(&session),
         );
         let context = cassie
             .query_cache_context_with_controls(

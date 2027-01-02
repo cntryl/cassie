@@ -83,7 +83,6 @@ impl Cassie {
             sql_fingerprint,
             parameter_type_oids,
             session.database.clone(),
-            &session.cached_search_path(),
             session,
         )
     }
@@ -474,10 +473,6 @@ fn describe_plan_cache_key(
     if !can_use_shared_plan_cache {
         return None;
     }
-    let search_path = session.map_or_else(
-        || vec![crate::catalog::DEFAULT_SCHEMA.to_string()],
-        super::CassieSession::cached_search_path,
-    );
     let database = session
         .and_then(super::CassieSession::current_database)
         .map(str::to_string);
@@ -488,7 +483,6 @@ fn describe_plan_cache_key(
             sql_fingerprint,
             parameter_type_oids,
             database,
-            &search_path,
             session,
         );
     }
@@ -498,6 +492,10 @@ fn describe_plan_cache_key(
     ) {
         return None;
     }
+    let search_path = session.map_or_else(
+        || vec![crate::catalog::DEFAULT_SCHEMA.to_string()],
+        |session| cassie.binding_search_path(session),
+    );
     Some(cassie.plan_cache_key_from_fingerprint(
         sql_fingerprint,
         parameter_type_oids,

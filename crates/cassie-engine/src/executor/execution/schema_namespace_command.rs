@@ -167,6 +167,10 @@ fn drop_cascaded_objects(
         .filter(|collection| object_in_schema(&collection.name, schema))
         .collect::<Vec<_>>();
     for collection in schema_collections {
+        // The output of a rollup left with its source.
+        if cassie.catalog.get_collection(&collection.name).is_none() {
+            continue;
+        }
         schema_foreign_keys::drop_referencing_foreign_keys_on_table(cassie, &collection.name)?;
         cassie
             .midge
@@ -180,10 +184,12 @@ fn drop_cascaded_objects(
             collection.storage_id,
         )?;
         schema_sequence_rename::drop_owned_table_sequences(cassie, &collection.name)?;
+        let rollup_outputs = super::rollup_outputs(cassie, &collection.name);
         cassie
             .catalog
             .unregister_collection(&collection.name)
             .map_err(|error| QueryError::General(error.to_string()))?;
+        super::drop_rollup_outputs(cassie, transactional, rollup_outputs)?;
     }
 
     let schema_sequences = cassie
@@ -377,6 +383,7 @@ fn unregister_retired_database(cassie: &Cassie, database: &crate::catalog::Datab
     cassie
         .catalog
         .unregister_role_object_grants_for_database(&database.physical_family);
+    cassie.catalog.revoke_database_connect_grants(name);
     cassie.catalog.unregister_namespace(&public_schema);
     cassie
         .catalog

@@ -1,6 +1,6 @@
 use crate::embeddings::{Embedding, VectorIndexRecord};
 
-use super::Cassie;
+use super::{Cassie, CassieSession};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -107,23 +107,59 @@ impl Cassie {
     /// `payload` is the merged row. When `assigned` names a vector index's source
     /// column but not its embedding column, the carried-over embedding was derived
     /// from the previous source text, so it is removed and `apply_vector_indexes`
-    /// derives a fresh one (or leaves it NULL when the source is now NULL).
+    /// derives a fresh one (or leaves it NULL when the source is now NULL). A
+    /// generated source column is never assigned a text, so its new value decides.
     pub(crate) fn discard_stale_vector_embeddings<'a>(
         &self,
+        session: Option<&CassieSession>,
         collection: &str,
         payload: &mut serde_json::Value,
         assigned: impl IntoIterator<Item = &'a str>,
-    ) {
-        let indexes = self.catalog.list_vector_indexes(collection);
-        let Some(object) = payload.as_object_mut() else {
-            return;
-        };
+    ) -> Result<(), CassieError> {
         let assigned = assigned.into_iter().collect::<Vec<_>>();
-        let was_assigned = |name: &str| assigned.contains(&name);
-        for index in &indexes {
-            if was_assigned(&index.source_field) && !was_assigned(&index.field) {
+        for index in self.catalog.list_vector_indexes(collection) {
+            if index.source_field == index.field || assigned.contains(&index.field.as_str()) {
+                continue;
+            }
+            let is_stale = assigned.contains(&index.source_field.as_str())
+                || self.generated_value_changes(
+                    session,
+                    collection,
+                    &index.source_field,
+                    payload,
+                )?;
+            if let Some(object) = payload.as_object_mut().filter(|_| is_stale) {
                 object.remove(&index.field);
             }
         }
+        Ok(())
+    }
+
+    /// Whether the write of `payload` gives the generated column `field` another
+    /// value than the one that `payload` still has from the stored row. `false`
+    /// for a column that is not generated.
+    fn generated_value_changes(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+        field: &str,
+        payload: &mut serde_json::Value,
+    ) -> Result<bool, CassieError> {
+        let definition = self.write_definition(session, collection);
+        let rule = definition
+            .constraints
+            .iter()
+            .find(|constraint| constraint.generated.is_some() && constraint.field == field);
+        let (Some(schema), Some(rule)) = (definition.schema.as_ref(), rule) else {
+            return Ok(false);
+        };
+        // The expression reads the values in the form in which they are stored.
+        Self::canonicalize_document(collection, schema, payload)?;
+        let Some(object) = payload.as_object() else {
+            return Ok(false);
+        };
+        let value = Self::generated_value(schema, rule, object)?;
+        let stored = object.get(field).filter(|value| !value.is_null());
+        Ok(value.as_ref().filter(|value| !value.is_null()) != stored)
     }
 }

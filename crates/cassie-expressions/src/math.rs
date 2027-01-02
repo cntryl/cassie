@@ -28,7 +28,8 @@ pub enum Error<E = Infallible> {
     TypeInput(TypeInputError),
     FloatPowerOverflow,
     FloatPowerUnderflow,
-    NumericPower(E),
+    /// An error of a function that the caller supplied.
+    Caller(E),
 }
 
 fn input_error<E>(error: TypeInputError) -> Error<E> {
@@ -112,11 +113,13 @@ fn float_range<E>(value: f64, inputs_finite: bool) -> Result<Value, Error<E>> {
 ///
 /// `numeric_power` is invoked only after numeric overload selection and input
 /// conversion. The caller owns its memory preflight, reservation, cancellation
-/// checks, and result retention.
+/// checks, and result retention. `check` runs between the steps of numeric
+/// logarithms, and its error stops them.
 pub fn evaluate<E>(
     name: &str,
     args: &[Value],
     mut numeric_power: impl FnMut(&Numeric, &Numeric) -> Result<Numeric, E>,
+    mut check: impl FnMut() -> Result<(), E>,
 ) -> Option<Result<Value, Error<E>>> {
     let metadata = functions::function(name)?;
     match metadata.id {
@@ -133,7 +136,7 @@ pub fn evaluate<E>(
             {
                 Some(Ok(Value::Null))
             } else {
-                Some(dispatch(function, args))
+                Some(dispatch(function, args, &mut check))
             }
         }
         _ => None,
@@ -154,7 +157,7 @@ fn numeric_power_function<E>(
     let exponent = to_numeric(exponent)?;
     numeric_power(&base, &exponent)
         .map(numeric_value)
-        .map_err(Error::NumericPower)
+        .map_err(Error::Caller)
 }
 
 fn float_power_function<E>(args: &[Value]) -> Result<Value, Error<E>> {
@@ -250,7 +253,20 @@ fn binary_numeric<E>(
         .map_err(input_error)
 }
 
-fn dispatch<E>(function: MathFunction, args: &[Value]) -> Result<Value, Error<E>> {
+fn interruptible<E>(
+    result: Result<Numeric, numeric::math::PowerError<E>>,
+) -> Result<Value, Error<E>> {
+    result.map(numeric_value).map_err(|error| match error {
+        numeric::math::PowerError::TypeInput(error) => input_error(error),
+        numeric::math::PowerError::Interruption(error) => Error::Caller(error),
+    })
+}
+
+fn dispatch<E>(
+    function: MathFunction,
+    args: &[Value],
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Value, Error<E>> {
     use MathFunction as F;
     let first = args.first().unwrap_or(&Value::Null);
     match function {
@@ -271,7 +287,11 @@ fn dispatch<E>(function: MathFunction, args: &[Value]) -> Result<Value, Error<E>
                     "function log(double precision, double precision) does not exist".into(),
                 ));
             }
-            binary_numeric(args, numeric::math::log)
+            interruptible(numeric::math::log_with_check(
+                &to_numeric(first)?,
+                &to_numeric(&args[1])?,
+                check,
+            ))
         }
         F::Round
         | F::Trunc
@@ -286,7 +306,7 @@ fn dispatch<E>(function: MathFunction, args: &[Value]) -> Result<Value, Error<E>
         | F::Log10
             if is_numeric(first) =>
         {
-            numeric_unary(function, &to_numeric(first)?)
+            numeric_unary(function, &to_numeric(first)?, check)
         }
         F::Mod | F::Gcd | F::Lcm if args.iter().all(|value| matches!(value, Value::Int64(_))) => {
             integer_binary(function, to_i64(first)?, to_i64(&args[1])?)
@@ -318,7 +338,11 @@ fn dispatch<E>(function: MathFunction, args: &[Value]) -> Result<Value, Error<E>
     }
 }
 
-fn numeric_unary<E>(function: MathFunction, value: &Numeric) -> Result<Value, Error<E>> {
+fn numeric_unary<E>(
+    function: MathFunction,
+    value: &Numeric,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Value, Error<E>> {
     use MathFunction as F;
     let result = match function {
         F::Round => numeric::math::round(value, 0),
@@ -328,8 +352,14 @@ fn numeric_unary<E>(function: MathFunction, value: &Numeric) -> Result<Value, Er
         F::Sign => Ok(numeric::math::sign(value)),
         F::Sqrt => numeric::math::sqrt(value),
         F::Exp => numeric::math::exp(value),
-        F::Ln => numeric::math::ln(value),
-        _ => numeric::math::log(&Numeric::from_i64(10), value),
+        F::Ln => return interruptible(numeric::math::ln_with_check(value, check)),
+        _ => {
+            return interruptible(numeric::math::log_with_check(
+                &Numeric::from_i64(10),
+                value,
+                check,
+            ))
+        }
     };
     result.map(numeric_value).map_err(input_error)
 }

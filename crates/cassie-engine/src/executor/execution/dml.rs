@@ -35,6 +35,8 @@ mod dml_returning_tests;
 mod dml_row_claims;
 #[path = "dml_row_subquery.rs"]
 mod dml_row_subquery;
+#[path = "dml_rows_before.rs"]
+mod dml_rows_before;
 #[path = "dml_subqueries.rs"]
 mod dml_subqueries;
 #[path = "dml_table_routines.rs"]

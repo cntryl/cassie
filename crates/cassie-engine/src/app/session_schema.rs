@@ -43,7 +43,7 @@ pub(crate) fn resolved_search_path(
         let written = session.search_path();
         let place = written.iter().position(|entry| entry == "pg_temp");
         let place = place.map_or(0, |place| {
-            existing_schemas(catalog, database, &session.user, &written[..place]).len()
+            own_schemas(catalog, database, session, &written[..place]).len()
         });
         path.insert(place, schema.to_owned());
     }
@@ -56,7 +56,23 @@ pub(crate) fn selected_schemas(
     database: &str,
     session: &CassieSession,
 ) -> Vec<String> {
-    existing_schemas(catalog, database, &session.user, &session.search_path())
+    own_schemas(catalog, database, session, &session.search_path())
+}
+
+/// The existing schemas that `entries` name, without the temporary schemas of
+/// other sessions, whose tables no name may reach.
+fn own_schemas(
+    catalog: &Catalog,
+    database: &str,
+    session: &CassieSession,
+    entries: &[String],
+) -> Vec<String> {
+    let mut path = existing_schemas(catalog, database, &session.user, entries);
+    path.retain(|schema| {
+        !crate::catalog::is_temporary_schema(schema)
+            || session.temporary_schema() == Some(schema.as_str())
+    });
+    path
 }
 
 impl CassieSession {

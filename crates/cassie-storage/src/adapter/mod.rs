@@ -581,8 +581,8 @@ pub use column_batches::{
     EncodedSourceDecision, ValidatedEncodedField,
 };
 pub use documents::{
-    DocumentBatchReader, DocumentWriteBatchOptions, DocumentWriteBatchReport, DocumentWriteOp,
-    DocumentWriteRef, OrderedRowScanRequest, DOCUMENT_BATCH_ROWS,
+    DocumentBatchReader, DocumentPayload, DocumentWriteBatchOptions, DocumentWriteBatchReport,
+    DocumentWriteOp, DocumentWriteRef, OrderedRowScanRequest, DOCUMENT_BATCH_ROWS,
 };
 pub use scan_types::OrderedRowBound;
 pub use scan_types::{

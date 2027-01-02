@@ -313,3 +313,112 @@ fn should_commit_a_temporary_load_beside_a_schema_change() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Each session prepares the text that another one has just run.
+///
+/// Refs #2944.
+#[test]
+fn should_keep_a_bound_plan_over_a_temporary_table_to_its_session() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE target (id INT)",
+        "INSERT INTO target VALUES (1)",
+        "CREATE TABLE loaded (id INT)",
+        "CREATE TEMP TABLE target (id INT)",
+        "INSERT INTO target VALUES (8)",
+        "CREATE TEMP TABLE staged (id INT)",
+        "INSERT INTO staged VALUES (9)",
+    ]);
+    let read = "SELECT id FROM target";
+    let filtered = "SELECT id FROM target WHERE id > $1";
+    let staged = "SELECT id FROM staged";
+    let load = "INSERT INTO loaded SELECT id FROM target";
+    let script = [
+        sql(read).bind(&[]).returns(&["8"]),
+        on("b", read).bind(&[]).returns(&["1"]),
+        on("b", filtered)
+            .declare(&[23])
+            .bind(&["0"])
+            .returns(&["1"]),
+        sql(filtered).declare(&[23]).bind(&["0"]).returns(&["8"]),
+        on("c", filtered)
+            .declare(&[23])
+            .bind(&["0"])
+            .returns(&["1"]),
+        sql(staged).bind(&[]).returns(&["9"]),
+        on("b", staged).bind(&[]).fails("42P01"),
+        sql(load).bind(&[]).completes("INSERT 0 1"),
+        on("b", load).bind(&[]).completes("INSERT 0 1"),
+        sql("SELECT id FROM loaded ORDER BY id").returns(&["1", "8"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The result of a query that calls a user function is kept until any row in
+/// the database changes, whichever table it read.
+///
+/// Refs #2944.
+#[test]
+fn should_keep_a_cached_result_over_a_temporary_table_to_its_session() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE FUNCTION same(x INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS 'SELECT x'",
+        "CREATE TABLE target (id INT)",
+        "INSERT INTO target VALUES (1)",
+        "CREATE TEMP TABLE target (id INT)",
+        "INSERT INTO target VALUES (8)",
+    ]);
+    let read = "SELECT same(id) FROM target";
+    let script = [
+        sql(read).returns(&["8"]),
+        on("b", read).returns(&["1"]),
+        sql(read).returns(&["8"]),
+        sql(read).bind(&[]).returns(&["8"]),
+        on("b", read).bind(&[]).returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2944.
+#[test]
+fn should_not_find_the_temporary_tables_of_a_session_named_in_the_search_path() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE target (id INT)",
+        "INSERT INTO target VALUES (1)",
+        "CREATE TEMP TABLE target (id INT)",
+        "INSERT INTO target VALUES (8)",
+        "CREATE TEMP TABLE staged (id INT)",
+    ]);
+    // The number of the first session is not fixed, so the path names many.
+    let others = (1..=32)
+        .map(|number| format!("pg_temp_{number}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let set_path = format!("SET search_path TO {others}, public");
+    let read = "SELECT id FROM target";
+    let script = [
+        sql(read).returns(&["8"]),
+        sql(read).bind(&[]).returns(&["8"]),
+        on("b", &set_path).succeeds(),
+        on("b", read).returns(&["1"]),
+        on("b", read).bind(&[]).returns(&["1"]),
+        on("b", "SELECT id FROM staged").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

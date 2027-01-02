@@ -35,6 +35,7 @@ mod wire_failure_tests;
 pub use failure_authority::{FailureAuthority, FailureAuthorityIdentity};
 mod collection_changes;
 pub(super) mod foreign_key_timing;
+mod row_change;
 mod savepoints;
 mod shared_list;
 mod staged_discard;
@@ -51,6 +52,7 @@ mod statement_rules;
 mod statement_text;
 mod write_memory;
 pub(crate) use collection_changes::{CollectionChanges, StagedRowCursor};
+pub(crate) use row_change::TransactionRowChange;
 pub(crate) use staged_index::StagedIndexScan;
 pub(crate) use statement_read::{
     PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadControls, StatementReadScope,
@@ -264,12 +266,6 @@ pub enum SessionTransactionStatus {
 }
 
 const MAX_SAVEPOINTS_PER_TRANSACTION: usize = 128;
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum TransactionRowChange {
-    Upsert(serde_json::Value),
-    Delete,
-}
 
 type SharedCollectionChanges = Arc<CollectionChanges>;
 type TransactionWrites = WriteMap<SharedCollectionChanges>;
@@ -680,9 +676,9 @@ impl CassieSession {
         &self,
         collection: &str,
         id: String,
-        payload: serde_json::Value,
+        payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
-        self.stage_row_change(collection, id, TransactionRowChange::Upsert(payload))
+        self.stage_row_change(collection, id, TransactionRowChange::upsert(payload)?)
     }
 
     pub(crate) fn stage_document_delete(
@@ -786,6 +782,7 @@ impl CassieSession {
                 let Some(value) = values.of_row(id) else {
                     continue;
                 };
+                let payload = payload.unpack();
                 let Some(object) = payload.as_object() else {
                     return Err(CassieError::Execution(format!(
                         "staged row '{id}' in '{staged_collection}' is not a JSON object"
@@ -797,7 +794,7 @@ impl CassieSession {
                 let _scratch = controls
                     .as_ref()
                     .map(|controls| {
-                        write_memory::reserve_default_clone(controls, payload, field, value)
+                        write_memory::reserve_default_clone(controls, &payload, field, value)
                     })
                     .transpose()?;
                 let mut object = object.clone();
@@ -805,7 +802,7 @@ impl CassieSession {
                 self.stage_document_write(
                     staged_collection,
                     id.clone(),
-                    serde_json::Value::Object(object),
+                    &serde_json::Value::Object(object),
                 )?;
             }
         }
@@ -836,6 +833,7 @@ impl CassieSession {
                 let TransactionRowChange::Upsert(payload) = change else {
                     continue;
                 };
+                let payload = payload.unpack();
                 let Some(object) = payload.as_object() else {
                     continue;
                 };
@@ -849,7 +847,7 @@ impl CassieSession {
                     .as_ref()
                     .map(|controls| {
                         let null = serde_json::Value::Null;
-                        write_memory::reserve_default_clone(controls, payload, name, &null)
+                        write_memory::reserve_default_clone(controls, &payload, name, &null)
                     })
                     .transpose()?;
                 let mut object = object.clone();
@@ -857,7 +855,7 @@ impl CassieSession {
                 self.stage_document_write(
                     staged_collection,
                     id.clone(),
-                    serde_json::Value::Object(object),
+                    &serde_json::Value::Object(object),
                 )?;
             }
         }

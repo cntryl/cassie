@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 
 use cassie_mutations::write::referential_action::{
     referenced_key_detail, referenced_row_message, ForeignKeyAction,
@@ -7,10 +8,19 @@ use cassie_mutations::write::referential_action::{
 use super::{check_timeout, Cassie, CassieSession, QueryError};
 use crate::app::foreign_key_checks::{column_value_key, stored_field_type};
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::DocumentRef;
 use child_rows::{referencing_rows, ParentKey};
+use delete_walk::{walk_delete, DeletePass, Reference};
+use update_walk::{apply_referenced_update_actions, set_child_reference_values};
 
 mod child_rows;
+mod delete_walk;
 mod key_changes;
+#[cfg(test)]
+mod stack_tests;
+mod update_walk;
+#[cfg(test)]
+mod walk_memory_tests;
 
 pub(super) use child_rows::ChildRows;
 pub(crate) use child_rows::{index_finds_reference, IndexedReference};
@@ -51,6 +61,9 @@ impl ReferentialScope<'_> {
     }
 }
 
+/// Deletes one document as an autocommit `DELETE` does: the row and what its
+/// referential actions change are published together, and a NO ACTION key is
+/// checked against the rows that are left.
 pub(super) fn delete_document_with_referential_actions(
     cassie: &Cassie,
     table: &str,
@@ -63,18 +76,26 @@ pub(super) fn delete_document_with_referential_actions(
         std::time::Instant::now(),
         cancellation,
     );
+    // The batch of a session writes to the database of that session only.
+    let database = crate::catalog::relation_database_name(table);
+    let owner = CassieSession::new("root".to_owned(), database);
+    let mut batch = cassie.new_statement_batch(Some(&owner))?;
+    batch.defer_foreign_keys();
+    let working = cassie.with_statement_metadata_writer(batch.session())?;
     let scope = ReferentialScope {
-        cassie,
-        session: None,
+        cassie: &working,
+        session: Some(batch.session()),
         controls: &controls,
         children: &ChildRows::default(),
     };
-    match delete_existing_row(&scope, table, row_id, payload)
+    let deleted = match delete_existing_row(&scope, table, row_id, payload)
         .map_err(cassie_runtime::CassieError::from)?
     {
-        DeleteOutcome::Deleted(deleted) => Ok(deleted),
-        DeleteOutcome::Restricted(error) => Err(error.into()),
-    }
+        DeleteOutcome::Deleted(deleted) => deleted,
+        DeleteOutcome::Restricted(error) => return Err(error.into()),
+    };
+    cassie.publish_statement_batch(Some(&owner), batch, &controls)?;
+    Ok(deleted)
 }
 
 pub(super) enum DeleteOutcome {
@@ -88,12 +109,14 @@ pub(super) fn delete_existing_row(
     row_id: &str,
     payload: &serde_json::Value,
 ) -> Result<DeleteOutcome, QueryError> {
-    preflight_delete_actions(scope, table, payload)?;
-    let mut visited = BTreeSet::new();
-    if let Some(error) = find_delete_restriction(scope, table, row_id, payload, &mut visited)? {
+    let row = (table, row_id, payload);
+    preflight_delete_actions(scope, row)?;
+    if let Some(error) = walk_delete(scope, row, &mut FindRestriction)? {
         return Ok(DeleteOutcome::Restricted(error));
     }
-    assert_no_referencing_rows(scope, table, row_id, payload)?;
+    if let Some(error) = walk_delete(scope, row, &mut ApplyActions)? {
+        return Err(error);
+    }
     check_timeout(scope.controls)?;
     let deleted = scope
         .cassie
@@ -104,8 +127,7 @@ pub(super) fn delete_existing_row(
 
 fn preflight_delete_actions(
     scope: &ReferentialScope<'_>,
-    table: &str,
-    payload: &serde_json::Value,
+    row: (&str, &str, &serde_json::Value),
 ) -> Result<(), QueryError> {
     check_timeout(scope.controls)?;
     let Some(session) = scope
@@ -115,10 +137,9 @@ fn preflight_delete_actions(
         return Ok(());
     };
 
-    let mut collections = BTreeSet::from([table.to_string()]);
-    let mut visited = BTreeSet::new();
-    collect_delete_action_collections(scope, table, payload, &mut collections, &mut visited)?;
-    let collections = collections.into_iter().collect::<Vec<_>>();
+    let mut changed = ChangedTables(BTreeSet::from([row.0.to_string()]));
+    walk_delete(scope, row, &mut changed)?;
+    let collections = changed.0.into_iter().collect::<Vec<_>>();
     session
         .preflight_transaction_collections(&collections)
         .map_err(QueryError::from)
@@ -160,183 +181,116 @@ fn preflight_update_actions(
     Ok(())
 }
 
-fn find_delete_restriction(
-    scope: &ReferentialScope<'_>,
-    table: &str,
-    row_id: &str,
-    payload: &serde_json::Value,
-    visited: &mut BTreeSet<(String, String)>,
-) -> Result<Option<QueryError>, QueryError> {
-    check_timeout(scope.controls)?;
-    if !visited.insert((table.to_string(), row_id.to_string())) {
-        return Ok(None);
-    }
-    let Some(object) = payload.as_object() else {
-        return Ok(None);
-    };
+/// Collects the tables that the actions of a delete change.
+struct ChangedTables(BTreeSet<String>);
 
-    for (child_table, constraint) in referencing_constraints(scope, table)? {
-        check_timeout(scope.controls)?;
-        let Some(parent) = parent_key(scope.cassie, table, &constraint, object) else {
-            continue;
+impl DeletePass for ChangedTables {
+    fn follow(
+        &mut self,
+        _scope: &ReferentialScope<'_>,
+        reference: &Reference<'_>,
+        rows: Vec<DocumentRef>,
+    ) -> Result<ControlFlow<QueryError, Vec<DocumentRef>>, QueryError> {
+        let next = match reference.action {
+            ForeignKeyAction::Cascade => rows,
+            ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => Vec::new(),
+            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {
+                return Ok(ControlFlow::Continue(Vec::new()));
+            }
         };
-        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
-        let child_rows = without_deleted_row(child_rows, &child_table, table, row_id);
-        if child_rows.is_empty() {
-            continue;
-        }
-
-        match ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()) {
-            ForeignKeyAction::Cascade => {
-                for child in child_rows {
-                    if let Some(error) = find_delete_restriction(
-                        scope,
-                        &child_table,
-                        &child.id,
-                        &child.payload,
-                        visited,
-                    )? {
-                        return Ok(Some(error));
-                    }
-                }
-            }
-            ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {}
-            ForeignKeyAction::NoAction if scope.defers_no_action(&child_table, &constraint) => {}
-            refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
-                return Ok(Some(referenced_row_error(
-                    refused,
-                    &constraint.foreign_key_constraint_name(&child_table),
-                    &child_table,
-                    &parent,
-                )));
-            }
-        }
+        self.0.insert(reference.child_table.to_owned());
+        Ok(ControlFlow::Continue(next))
     }
-
-    Ok(None)
 }
 
-fn collect_delete_action_collections(
-    scope: &ReferentialScope<'_>,
-    table: &str,
-    payload: &serde_json::Value,
-    collections: &mut BTreeSet<String>,
-    visited: &mut BTreeSet<(String, String)>,
-) -> Result<(), QueryError> {
-    check_timeout(scope.controls)?;
-    let key = (table.to_string(), payload.to_string());
-    if !visited.insert(key) {
-        return Ok(());
+/// Finds a row that keeps the delete from starting.
+struct FindRestriction;
+
+impl DeletePass for FindRestriction {
+    fn follow(
+        &mut self,
+        scope: &ReferentialScope<'_>,
+        reference: &Reference<'_>,
+        rows: Vec<DocumentRef>,
+    ) -> Result<ControlFlow<QueryError, Vec<DocumentRef>>, QueryError> {
+        Ok(match reference.action {
+            ForeignKeyAction::Cascade => ControlFlow::Continue(rows),
+            ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
+                ControlFlow::Continue(Vec::new())
+            }
+            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => refuse(scope, reference),
+        })
     }
-    let Some(object) = payload.as_object() else {
-        return Ok(());
-    };
+}
 
-    for (child_table, constraint) in referencing_constraints(scope, table)? {
-        check_timeout(scope.controls)?;
-        let Some(parent) = parent_key(scope.cassie, table, &constraint, object) else {
-            continue;
-        };
-        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
-        if child_rows.is_empty() {
-            continue;
-        }
+/// Runs the actions of a delete. A row is deleted after its children.
+struct ApplyActions;
 
-        match ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()) {
+impl DeletePass for ApplyActions {
+    const DELETES_ROWS: bool = true;
+
+    fn follow(
+        &mut self,
+        scope: &ReferentialScope<'_>,
+        reference: &Reference<'_>,
+        mut rows: Vec<DocumentRef>,
+    ) -> Result<ControlFlow<QueryError, Vec<DocumentRef>>, QueryError> {
+        let Reference {
+            child_table,
+            constraint,
+            action,
+            ..
+        } = *reference;
+        match action {
             ForeignKeyAction::Cascade => {
-                collections.insert(child_table.clone());
-                for child in child_rows {
-                    collect_delete_action_collections(
-                        scope,
-                        &child_table,
-                        &child.payload,
-                        collections,
-                        visited,
-                    )?;
-                }
+                rows.retain(|child| !scope.changed_by_earlier_query(child_table, &child.id));
+                Ok(ControlFlow::Continue(rows))
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                collections.insert(child_table);
+                let updates = stored_by_action(scope, child_table, constraint, action);
+                set_child_reference_values(scope, child_table, rows, updates)?;
+                Ok(ControlFlow::Continue(Vec::new()))
             }
-            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {}
+            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => Ok(refuse(scope, reference)),
         }
     }
 
-    Ok(())
-}
-
-fn assert_no_referencing_rows(
-    scope: &ReferentialScope<'_>,
-    table: &str,
-    row_id: &str,
-    payload: &serde_json::Value,
-) -> Result<(), QueryError> {
-    let mut visited = BTreeSet::new();
-    apply_delete_actions(scope, table, row_id, payload, &mut visited)
-}
-
-fn apply_delete_actions(
-    scope: &ReferentialScope<'_>,
-    table: &str,
-    row_id: &str,
-    payload: &serde_json::Value,
-    visited: &mut BTreeSet<(String, String)>,
-) -> Result<(), QueryError> {
-    check_timeout(scope.controls)?;
-    let key = (table.to_string(), row_id.to_string());
-    if !visited.insert(key) {
-        return Ok(());
-    }
-    let Some(object) = payload.as_object() else {
-        return Ok(());
-    };
-
-    for (child_table, constraint) in referencing_constraints(scope, table)? {
+    fn leave(
+        &mut self,
+        scope: &ReferentialScope<'_>,
+        table: &str,
+        row_id: &str,
+    ) -> Result<(), QueryError> {
         check_timeout(scope.controls)?;
-        let Some(parent) = parent_key(scope.cassie, table, &constraint, object) else {
-            continue;
-        };
-
-        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
-        let child_rows = without_deleted_row(child_rows, &child_table, table, row_id);
-        if child_rows.is_empty() {
-            continue;
-        }
-
-        match ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()) {
-            ForeignKeyAction::Cascade => {
-                for child in child_rows {
-                    check_timeout(scope.controls)?;
-                    if scope.changed_by_earlier_query(&child_table, &child.id) {
-                        continue;
-                    }
-                    apply_delete_actions(scope, &child_table, &child.id, &child.payload, visited)?;
-                    check_timeout(scope.controls)?;
-                    scope.claim_with_statement(&child_table, &child.id);
-                    scope
-                        .cassie
-                        .delete_document_for_session(scope.session, &child_table, &child.id)
-                        .map_err(QueryError::from)?;
-                }
-            }
-            ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                let action = ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref());
-                let updates = stored_by_action(scope, &child_table, &constraint, action);
-                set_child_reference_values(scope, &child_table, child_rows, &updates)?;
-            }
-            ForeignKeyAction::NoAction if scope.defers_no_action(&child_table, &constraint) => {}
-            refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
-                return Err(referenced_row_error(
-                    refused,
-                    &constraint.foreign_key_constraint_name(&child_table),
-                    &child_table,
-                    &parent,
-                ));
-            }
-        }
+        scope.claim_with_statement(table, row_id);
+        scope
+            .cassie
+            .delete_document_for_session(scope.session, table, row_id)
+            .map_err(QueryError::from)?;
+        Ok(())
     }
+}
 
-    Ok(())
+/// The error of a key without an action, unless a later check covers it.
+fn refuse(
+    scope: &ReferentialScope<'_>,
+    reference: &Reference<'_>,
+) -> ControlFlow<QueryError, Vec<DocumentRef>> {
+    let Reference {
+        child_table,
+        constraint,
+        parent,
+        action,
+    } = *reference;
+    if action == ForeignKeyAction::NoAction && scope.defers_no_action(child_table, constraint) {
+        return ControlFlow::Continue(Vec::new());
+    }
+    ControlFlow::Break(referenced_row_error(
+        action,
+        &constraint.foreign_key_constraint_name(child_table),
+        child_table,
+        parent,
+    ))
 }
 
 fn assert_referenced_values_can_change(
@@ -389,47 +343,6 @@ fn assert_referenced_values_can_change(
     Ok(())
 }
 
-fn apply_referenced_update_actions(
-    scope: &ReferentialScope<'_>,
-    table: &str,
-    before: &serde_json::Value,
-    after: &serde_json::Value,
-) -> Result<(), QueryError> {
-    check_timeout(scope.controls)?;
-    let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
-        return Ok(());
-    };
-
-    for (child_table, constraint) in referencing_constraints(scope, table)? {
-        check_timeout(scope.controls)?;
-        if !changes_key(&constraint, before, after) {
-            continue;
-        }
-        let Some(parent) = parent_key(scope.cassie, table, &constraint, before) else {
-            continue;
-        };
-        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
-        if child_rows.is_empty() {
-            continue;
-        }
-
-        match ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()) {
-            ForeignKeyAction::Cascade => {
-                let updates = cascaded_values(scope, (&child_table, &constraint), table, after)?;
-                set_child_reference_values(scope, &child_table, child_rows, &updates)?;
-            }
-            ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                let action = ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref());
-                let updates = stored_by_action(scope, &child_table, &constraint, action);
-                set_child_reference_values(scope, &child_table, child_rows, &updates)?;
-            }
-            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {}
-        }
-    }
-
-    Ok(())
-}
-
 /// Updates one row and runs the actions of its changed keys at once. A statement
 /// that writes several rows defers them with [`KeyChanges`].
 pub(super) fn update_existing_row(
@@ -438,12 +351,24 @@ pub(super) fn update_existing_row(
     row_id: &str,
     before: &serde_json::Value,
     after: serde_json::Value,
-) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
-    assert_referenced_values_can_change(scope, table, before, &after)?;
-    preflight_update(scope, table, before, &after)?;
-    let document = write_updated_row(scope, table, row_id, after)?;
+) -> Result<DocumentRef, QueryError> {
+    let document = write_checked_row(scope, table, row_id, before, after)?;
     apply_referenced_update_actions(scope, table, before, &document.payload)?;
     Ok(document)
+}
+
+/// Stores the new version of a row if its references allow it. The caller runs
+/// the actions of the changed keys.
+fn write_checked_row(
+    scope: &ReferentialScope<'_>,
+    table: &str,
+    row_id: &str,
+    before: &serde_json::Value,
+    after: serde_json::Value,
+) -> Result<DocumentRef, QueryError> {
+    assert_referenced_values_can_change(scope, table, before, &after)?;
+    preflight_update(scope, table, before, &after)?;
+    write_updated_row(scope, table, row_id, after)
 }
 
 /// Checks that the transaction can write `table` and every table that an action
@@ -487,7 +412,7 @@ fn write_updated_row(
     table: &str,
     row_id: &str,
     after: serde_json::Value,
-) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
+) -> Result<DocumentRef, QueryError> {
     scope
         .cassie
         .put_prepared_document_for_session(scope.session, table, row_id.to_string(), after)
@@ -524,11 +449,11 @@ fn referencing_constraints(
 /// Drops the row being deleted from its own referencing rows: a row that
 /// references itself is removed with the parent and does not block it.
 fn without_deleted_row(
-    child_rows: Vec<cassie_storage::adapter::DocumentRef>,
+    child_rows: Vec<DocumentRef>,
     child_table: &str,
     table: &str,
     row_id: &str,
-) -> Vec<cassie_storage::adapter::DocumentRef> {
+) -> Vec<DocumentRef> {
     if !crate::catalog::name_matches(child_table, table) {
         return child_rows;
     }
@@ -536,67 +461,6 @@ fn without_deleted_row(
         .into_iter()
         .filter(|child| child.id != row_id)
         .collect()
-}
-
-/// Gives the columns of `updates` new values in every one of `child_rows`.
-/// `None` is SQL NULL.
-fn set_child_reference_values(
-    scope: &ReferentialScope<'_>,
-    child_table: &str,
-    child_rows: Vec<cassie_storage::adapter::DocumentRef>,
-    updates: &[(&str, Option<serde_json::Value>)],
-) -> Result<(), QueryError> {
-    let child_schema = scope.cassie.catalog.get_schema(child_table);
-    for child in child_rows {
-        check_timeout(scope.controls)?;
-        if scope.changed_by_earlier_query(child_table, &child.id) {
-            continue;
-        }
-        let mut payload =
-            child.payload.as_object().cloned().ok_or_else(|| {
-                QueryError::General("stored row payload must be object".to_string())
-            })?;
-        for (child_field, value) in updates {
-            let field = child_schema.as_ref().and_then(|schema| {
-                schema
-                    .fields
-                    .iter()
-                    .find(|field| field.name == *child_field)
-            });
-            // A JSON column holds `null` as a value, so SQL NULL is its absence.
-            let absent_when_null = field.is_some_and(|field| {
-                matches!(
-                    field.data_type,
-                    crate::types::DataType::Json | crate::types::DataType::Jsonb
-                )
-            });
-            if value.is_none() && absent_when_null {
-                payload.remove(*child_field);
-            } else {
-                let value = value.clone().unwrap_or(serde_json::Value::Null);
-                payload.insert((*child_field).to_string(), value);
-            }
-        }
-        let mut payload = serde_json::Value::Object(payload);
-        scope.cassie.discard_stale_vector_embeddings(
-            child_table,
-            &mut payload,
-            updates.iter().map(|(field, _)| *field),
-        );
-        let payload = scope
-            .cassie
-            .prepare_document_write_for_session(
-                scope.session,
-                child_table,
-                payload,
-                false,
-                Some(&child.id),
-            )
-            .map_err(QueryError::from)?;
-        scope.claim_with_statement(child_table, &child.id);
-        update_existing_row(scope, child_table, &child.id, &child.payload, payload)?;
-    }
-    Ok(())
 }
 
 /// The values that `SET NULL` or `SET DEFAULT` stores in the referencing

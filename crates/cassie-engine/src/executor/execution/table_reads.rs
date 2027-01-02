@@ -73,8 +73,9 @@ impl TableReads<'_> {
                 .catalog
                 .materialized_projection_for_output(&table.name)
                 .is_some()
-            || self.catalog.get_rollup(&table.name).is_some()
-            || !self.catalog.list_rollups_for_source(&table.name).is_empty();
+            || self.catalog.list_rollups().iter().any(|rollup| {
+                rollup.output_collection == table.name || rollup.source_collection == table.name
+            });
         // A search index is built apart from the rows and may be approximate.
         let searched = || {
             self.catalog.list_indexes(&table.name).iter().any(|index| {

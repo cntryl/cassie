@@ -202,3 +202,33 @@ fn should_check_for_cancellation_between_numeric_power_kernel_steps() {
     ));
     assert_eq!(checkpoints, 4);
 }
+
+/// Refs #2959
+#[test]
+fn should_stop_numeric_logarithms_when_their_request_is_canceled() {
+    // Arrange
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &crate::config::CassieRuntimeLimits::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let ten = Value::Typed(TypedValue::Numeric(Numeric::from_i64(10)));
+    let args = [ten.clone(), ten];
+    cancellation.cancel();
+
+    // Act
+    let natural = evaluate("ln", &args[..1], Some(&controls), None);
+    let decimal = evaluate("log", &args[..1], Some(&controls), None);
+    let based = evaluate("log", &args, Some(&controls), None);
+
+    // Assert
+    for result in [natural, decimal, based] {
+        assert!(matches!(
+            result,
+            Some(Err(QueryError::Cassie(
+                cassie_runtime::CassieError::QueryCanceled
+            )))
+        ));
+    }
+}

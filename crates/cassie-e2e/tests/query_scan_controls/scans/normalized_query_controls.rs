@@ -47,9 +47,8 @@ fn should_reserve_cold_normalized_decode_overlap_before_the_next_read() {
                 .collect(),
         )
         .expect("vectors");
-    cassie.execute_sql(&session,
-            "CREATE INDEX normalized_overlap_idx ON normalized_overlap USING vector (embedding) WITH (source_field = content, metric = cosine, index_type = bruteforce)", vec![])
-            .expect("index");
+    crate::support_sql::build_with_default_budget(&cassie, &session,
+            "CREATE INDEX normalized_overlap_idx ON normalized_overlap USING vector (embedding) WITH (source_field = content, metric = cosine, index_type = bruteforce)");
     let before = cassie.metrics();
     let before_reads = cassie.midge.query_scan_entries_for_diagnostics();
     set_query_scan_cancellation_after_entries(Some(2));

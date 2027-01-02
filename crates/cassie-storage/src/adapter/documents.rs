@@ -50,7 +50,7 @@ pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 #[path = "documents/prepare.rs"]
 mod prepare;
 use prepare::{prepare_vector_writes, AsDocumentWrite, PreparedVectorWrites, PreparedWrite};
-pub use prepare::{DocumentWriteOp, DocumentWriteRef};
+pub use prepare::{DocumentPayload, DocumentWriteOp, DocumentWriteRef};
 pub use replay::CollectionTruncateRange;
 
 impl Midge {
@@ -547,9 +547,10 @@ impl Midge {
             let existing =
                 existing_rows.next(tx, collection, context, prepared.id, rows.as_slice())?;
             if !options.rollup_change_fields.is_empty() {
+                let next = prepared.payload.map(DocumentPayload::open).transpose()?;
                 report.rollup_changes.record(
                     existing.payload.as_ref(),
-                    prepared.payload,
+                    next.as_ref().map(|next| next.value.as_ref()),
                     &options.rollup_change_fields,
                 );
             }
@@ -610,9 +611,11 @@ impl Midge {
                     .expect("prepared row-store put must include row blob"),
             )
         };
-        let payload = prepared
+        let open = prepared
             .payload
-            .expect("prepared put operation must include payload");
+            .expect("prepared put operation must include payload")
+            .open()?;
+        let payload = open.value.as_ref();
         // Existing payloads are decoded from row blobs and are already canonical.
         let index_payload = if context.scalar_indexes.is_empty()
             && context.unique_constraints.is_empty()

@@ -58,6 +58,9 @@ impl Cassie {
             && !crate::sql::functions::temporal_clock_dependent(&encoded)
     }
 
+    /// The identity of a shared plan. `search_path` is the one in which the
+    /// plan's names resolve, from [`Self::binding_search_path`]. The path as
+    /// written means other schemas to another role or session.
     pub(super) fn plan_cache_key_from_fingerprint(
         &self,
         sql_fingerprint: u64,
@@ -95,6 +98,8 @@ impl Cassie {
         ))
     }
 
+    /// Whether the plan for a statement is cached. `search_path` is the one in
+    /// which its names resolve, from [`Self::binding_search_path`].
     #[doc(hidden)]
     #[must_use]
     pub fn plan_cache_hit_for_diagnostics(
@@ -572,7 +577,7 @@ impl Cassie {
                 parameter_type_oids,
                 mode,
                 session.database.clone(),
-                &session.cached_search_path(),
+                &self.binding_search_path(session),
             ))
         } else if is_prepared_dml {
             self.dml_plan_cache_key_from_fingerprint(
@@ -580,7 +585,6 @@ impl Cassie {
                 sql_fingerprint,
                 parameter_type_oids,
                 session.database.clone(),
-                &session.cached_search_path(),
                 session,
             )
         } else {

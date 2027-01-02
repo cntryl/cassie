@@ -66,6 +66,16 @@ impl Fixture {
         Midge::column_batch_metadata_key(self.relation, self.storage)
     }
 
+    /// The id of the first segment that the manifest names.
+    fn first_segment(&self) -> u64 {
+        self.midge
+            .get_column_batch_metadata(&self.index.collection, &self.index.name)
+            .unwrap()
+            .unwrap()
+            .segments[0]
+            .segment_id
+    }
+
     fn rebuilds(&self) -> u64 {
         self.midge.column_batch_operational_metrics()["full_rebuilds"]
             .as_u64()
@@ -304,9 +314,20 @@ fn should_remove_an_extra_physical_key_without_touching_a_neighboring_index() {
     // Arrange
     let fixture = Fixture::new(&["a", "b"]);
     let rebuilds = fixture.rebuilds();
-    let extra = Midge::column_batch_field_key(fixture.relation, fixture.storage, 0, 1, "extra");
-    let neighbor =
-        Midge::column_batch_field_key(fixture.relation, fixture.storage + 1, 0, 1, "extra");
+    let extra = Midge::column_batch_field_key(
+        fixture.relation,
+        fixture.storage,
+        fixture.first_segment(),
+        1,
+        "extra",
+    );
+    let neighbor = Midge::column_batch_field_key(
+        fixture.relation,
+        fixture.storage + 1,
+        fixture.first_segment(),
+        1,
+        "extra",
+    );
     for key in [&extra, &neighbor] {
         fixture
             .midge
@@ -338,8 +359,18 @@ fn should_remove_an_obsolete_revision_without_rebuilding_the_live_segment() {
     // Arrange
     let fixture = Fixture::new(&["a", "b"]);
     let rebuilds = fixture.rebuilds();
-    let obsolete = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, 1);
-    let current = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, 2);
+    let obsolete = Midge::column_batch_row_ids_key(
+        fixture.relation,
+        fixture.storage,
+        fixture.first_segment(),
+        1,
+    );
+    let current = Midge::column_batch_row_ids_key(
+        fixture.relation,
+        fixture.storage,
+        fixture.first_segment(),
+        2,
+    );
     fixture.replace_first_segment(2, &[("a", "a"), ("b", "b")]);
 
     // Act
@@ -371,7 +402,12 @@ fn should_bound_obsolete_cleanup_to_one_key_page_after_interrupted_publication()
         .begin_data_rw_tx_for(&fixture.index.collection)
         .unwrap();
     for revision in 2..67 {
-        let key = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, revision);
+        let key = Midge::column_batch_row_ids_key(
+            fixture.relation,
+            fixture.storage,
+            fixture.first_segment(),
+            revision,
+        );
         tx.put(key, b"obsolete".to_vec(), None).unwrap();
     }
     tx.commit(fixture.midge.write_options_buffered()).unwrap();
@@ -379,8 +415,18 @@ fn should_bound_obsolete_cleanup_to_one_key_page_after_interrupted_publication()
     // Act
     fixture.midge.reconcile_column_batch_indexes().unwrap();
     let metrics = fixture.midge.column_batch_operational_metrics();
-    let last = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, 66);
-    let current = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, 67);
+    let last = Midge::column_batch_row_ids_key(
+        fixture.relation,
+        fixture.storage,
+        fixture.first_segment(),
+        66,
+    );
+    let current = Midge::column_batch_row_ids_key(
+        fixture.relation,
+        fixture.storage,
+        fixture.first_segment(),
+        67,
+    );
 
     // Assert
     assert_eq!(fixture.rebuilds(), rebuilds);

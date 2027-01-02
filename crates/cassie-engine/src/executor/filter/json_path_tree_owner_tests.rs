@@ -65,6 +65,7 @@ fn should_hold_tree_lease_while_admitting_its_compact_scalar_output() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let result = evaluate(
         "jsonb_path_query_array",
@@ -247,6 +248,7 @@ fn should_keep_general_owner_jsonpath_route_on_its_existing_path() {
         controls: Some(&controls),
         memory: Some(&general),
         deletion_memory: Some(&owner),
+        results: None,
     };
     let expression = crate::sql::parser::parse_expression(
         "jsonb_path_query_array('{\"a\":[1]}'::JSONB, '$.a[*]')",

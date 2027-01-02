@@ -1,4 +1,5 @@
 use super::support_sql as support;
+use super::support_sql_script::{on, sql, Database, Step};
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
 use support::*;
@@ -262,4 +263,91 @@ fn should_report_the_existing_schema_used_by_name_binding() {
             .rows(),
         vec![vec![Value::String("public".into())]]
     );
+}
+
+/// Two roles send the same text, and each reads the schema of its own name.
+///
+/// Refs #2908.
+#[test]
+fn should_resolve_the_user_schema_for_each_role_with_a_cached_plan() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE public.copied (v INT)",
+        "CREATE SCHEMA alice",
+        "CREATE SCHEMA bob",
+        "CREATE TABLE alice.t (v INT)",
+        "CREATE TABLE bob.t (v INT)",
+        "INSERT INTO alice.t VALUES (1)",
+        "INSERT INTO bob.t VALUES (2)",
+    ]);
+    for role in ["alice", "bob"] {
+        database.add_login(role);
+        let grants = [
+            format!("GRANT CONNECT ON DATABASE postgres TO {role}"),
+            format!("GRANT USAGE ON SCHEMA public TO {role}"),
+            format!("GRANT INSERT ON TABLE public.copied TO {role}"),
+            format!("GRANT USAGE ON SCHEMA {role} TO {role}"),
+            format!("GRANT SELECT ON TABLE {role}.t TO {role}"),
+        ]
+        .map(|grant| sql(&grant).succeeds());
+        let refused = database.differences(&grants);
+        assert!(refused.is_empty(), "{refused}");
+    }
+    let as_role = |role: &'static str, text: &str| -> Step { on(role, text).logged_in_as(role) };
+    let read = "SELECT v FROM t";
+    let copy = "INSERT INTO public.copied SELECT v FROM t";
+    let mut script = ["alice", "bob"]
+        .map(|role| as_role(role, "SET search_path TO \"$user\", public").succeeds())
+        .to_vec();
+    for (role, row) in [("alice", "1"), ("bob", "2"), ("alice", "1")] {
+        script.extend([
+            as_role(role, read).returns(&[row]),
+            as_role(role, read).bind(&[]).returns(&[row]),
+        ]);
+    }
+    script.extend([
+        as_role("alice", copy).bind(&[]).completes("INSERT 0 1"),
+        as_role("bob", copy).bind(&[]).completes("INSERT 0 1"),
+        sql("SELECT v FROM public.copied ORDER BY v").returns(&["1", "2"]),
+    ]);
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2908.
+#[test]
+fn should_share_a_plan_between_roles_whose_paths_find_the_same_schemas() {
+    // Arrange
+    let (cassie, owner) = start("shared_user_path_plan");
+    run(&cassie, &owner, "CREATE TABLE shared_rows (v INT)");
+    run(&cassie, &owner, "INSERT INTO shared_rows VALUES (7)");
+    let read = "SELECT v FROM shared_rows";
+    let sessions = [
+        ("first_role", "\"$user\", public"),
+        ("second_role", "\"$user\", public"),
+        ("third_role", "missing_schema, public"),
+    ]
+    .map(|(role, path)| {
+        let session = cassie.create_session(role, None);
+        run(&cassie, &session, &format!("SET search_path TO {path}"));
+        session
+    });
+    run(&cassie, &sessions[0], read);
+    let compiled = cassie.metrics()["plan_cache"]["misses"].clone();
+
+    // Act
+    let rows = sessions.map(|session| {
+        let result = cassie.execute_sql(&session, read, vec![]);
+        result.expect("shared read").rows().to_vec()
+    });
+
+    // Assert
+    for rows in rows {
+        assert_eq!(rows, [vec![Value::Int64(7)]]);
+    }
+    assert_eq!(cassie.metrics()["plan_cache"]["misses"], compiled);
 }

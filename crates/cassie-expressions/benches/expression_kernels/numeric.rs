@@ -384,6 +384,7 @@ fn measure_math_case<const N: usize>(
                 name,
                 arguments,
                 |_, _| unreachable!("numeric power is engine-owned"),
+                || Ok(()),
             )
             .expect("fixture name identifies a math function")
             .map_err(|error| match error {

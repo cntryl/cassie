@@ -211,6 +211,9 @@ Out of scope unless separately documented:
 ## Covering Indexes
 
 Covering indexes use INCLUDE metadata to avoid row fetches when a query is fully covered.
+A query that reads a `JSON` or `JSONB` column, or an array or composite value that
+holds one, still fetches the rows: an index entry does not keep every digit of a
+JSON number.
 
 ```sql
 CREATE INDEX ON applications (tenant_id, status)

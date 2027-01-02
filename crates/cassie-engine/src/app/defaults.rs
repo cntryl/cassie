@@ -140,16 +140,14 @@ impl Cassie {
         use super::vector_write::requests;
 
         if let Some(value) = requests::redrawn_sequence_value(sequence) {
-            if let (Some(session), Some(metadata)) = (session, self.catalog.get_sequence(sequence))
-            {
+            if let (Some(session), Some(metadata)) = (session, self.default_sequence(sequence)) {
                 session.record_sequence_value(&metadata.name, metadata.object_id, value, true)?;
             }
             return Ok(value);
         }
         let value = self.draw_reserved_value(session, sequence)?;
         let public = self
-            .catalog
-            .get_sequence(sequence)
+            .default_sequence(sequence)
             .map_or(Ok(false), |metadata| {
                 self.midge
                     .is_private_sequence(&metadata)
@@ -160,6 +158,17 @@ impl Cassie {
             requests::remember_sequence_value(sequence, value);
         }
         Ok(value)
+    }
+
+    /// The sequence that a column default names. The default database stores the
+    /// bare name, which a restored copy of the database has as well.
+    pub(crate) fn default_sequence(&self, sequence: &str) -> Option<SequenceMeta> {
+        let found = self.catalog.get_sequence(sequence)?;
+        let canonical = self.midge.canonical_collection_name(sequence);
+        if self.midge.canonical_collection_name(&found.name) == canonical {
+            return Some(found);
+        }
+        self.catalog.get_sequence(&canonical)
     }
 
     /// Moves the stored `sequence` with `advance` and records where it stands

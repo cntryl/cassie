@@ -38,9 +38,13 @@ impl Midge {
             if existing.payload.is_none() {
                 continue;
             }
-            let next = write
+            let open = write
                 .payload
-                .map(|payload| prepare::prepare_index_payload(&context.row_schema, payload))
+                .map(prepare::DocumentPayload::open)
+                .transpose()?;
+            let next = open
+                .as_ref()
+                .map(|open| prepare::prepare_index_payload(&context.row_schema, &open.value))
                 .transpose()?;
             Self::release_stale_unique_reservations(
                 tx,

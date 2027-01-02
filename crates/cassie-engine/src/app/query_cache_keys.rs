@@ -35,6 +35,10 @@ impl Cassie {
                 .map(|database| copy_text(database, controls))
                 .transpose()?;
             let search_path = copy_path(path, controls)?;
+            let temporary_schema = session
+                .used_temporary_schema()
+                .map(|schema| copy_text(schema, controls))
+                .transpose()?;
             let key = ExecutionResultCacheKey {
                 sql_fingerprint,
                 params_hash,
@@ -43,6 +47,7 @@ impl Cassie {
                 user,
                 database,
                 search_path,
+                temporary_schema,
                 settings_fingerprint,
                 mode,
                 wire_output: false,
@@ -64,6 +69,7 @@ fn key_bytes(
 ) -> Result<usize, CassieError> {
     let mut bytes = add(size_of::<ExecutionResultCacheKey>(), session.user.len())?;
     bytes = add(bytes, session.database.as_deref().map_or(0, str::len))?;
+    bytes = add(bytes, session.used_temporary_schema().map_or(0, str::len))?;
     bytes = add(bytes, mul(path.len(), size_of::<String>())?)?;
     path.iter().try_fold(bytes, |bytes, item| {
         controls.check_interruption()?;

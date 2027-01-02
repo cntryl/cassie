@@ -359,7 +359,14 @@ impl Midge {
         let row_schema = self.row_schema(&collection)?;
         let tx = self.begin_data_readonly_tx_for(&collection)?;
         let mut violations = Vec::new();
-        let live = Self::verify_column_markers(&tx, &collection, &row_schema, &mut violations)?;
+        let mut memory = Self::build_controls().reserve_query_memory(0)?;
+        let live = Self::verify_column_markers(
+            &tx,
+            &collection,
+            &row_schema,
+            &mut violations,
+            &mut memory,
+        )?;
         Self::verify_column_values(&tx, &collection, &row_schema, &live, &mut violations)?;
         Self::verify_column_orphans(&tx, &collection, &row_schema, &live, &mut violations)?;
         Self::verify_no_row_store_keys(&tx, &collection, &row_schema, &mut violations)?;
@@ -372,18 +379,22 @@ impl Midge {
         collection: &str,
         row_schema: &RowSchema,
         violations: &mut Vec<String>,
+        memory: &mut crate::adapter::QueryMemoryReservation,
     ) -> Result<std::collections::BTreeMap<String, u32>, CassieError> {
         let marker_prefix = Self::column_store_row_prefix(row_schema.relation_id);
         let mut live = std::collections::BTreeMap::new();
-        for (key, marker) in collect_scan(
-            tx.scan(&Query::new().prefix(marker_prefix.clone().into()))
-                .map_err(CassieError::from)?,
-        )? {
+        for entry in tx
+            .scan(&Query::new().prefix(marker_prefix.clone().into()))
+            .map_err(CassieError::from)?
+        {
+            let (key, marker) = entry.map_err(CassieError::from)?;
             let Some(id) = key_encoding::utf8_suffix_after_prefix(&key, &marker_prefix) else {
                 continue;
             };
             match decode_marker(collection, &id, &marker) {
                 Ok(version) => {
+                    // A map node can be half empty.
+                    memory.try_grow(2 * std::mem::size_of::<(String, u32)>() + id.capacity())?;
                     live.insert(id, version);
                 }
                 Err(error) => violations.push(error.to_string()),
@@ -437,10 +448,11 @@ impl Midge {
         for field in row_schema.fields.iter().filter(|field| !field.retired) {
             let field_prefix =
                 Self::column_store_field_prefix(row_schema.relation_id, field.field_id);
-            for (key, _) in collect_scan(
-                tx.scan(&Query::new().prefix(field_prefix.clone().into()))
-                    .map_err(CassieError::from)?,
-            )? {
+            for entry in tx
+                .scan(&Query::new().prefix(field_prefix.clone().into()))
+                .map_err(CassieError::from)?
+            {
+                let (key, _) = entry.map_err(CassieError::from)?;
                 let Some(id) = key_encoding::utf8_suffix_after_prefix(&key, &field_prefix) else {
                     continue;
                 };

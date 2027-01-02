@@ -58,6 +58,33 @@ pub fn with_test_root_password(mut config: CassieRuntimeConfig) -> CassieRuntime
     config
 }
 
+/// Runs a setup statement whose storage work has the default memory budget, for
+/// a fixture that tests reads with a budget too small to build its index.
+///
+/// The storage work of a statement is charged to the outermost controls.
+///
+/// # Panics
+///
+/// Panics when the statement fails.
+pub fn build_with_default_budget(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+    sql: &str,
+) {
+    use cassie_storage::adapter::QueryStorageRequest;
+
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        cassie_runtime::controls::ExecutionSettings::default(),
+        std::time::Instant::now(),
+    );
+    let _scope = cassie_storage::adapter::NativePublicationControlScope::enter(Some(
+        &controls.storage_request(),
+    ));
+    cassie
+        .execute_sql(session, sql, vec![])
+        .unwrap_or_else(|error| panic!("execute {sql}: {error}"));
+}
+
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct TimeSeriesSidecarRecord {
     pub collection: String,

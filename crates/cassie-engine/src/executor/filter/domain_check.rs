@@ -93,6 +93,7 @@ pub(crate) fn evaluate_check(
             controls,
             memory: None,
             deletion_memory: None,
+            results: None,
         },
     )?;
     match result {

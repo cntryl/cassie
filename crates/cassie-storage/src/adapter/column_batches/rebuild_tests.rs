@@ -6,7 +6,8 @@ use cassie_runtime::controls::{ExecutionSettings, QueryExecutionControls};
 use super::rebuild::prepared_record_batches;
 use super::{ColumnBatchScanDecision, IndexKind, IndexMeta, Midge};
 use crate::adapter::{
-    CassieError, ColumnBatchScanFallbackReason, QueryStorageRequest, StorageFamily,
+    CassieError, ColumnBatchScanFallbackReason, NativePublicationControlScope, QueryStorageRequest,
+    StorageFamily,
 };
 
 #[test]
@@ -425,4 +426,181 @@ fn should_refuse_streaming_restore_rebuild_before_reading_without_memory() {
         Err(crate::adapter::CassieError::ResourceLimit(_))
     ));
     assert_eq!(midge.query_scan_entries_for_diagnostics(), scans);
+}
+
+/// A table of 32 kB with an index definition that puts all rows in one segment.
+fn wide_source(midge: &Midge, table: &str) -> IndexMeta {
+    let mut index = column_source(midge, table);
+    for id in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        midge
+            .put_document(
+                &index.collection,
+                Some(id.into()),
+                serde_json::json!({"body": id.repeat(4_096)}),
+            )
+            .expect("seed wide row");
+    }
+    index.options = BTreeMap::from([("segment_size".into(), "8".into())]);
+    index
+}
+
+/// Runs `work` as a statement with `budget` bytes, and returns its peak.
+fn within_budget<T>(budget: usize, work: impl FnOnce() -> T) -> (T, usize) {
+    let controls = QueryExecutionControls::from_limits(
+        ExecutionSettings {
+            query_memory_budget_bytes: budget,
+            ..ExecutionSettings::default()
+        },
+        std::time::Instant::now(),
+    );
+    let result = {
+        let _scope = NativePublicationControlScope::enter(Some(&controls.storage_request()));
+        work()
+    };
+    (result, controls.peak_query_memory_bytes())
+}
+
+/// Refs #2808.
+#[test]
+fn should_build_a_refused_column_index_once_the_budget_is_larger() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("open memory storage");
+    let index = wide_source(&midge, "wide_items");
+    let larger = 4 * 1_024 * 1_024;
+
+    // Act
+    let (refused, _) = within_budget(16 * 1_024, || midge.put_index(&index));
+    let listed = midge.get_index(&index.collection, &index.name).unwrap();
+    let pending = midge
+        .has_persisted_index_publication(&index.collection, &index.name)
+        .unwrap();
+    let (built, peak) = within_budget(larger, || midge.put_index(&index));
+
+    // Assert
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    assert!(listed.is_none());
+    assert!(!pending);
+    built.expect("the larger budget holds the segment");
+    assert!((32 * 1_024..=larger).contains(&peak), "peak of {peak}");
+    let metadata = midge
+        .get_column_batch_metadata(&index.collection, &index.name)
+        .unwrap()
+        .expect("the published manifest");
+    assert_eq!(metadata.source_row_count, 8);
+}
+
+/// Refs #2808.
+#[test]
+fn should_keep_derived_data_when_its_repair_is_refused_memory() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("open memory storage");
+    let index = wide_source(&midge, "wide_items");
+    midge.put_index(&index).expect("build the index");
+    let root = || midge.root_hash(&index.collection).unwrap().unwrap().digest;
+    let before = root();
+
+    // Act
+    let (columns, _) = within_budget(16 * 1_024, || {
+        midge.rebuild_column_batches_for_collection(&index.collection)
+    });
+    let (hashes, _) = within_budget(4 * 1_024, || {
+        midge.repair_projection_hashes(&index.collection)
+    });
+
+    // Assert
+    assert!(matches!(columns, Err(CassieError::ResourceLimit(_))));
+    assert!(matches!(hashes, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(root(), before);
+    assert!(matches!(
+        scan_body(&midge, &index.collection),
+        ColumnBatchScanDecision::Hit(_)
+    ));
+}
+
+/// The budget of a statement, a third of what the rows of [`published_index`]
+/// take four times.
+const INDEX_BUDGET: usize = 1_024 * 1_024;
+
+/// An index with segments of 20 rows over 400 rows of 1 kB, and the keys that it
+/// stores. The last row takes `last_row` bytes.
+fn published_index(midge: &Midge, last_row: usize) -> (IndexMeta, Vec<Vec<u8>>) {
+    let mut index = column_source(midge, "wide_items");
+    index.options = BTreeMap::from([("segment_size".into(), "20".into())]);
+    for id in 0..400 {
+        let bytes = if id == 399 { last_row } else { 1_024 };
+        midge
+            .put_document(
+                &index.collection,
+                Some(format!("row-{id:03}")),
+                serde_json::json!({"body": "x".repeat(bytes)}),
+            )
+            .expect("seed wide row");
+    }
+    midge.put_index(&index).expect("build the index");
+    let keys = stored_index_keys(midge, &index);
+    (index, keys)
+}
+
+fn stored_index_keys(midge: &Midge, index: &IndexMeta) -> Vec<Vec<u8>> {
+    let stored = midge
+        .get_index(&index.collection, &index.name)
+        .unwrap()
+        .expect("the published index");
+    let (relation, index) = Midge::column_batch_storage_ids(&stored).unwrap();
+    midge
+        .raw_scan_prefix_for_collection(
+            &stored.collection,
+            &Midge::column_batch_index_prefix(relation, index),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect()
+}
+
+fn indexed_rows(midge: &Midge, index: &IndexMeta) -> usize {
+    let ColumnBatchScanDecision::Hit(result) = scan_body(midge, &index.collection) else {
+        panic!("the index must cover the column");
+    };
+    result.batches.iter().map(Vec::len).sum()
+}
+
+/// Refs #2808.
+#[test]
+fn should_repair_a_column_index_that_is_larger_than_the_budget() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("open memory storage");
+    let (index, before) = published_index(&midge, 1_024);
+
+    // Act
+    let (repaired, peak) = within_budget(INDEX_BUDGET, || {
+        midge.rebuild_column_batches_for_collection(&index.collection)
+    });
+
+    // Assert
+    assert_eq!(repaired.expect("one segment fits the budget"), 1);
+    assert!(peak <= INDEX_BUDGET, "peak of {peak}");
+    assert_eq!(indexed_rows(&midge, &index), 401);
+    // The old segments are gone, and the new ones have other ids.
+    let after = stored_index_keys(&midge, &index);
+    assert_eq!(after.len(), before.len());
+    assert_ne!(after, before);
+}
+
+/// Refs #2808.
+#[test]
+fn should_keep_reading_a_column_index_whose_repair_stopped_halfway() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("open memory storage");
+    let (index, before) = published_index(&midge, 1_024 * 1_024);
+
+    // Act
+    let (refused, _) = within_budget(INDEX_BUDGET, || {
+        midge.rebuild_column_batches_for_collection(&index.collection)
+    });
+
+    // Assert
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(indexed_rows(&midge, &index), 401);
+    assert_eq!(stored_index_keys(&midge, &index), before);
 }

@@ -307,7 +307,7 @@ impl Context<'_> {
                 };
                 let document = DocumentRef {
                     id: id.clone(),
-                    payload: payload.clone(),
+                    payload: payload.unpack().into_owned(),
                 };
                 self.convert(rewrite, document, true, &mut prepared)?;
             }
@@ -459,7 +459,7 @@ impl Context<'_> {
                 preserved.restore(&mut payload, &collection, &id);
                 payload =
                     self.overlay_latest_payload(&collection, &id, field, &payload, preserved)?;
-                session.stage_document_write(&collection, id, payload)?;
+                session.stage_document_write(&collection, id, &payload)?;
             }
         }
         Ok(())
@@ -628,12 +628,13 @@ impl Context<'_> {
                 field,
                 data_type.flattened(),
             )?;
-            let mut keys = std::collections::HashSet::new();
+            let mut keys = std::collections::HashMap::new();
             for payload in &rows {
                 let Some(key) = definition.key_of(payload)? else {
                     continue;
                 };
-                if !keys.insert(key) {
+                let (encoded, memory) = key.into_encoded();
+                if keys.insert(encoded, memory).is_some() {
                     let details = index.unique_violation_details(table);
                     return Err(CassieError::UniqueViolation {
                         detail: cassie_runtime::row_key_text(&details.column, payload)

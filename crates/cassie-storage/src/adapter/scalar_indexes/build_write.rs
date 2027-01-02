@@ -76,6 +76,44 @@ impl Midge {
         visit(&rows)
     }
 
+    /// The controls of the current statement, so that a build or a check is
+    /// charged to its memory budget. Work without a statement, such as recovery
+    /// at startup, has no budget.
+    pub(in crate::adapter) fn build_controls() -> StorageRequestContext<'static> {
+        NativePublicationControlScope::current_request_controls().map_or_else(
+            || {
+                StorageRequestContext::new(
+                    None,
+                    Interruption::new(None, &RequestCancellation::new()),
+                    &RequestMemory::new(usize::MAX),
+                )
+            },
+            |request| request.context(),
+        )
+    }
+
+    /// Calls `visit` with the rows of `collection` in the order of their ids.
+    /// Only one decoded row is held, and the current statement pays for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `visit`, or of the read.
+    #[doc(hidden)]
+    pub fn visit_table_rows<E: From<CassieError>>(
+        &self,
+        collection: &str,
+        mut visit: impl FnMut(DocumentRef) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.scan_rows_until_with_traversal(
+            collection,
+            RowDecode::Full,
+            RowTraversal::CompleteSource,
+            &Self::build_controls(),
+            |row| visit(row).map(|()| true),
+        )
+        .map(|_| ())
+    }
+
     pub(in crate::adapter) fn flush_index_build(
         &self,
         collection: &str,

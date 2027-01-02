@@ -1,4 +1,4 @@
-use crate::catalog::{name_matches, Catalog};
+use crate::catalog::{name_matches, relation_database_name, Catalog};
 
 pub use super::sequence_state::{
     SequenceCursor, SequenceError, SequenceOptions, SequenceParameters,
@@ -54,10 +54,18 @@ impl Catalog {
             if staged.contains(&current.object_id) {
                 continue;
             }
-            if let Some(source) = live
-                .values()
-                .find(|source| source.object_id == current.object_id && source.object_id != 0)
-            {
+            // A restored database keeps the identities of its source, so the
+            // name decides first, and then the database.
+            let same = |source: &&SequenceMeta| {
+                source.object_id == current.object_id && source.object_id != 0
+            };
+            let database = relation_database_name(&current.name);
+            let source = live.get(&current.name).filter(same).or_else(|| {
+                live.values()
+                    .filter(same)
+                    .max_by_key(|source| relation_database_name(&source.name) == database)
+            });
+            if let Some(source) = source {
                 current.current_value = source.current_value;
                 current.is_called = source.is_called;
             }

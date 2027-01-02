@@ -14,6 +14,10 @@ fn metric_delta(after: &serde_json::Value, before: &serde_json::Value, key: &str
         .saturating_sub(before["cardinality"][key].as_u64().unwrap_or_default())
 }
 
+/// A document write stores its statistics, which counts as a write. A document
+/// delete is published as an SQL `DELETE` is, which moves only the row count.
+///
+/// Refs #2886.
 #[test]
 fn should_increment_cardinality_for_unindexed_document_write_without_rebuild() {
     // Arrange
@@ -37,34 +41,52 @@ fn should_increment_cardinality_for_unindexed_document_write_without_rebuild() {
         let collection = canonical_test_collection(&cassie, "incremental_docs");
         let before = cassie.metrics();
 
+        let row_count = || {
+            let stats = cassie
+                .catalog
+                .get_cardinality_stats(&collection)
+                .expect("cardinality stats");
+            assert!(stats.hydrated);
+            stats.row_count
+        };
+        let ingest = |title: &str| {
+            cassie
+                .ingest_document(
+                    &collection,
+                    serde_json::json!({"title": title, "body": "bravo"}),
+                )
+                .unwrap()
+        };
+
         // Act
-        let id = cassie
-            .ingest_document(
-                &collection,
-                serde_json::json!({"title": "alpha", "body": "bravo"}),
+        let id = ingest("alpha");
+        ingest("beta");
+        let after_inserts = cassie.metrics();
+        let inserted = row_count();
+        cassie::rest::documents::delete(&cassie, &collection, &id).unwrap();
+        let after_document_delete = cassie.metrics();
+        let left_by_document_delete = row_count();
+        cassie
+            .execute_sql(
+                &session,
+                "DELETE FROM incremental_docs WHERE title = 'beta'",
+                vec![],
             )
             .unwrap();
-        let after_insert = cassie.metrics();
-        let insert_stats = cassie
-            .catalog
-            .get_cardinality_stats(&collection)
-            .expect("insert cardinality stats");
-        cassie::rest::documents::delete(&cassie, &collection, &id).unwrap();
-        let after_delete = cassie.metrics();
+        let after_sql_delete = cassie.metrics();
+        let left_by_sql_delete = row_count();
 
         // Assert
-        assert_eq!(insert_stats.row_count, 1);
-        assert!(insert_stats.hydrated);
-        let delete_stats = cassie
-            .catalog
-            .get_cardinality_stats(&collection)
-            .expect("incremental cardinality stats");
-        assert_eq!(delete_stats.row_count, 0);
-        assert!(delete_stats.hydrated);
-        assert_eq!(metric_delta(&after_insert, &before, "rebuilds"), 0);
-        assert_eq!(metric_delta(&after_insert, &before, "writes"), 1);
-        assert_eq!(metric_delta(&after_delete, &before, "rebuilds"), 0);
-        assert_eq!(metric_delta(&after_delete, &before, "writes"), 2);
+        assert_eq!(
+            [inserted, left_by_document_delete, left_by_sql_delete],
+            [2, 1, 0]
+        );
+        let changes = |after, before| {
+            ["writes", "rebuilds"].map(|metric| metric_delta(after, before, metric))
+        };
+        assert_eq!(changes(&after_inserts, &before), [2, 0]);
+        assert_eq!(changes(&after_document_delete, &after_inserts), [0, 0]);
+        assert_eq!(changes(&after_sql_delete, &after_document_delete), [0, 0]);
 
         let _ = std::fs::remove_dir_all(path);
     });

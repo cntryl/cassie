@@ -33,7 +33,7 @@ fn evaluate(
         payload,
         schema: &schema,
     };
-    evaluate_expression("value_idx", &stored(sql), row)
+    evaluate_expression("value_idx", &stored(sql), row, None, None)
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn should_refuse_an_expression_over_a_column_that_does_not_exist() {
     let gone = serde_json::to_string(&gone).expect("a stored expression");
 
     // Act
-    let result = evaluate_expression("value_idx", &gone, row);
+    let result = evaluate_expression("value_idx", &gone, row, None, None);
 
     // Assert
     assert!(matches!(result, Err(CassieError::UndefinedColumn(name)) if name == "gone"));

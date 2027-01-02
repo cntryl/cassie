@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cassie_core::types::DataType;
@@ -11,6 +10,9 @@ use super::{
 
 #[path = "verification/encoding.rs"]
 mod encoding;
+#[path = "verification/hash_check.rs"]
+mod hash_check;
+use hash_check::verify_projection_hash_component;
 #[path = "verification/hash_in_commit.rs"]
 mod hash_in_commit;
 pub(super) use hash_in_commit::CommittedHashes;
@@ -19,6 +21,8 @@ mod hash_metadata;
 #[path = "verification/hash_rebuild.rs"]
 mod hash_rebuild;
 pub(super) use hash_rebuild::{BufferedHashFinish, HashDebtCleanup, HashRefreshError};
+#[path = "verification/hash_repair.rs"]
+mod hash_repair;
 #[path = "verification/row_record.rs"]
 mod row_record;
 #[path = "verification/snapshot.rs"]
@@ -332,7 +336,7 @@ impl Midge {
             None,
             row_schema.schema_version,
             generation,
-            &records,
+            records.len(),
             &ranges,
         );
 
@@ -351,7 +355,7 @@ impl Midge {
         })?;
         report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
 
-        self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
+        self.update_projection_hash_metadata(&collection, &root)?;
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterHashPublication)?;
         Ok((report, root))
     }
@@ -414,6 +418,8 @@ impl Midge {
         metadata: bool,
     ) -> Result<IntegrityCheckReport, CassieError> {
         let started = std::time::Instant::now();
+        // The stored hashes include the full name of the table.
+        let collection = &self.canonical_collection_name(collection);
         let mut checked_components = Vec::new();
         let mut skipped_components = Vec::new();
         let mut stats = IntegrityCounts::default();
@@ -679,90 +685,6 @@ fn verify_column_rows_component(
     Ok(violations)
 }
 
-fn verify_projection_hash_component(
-    midge: &Midge,
-    collection: &str,
-    hashes: bool,
-    checked_components: &mut Vec<String>,
-    skipped_components: &mut Vec<String>,
-    stats: &mut IntegrityCounts,
-) -> Result<(), CassieError> {
-    if !hashes {
-        skipped_components.push("hashes".to_string());
-        return Ok(());
-    }
-    checked_components.push("hashes".to_string());
-
-    let row_schema = midge.row_schema(collection)?;
-    let documents = midge.scan_documents(collection)?;
-    let stored = midge
-        .list_row_hashes(collection)?
-        .into_iter()
-        .map(|record| (record.row_id.clone(), record))
-        .collect::<BTreeMap<_, _>>();
-    let mut expected_rows = Vec::with_capacity(documents.len());
-    for document in &documents {
-        let expected = compute_row_hash_record(
-            collection,
-            collection,
-            None,
-            &row_schema,
-            &document.id,
-            &document.payload,
-        );
-        match stored.get(&document.id) {
-            Some(actual) if actual.digest == expected.digest => {
-                if actual.state != StoredHashState::Current {
-                    stats.stale += 1;
-                }
-            }
-            Some(_) => stats.mismatches += 1,
-            None => stats.missing += 1,
-        }
-        expected_rows.push(expected);
-    }
-
-    let ranges = midge.list_range_hashes(collection)?;
-    let root = midge.root_hash(collection)?;
-    if documents.is_empty() {
-        if root.is_none() {
-            stats.missing += 1;
-        }
-        return Ok(());
-    }
-    if ranges.is_empty() {
-        stats.missing += 1;
-    }
-    let generation = midge.collection_generation(collection)?;
-    let root_digest = |rows: &[RowHashRecord]| {
-        let ranges = build_range_hash_records(collection, None, row_schema.schema_version, rows);
-        build_root_hash_record(
-            collection,
-            None,
-            row_schema.schema_version,
-            generation,
-            rows,
-            &ranges,
-        )
-        .digest
-    };
-    match root {
-        // A damaged row or row hash is counted above. The root is damaged only
-        // when it fits neither the stored hashes nor the rows.
-        Some(actual) => {
-            let stored_rows = stored.values().cloned().collect::<Vec<_>>();
-            if actual.digest != root_digest(&stored_rows) {
-                expected_rows.sort_by(|left, right| left.row_id.cmp(&right.row_id));
-                if actual.digest != root_digest(&expected_rows) {
-                    stats.mismatches += 1;
-                }
-            }
-        }
-        None => stats.missing += 1,
-    }
-    Ok(())
-}
-
 fn verify_projection_index_component(
     midge: &Midge,
     collection: &str,
@@ -825,38 +747,49 @@ fn build_range_hash_records(
     rows.chunks(RANGE_SEGMENT_SIZE)
         .enumerate()
         .map(|(index, chunk)| {
-            let mut input = Vec::new();
-            write_str("range", &mut input);
-            write_str(collection, &mut input);
-            write_option_str(version_id, &mut input);
-            write_u64(u64::from(schema_epoch), &mut input);
-            write_u64(index as u64, &mut input);
-            write_u64(RANGE_SEGMENT_SIZE as u64, &mut input);
-            for row in chunk {
-                write_str(&row.row_id, &mut input);
-                write_str(&row.digest, &mut input);
-            }
-            RangeHashRecord {
-                projection_id: collection.to_string(),
-                version_id: version_id.map(str::to_string),
-                collection: collection.to_string(),
-                schema_epoch: u64::from(schema_epoch),
-                range_id: index as u64,
-                first_row_id: chunk.first().map(|record| record.row_id.clone()),
-                last_row_id: chunk.last().map(|record| record.row_id.clone()),
-                row_count: chunk.len() as u64,
-                algorithm: ROW_HASH_ALGORITHM.to_string(),
-                digest_length: ROW_HASH_DIGEST_LENGTH,
-                canonical_encoder_version: CANONICAL_ENCODER_VERSION,
-                row_hash_version: ROW_HASH_VERSION,
-                range_hash_version: RANGE_HASH_VERSION,
-                segment_size: RANGE_SEGMENT_SIZE as u64,
-                digest: digest_hex(&input),
-                state: StoredHashState::Current,
-                computed_ms: now_ms(),
-            }
+            range_hash_record(collection, version_id, schema_epoch, index as u64, chunk)
         })
         .collect()
+}
+
+/// The hash of one range, whose rows are in the order of their ids.
+fn range_hash_record(
+    collection: &str,
+    version_id: Option<&str>,
+    schema_epoch: u32,
+    range_id: u64,
+    chunk: &[RowHashRecord],
+) -> RangeHashRecord {
+    let mut input = Vec::new();
+    write_str("range", &mut input);
+    write_str(collection, &mut input);
+    write_option_str(version_id, &mut input);
+    write_u64(u64::from(schema_epoch), &mut input);
+    write_u64(range_id, &mut input);
+    write_u64(RANGE_SEGMENT_SIZE as u64, &mut input);
+    for row in chunk {
+        write_str(&row.row_id, &mut input);
+        write_str(&row.digest, &mut input);
+    }
+    RangeHashRecord {
+        projection_id: collection.to_string(),
+        version_id: version_id.map(str::to_string),
+        collection: collection.to_string(),
+        schema_epoch: u64::from(schema_epoch),
+        range_id,
+        first_row_id: chunk.first().map(|record| record.row_id.clone()),
+        last_row_id: chunk.last().map(|record| record.row_id.clone()),
+        row_count: chunk.len() as u64,
+        algorithm: ROW_HASH_ALGORITHM.to_string(),
+        digest_length: ROW_HASH_DIGEST_LENGTH,
+        canonical_encoder_version: CANONICAL_ENCODER_VERSION,
+        row_hash_version: ROW_HASH_VERSION,
+        range_hash_version: RANGE_HASH_VERSION,
+        segment_size: RANGE_SEGMENT_SIZE as u64,
+        digest: digest_hex(&input),
+        state: StoredHashState::Current,
+        computed_ms: now_ms(),
+    }
 }
 
 fn build_root_hash_record(
@@ -864,7 +797,7 @@ fn build_root_hash_record(
     version_id: Option<String>,
     schema_epoch: u32,
     built_generation: u64,
-    rows: &[RowHashRecord],
+    row_count: usize,
     ranges: &[RangeHashRecord],
 ) -> RootHashRecord {
     let mut input = Vec::new();
@@ -872,7 +805,7 @@ fn build_root_hash_record(
     write_str(collection, &mut input);
     write_option_str(version_id.as_deref(), &mut input);
     write_u64(u64::from(schema_epoch), &mut input);
-    write_u64(rows.len() as u64, &mut input);
+    write_u64(row_count as u64, &mut input);
     write_u64(ranges.len() as u64, &mut input);
     if ranges.is_empty() {
         write_str("empty", &mut input);
@@ -887,7 +820,7 @@ fn build_root_hash_record(
         collection: collection.to_string(),
         schema_epoch: u64::from(schema_epoch),
         built_generation,
-        row_count: rows.len() as u64,
+        row_count: row_count as u64,
         range_count: ranges.len() as u64,
         algorithm: ROW_HASH_ALGORITHM.to_string(),
         digest_length: ROW_HASH_DIGEST_LENGTH,
@@ -896,7 +829,7 @@ fn build_root_hash_record(
         range_hash_version: RANGE_HASH_VERSION,
         root_hash_version: ROOT_HASH_VERSION,
         digest: digest_hex(&input),
-        state: if rows.is_empty() {
+        state: if row_count == 0 {
             StoredHashState::Empty
         } else {
             StoredHashState::Current

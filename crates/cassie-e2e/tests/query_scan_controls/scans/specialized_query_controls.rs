@@ -215,7 +215,7 @@ fn seed_column(cassie: &Cassie, session: &CassieSession, table: &str) {
         .midge
         .put_fresh_documents(table, rows)
         .expect("seed column rows");
-    execute(
+    crate::support_sql::build_with_default_budget(
         cassie,
         session,
         &format!(

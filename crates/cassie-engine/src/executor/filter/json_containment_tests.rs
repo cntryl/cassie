@@ -274,6 +274,7 @@ fn should_enforce_containment_controls_during_row_evaluation() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
 
     // Act

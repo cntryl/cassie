@@ -149,7 +149,7 @@ fn should_reject_stale_root_mutations_without_changing_the_replacement() {
     let write = operation.stage_document_write(
         "postgres.public.guard_rows",
         "old".into(),
-        serde_json::json!({"id": 7}),
+        &serde_json::json!({"id": 7}),
     );
     let local = operation.set_local_setting("statement_timeout", "1");
     let isolation = operation.set_transaction_isolation("repeatable read");

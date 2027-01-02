@@ -415,6 +415,7 @@ impl Midge {
                 catalog.delete(key).map_err(CassieError::from)?;
             }
         }
+        Self::revoke_database_connect_grants_to_tx(&mut catalog, &metadata.name)?;
         let catalog_sequence = self.commit_before_family_change(catalog)?;
 
         retirement.mark_registry_retired();

@@ -178,6 +178,8 @@ pub(super) struct EvalContext<'a> {
     controls: Option<&'a cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&'a evaluation::EvaluationMemory>,
     deletion_memory: Option<&'a evaluation::EvaluationMemory>,
+    /// Holds the function results of one expression when `memory` is absent.
+    results: Option<&'a evaluation::EvaluationMemory>,
 }
 
 #[cfg(test)]
@@ -354,7 +356,10 @@ pub(crate) use filtering::{filter_batches, filter_rows, ControlledFilter};
 #[path = "filter/evaluation.rs"]
 pub(crate) mod evaluation;
 pub(crate) use evaluation::evaluate_source_argument_resolving;
-pub(crate) use evaluation::{evaluate_expr_value, evaluate_source_argument, EvaluationMemory};
+pub(crate) use evaluation::{
+    eval_scalar, evaluate_expr_value, evaluate_source_argument,
+    evaluate_source_argument_with_memory, EvaluationMemory,
+};
 
 pub(super) fn evaluate_expr_value_with_context<R: RowAccess + ?Sized>(
     row: &R,
@@ -387,32 +392,6 @@ pub(super) fn evaluate_expr_value_with_context<R: RowAccess + ?Sized>(
         Expr::Subquery(subquery) => subquery_value::value(row, expr, subquery, context),
         _ => Ok(eval_scalar_with_context(row, expr, context)?.into_value()),
     }
-}
-
-pub(crate) fn eval_scalar<R: RowAccess + ?Sized>(
-    row: &R,
-    expr: &Expr,
-    params: &[Value],
-    search_context: Option<&SearchContext>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    local_args: Option<&HashMap<String, Value>>,
-    session: Option<&CassieSession>,
-) -> Result<ScalarValue, QueryError> {
-    eval_scalar_with_context(
-        row,
-        expr,
-        EvalContext {
-            params,
-            search_context,
-            user_functions,
-            local_args,
-            session,
-            exists: None,
-            controls: None,
-            memory: None,
-            deletion_memory: None,
-        },
-    )
 }
 
 #[path = "filter/casts.rs"]
@@ -463,7 +442,8 @@ fn eval_scalar_with_context<R: RowAccess + ?Sized>(
         .session
         .map(|session| session.statement_text_scratch(expr))
         .transpose()?;
-    match expr {
+    let held = context.results.map_or(0, EvaluationMemory::bytes);
+    let result = match expr {
         Expr::RowCompare(comparison) => row_predicates::evaluate(row, comparison, context),
         Expr::Column(name) => json_scalar_leaf::from_column(row, name, context),
         Expr::StringLiteral(value) => Ok(ScalarValue::Str(value.clone())),
@@ -554,7 +534,9 @@ fn eval_scalar_with_context<R: RowAccess + ?Sized>(
             },
         },
         Expr::Subquery(subquery) => subquery_value::evaluate(row, expr, subquery, context),
-    }
+    };
+    evaluation::release_operands(context.results, held, &result);
+    result
 }
 
 /// Casts a scalar to DATE/TIME/TIMESTAMP using the shared temporal parser,

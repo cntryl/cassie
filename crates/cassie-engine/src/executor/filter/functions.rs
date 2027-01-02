@@ -67,6 +67,8 @@ mod runtime_information;
 mod session_setting_flags;
 #[path = "text_format.rs"]
 mod text_format;
+#[path = "text_owned.rs"]
+mod text_owned;
 #[path = "text_scalar.rs"]
 mod text_scalar;
 #[path = "text_selection.rs"]
@@ -169,8 +171,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 })
                 .or_else(|| catalog_sizes::evaluate(local, args))
                 .or_else(|| database_size::evaluate(local, args, session, controls))
-                .or_else(|| regex_functions::evaluate_substring(local, args, controls))
-                .or_else(|| text_selection::evaluate(local, args))
+                .or_else(|| text_owned::evaluate(local, args, controls, context.memory))
                 .or_else(|| {
                     crate::sql::functions::function(name)
                         .and_then(|metadata| regex_functions::evaluate(metadata.id, args, controls))
@@ -589,13 +590,6 @@ fn parse_set_config_local(value: Option<&Value>) -> Result<bool, QueryError> {
 
 fn evaluate_text_function(name: &str, args: &[Value]) -> Option<Result<Value, QueryError>> {
     match name {
-        "lower" => Some(unary_nullable_text(name, args, |text| {
-            Value::String(text.to_lowercase())
-        })),
-        "upper" => Some(unary_nullable_text(name, args, |text| {
-            Value::String(text.to_uppercase())
-        })),
-        "concat" => Some(evaluate_concat(name, args)),
         "abs" => Some(evaluate_abs(name, args)),
         _ => None,
     }
@@ -875,21 +869,6 @@ fn format_type_oid_in_session(oid: i64, typmod: i64, session: Option<&CassieSess
         }
     }
     identifiers::format_user_type_oid(oid, session).unwrap_or_else(|| format_type_oid(oid, typmod))
-}
-
-fn evaluate_concat(name: &str, args: &[Value]) -> Result<Value, QueryError> {
-    if args.is_empty() {
-        return Err(QueryError::General(format!(
-            "{name} requires at least 1 arg"
-        )));
-    }
-    let mut out = String::new();
-    for arg in args {
-        if !matches!(arg, Value::Null) {
-            out.push_str(&to_text(arg));
-        }
-    }
-    Ok(Value::String(out))
 }
 
 fn evaluate_abs(name: &str, args: &[Value]) -> Result<Value, QueryError> {

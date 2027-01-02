@@ -501,6 +501,7 @@ fn prepare_update_row(
     )?;
     let mut payload = payload;
     context.cassie.discard_stale_vector_embeddings(
+        context.session,
         &context.statement.table,
         &mut payload,
         context
@@ -508,7 +509,7 @@ fn prepare_update_row(
             .assignments
             .iter()
             .map(|(field, _)| field.as_str()),
-    );
+    )?;
     let payload = context
         .cassie
         .prepare_document_write_for_session(

@@ -55,6 +55,8 @@ mod column_batch_resilience;
 mod column_batches;
 #[path = "storage_indexes/indexes/column_change_index_currency.rs"]
 mod column_change_index_currency;
+#[path = "storage_indexes/indexes/column_index_build_memory.rs"]
+mod column_index_build_memory;
 #[path = "storage_indexes/indexes/column_index_date_extremes.rs"]
 mod column_index_date_extremes;
 #[path = "storage_indexes/indexes/column_index_dates.rs"]

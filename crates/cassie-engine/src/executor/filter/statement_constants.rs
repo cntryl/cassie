@@ -89,6 +89,7 @@ pub(crate) fn statement_constant(
                 controls: Some(controls),
                 memory: None,
                 deletion_memory: None,
+                results: None,
             },
         )?;
         return Ok(Some((value.into_value(), memory)));

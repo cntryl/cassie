@@ -82,7 +82,7 @@ fn should_keep_committed_data_frozen_across_command_overlays() {
         .stage_document_write(
             "command_overlay",
             "own".to_owned(),
-            serde_json::json!({"value": 2}),
+            &serde_json::json!({"value": 2}),
         )
         .expect("first own change");
     let first_controls = controls(16 * 1024 * 1024);
@@ -96,7 +96,7 @@ fn should_keep_committed_data_frozen_across_command_overlays() {
         .stage_document_write(
             "command_overlay",
             "later".to_owned(),
-            serde_json::json!({"value": 3}),
+            &serde_json::json!({"value": 3}),
         )
         .expect("later own change");
     cassie
@@ -234,7 +234,7 @@ fn should_rebind_a_command_view_to_its_atomic_working_session() {
         .stage_document_write(
             "command_overlay",
             "own".to_owned(),
-            serde_json::json!({"value": 2}),
+            &serde_json::json!({"value": 2}),
         )
         .expect("precommand own row");
     let overlay = session
@@ -246,7 +246,7 @@ fn should_rebind_a_command_view_to_its_atomic_working_session() {
         .stage_document_write(
             "command_overlay",
             "later".to_owned(),
-            serde_json::json!({"value": 3}),
+            &serde_json::json!({"value": 3}),
         )
         .expect("earlier CTE effect");
     let batch = session

@@ -4,6 +4,7 @@ use super::materialized_projection::{
     build_specific_version, empty_command, now_ms, persist_projection_metadata,
     refuse_older_definition,
 };
+use super::schema_command::{drop_rollup_outputs, rollup_outputs};
 use super::{catalog, Cassie, FunctionMeta, QueryError};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
@@ -235,6 +236,7 @@ fn drop_materialized_projection_version_gated(
         .unregister_projection_comparison_reports(&comparison_reports);
     let version = metadata.versions.remove(index);
     persist_projection_metadata(cassie, metadata)?;
+    let rollups = rollup_outputs(cassie, &version.output_collection);
     if let Err(error) = cassie.midge.drop_collection(&version.output_collection) {
         tracing::warn!(
             collection = version.output_collection.as_str(),
@@ -245,5 +247,5 @@ fn drop_materialized_projection_version_gated(
     let _ = cassie
         .catalog
         .unregister_collection(&version.output_collection);
-    Ok(())
+    drop_rollup_outputs(cassie, false, rollups)
 }

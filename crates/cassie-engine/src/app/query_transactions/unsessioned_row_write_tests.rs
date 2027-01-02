@@ -2,6 +2,7 @@
 //! replay, beside an open READ COMMITTED transaction that updated the row.
 
 use super::*;
+use crate::app::publication_hooks::{at_next_publication, PublicationPoint};
 use crate::app::{ProjectionReplayBatch, ProjectionReplayEvent};
 
 /// A projection whose replayed row `doc-1` has an uncommitted `a = 10`.
@@ -139,6 +140,50 @@ fn should_delete_a_document_after_the_open_update_rolls_back() {
 
     // Assert
     assert_eq!(outcome, waited(Ok(()), Vec::new()));
+}
+
+/// Refs #2886.
+#[test]
+fn should_keep_every_row_when_a_document_delete_is_canceled_after_its_actions() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    for sql in [
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (id INT PRIMARY KEY, pid INT REFERENCES p(id) ON DELETE CASCADE)",
+        "INSERT INTO p VALUES (1)",
+        "INSERT INTO c VALUES (10, 1), (11, 1)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let parents = cassie.midge.canonical_collection_name("p");
+    let parent = cassie.midge.scan_documents(&parents).expect("parents")[0]
+        .id
+        .clone();
+    let cancellation = QueryCancellationHandle::new();
+    let cancel = cancellation.clone();
+    at_next_publication(&cassie, PublicationPoint::Before, move |_| {
+        cancel.cancel();
+    });
+
+    // Act
+    let deleted = cassie.delete_document_with_referential_actions(&parents, &parent, &cancellation);
+
+    // Assert
+    assert_eq!(
+        deleted.map_err(|error| error.descriptor().sql_state),
+        Err("57014")
+    );
+    let count = |sql: &str| {
+        let result = cassie.execute_sql(&session, sql, vec![]).expect(sql);
+        result.rows().len()
+    };
+    assert_eq!(
+        (count("SELECT id FROM p"), count("SELECT id FROM c")),
+        (1, 2)
+    );
 }
 
 #[test]

@@ -4,6 +4,10 @@ use super::{
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, parse_name, IndexMeta, ParsedName, ViewMeta,
 };
+use cassie_core::catalog::scope::relation_name_in_database;
+use cassie_sql::sequence_default::{
+    canonical_nextval_expression, parse_nextval_default_expression,
+};
 
 const DATABASE_NAME_COMPONENT_INDEX: usize = 3;
 
@@ -282,10 +286,10 @@ pub(super) fn rewrite_catalog_value(
         "unique-constraint-publication" => {
             rewrite_fields(&mut value, &["collection"], source, target);
             if let Some(constraints) = value.get_mut("constraints") {
-                rewrite_constraints(constraints, source, target);
+                rewrite_constraints(constraints, target);
             }
             if let Some(fields) = value.get_mut("fields") {
-                rewrite_constraints(fields, source, target);
+                rewrite_constraints(fields, target);
             }
         }
         "vector-index"
@@ -300,10 +304,16 @@ pub(super) fn rewrite_catalog_value(
         "schema-operation" => {
             rewrite_fields(&mut value, &["current_name", "next_name"], source, target);
         }
-        "sequence" | "function" | "procedure" | "namespace" | "collection-meta" => {
+        "sequence" => {
+            rewrite_fields(&mut value, &["name"], source, target);
+            if let Some(owner) = value.get_mut("owned_by") {
+                move_relation_field(owner, "table", target);
+            }
+        }
+        "function" | "procedure" | "namespace" | "collection-meta" => {
             rewrite_fields(&mut value, &["name"], source, target);
         }
-        "constraints" => rewrite_constraints(&mut value, source, target),
+        "constraints" => rewrite_constraints(&mut value, target),
         "rollup" => rewrite_fields(
             &mut value,
             &["name", "source_collection", "output_collection"],
@@ -418,18 +428,37 @@ fn rewrite_projection_generation_keys(value: &mut serde_json::Value, source: &st
     }
 }
 
-fn rewrite_constraints(value: &mut serde_json::Value, source: &str, target: &str) {
+fn rewrite_constraints(value: &mut serde_json::Value, target: &str) {
     let Some(constraints) = value.as_array_mut() else {
         return;
     };
     for constraint in constraints {
-        rewrite_fields(
-            constraint,
-            &["default_sequence", "references_table"],
-            source,
-            target,
-        );
+        move_relation_field(constraint, "references_table", target);
+        let Some(sequence) = move_relation_field(constraint, "default_sequence", target) else {
+            continue;
+        };
+        // The same sequence is also in the text of the default.
+        if let Some(expression) = constraint.get_mut("default_expression") {
+            if expression
+                .as_str()
+                .and_then(parse_nextval_default_expression)
+                .is_some()
+            {
+                *expression = serde_json::Value::String(canonical_nextval_expression(&sequence));
+            }
+        }
     }
+}
+
+/// Points the relation name in `field` at the relation of the target database
+/// and returns it. A table and its sequences refer only to their own database,
+/// and the default database stores such a name without one, where a bare name in
+/// any other database would mean the default one.
+fn move_relation_field(value: &mut serde_json::Value, field: &str, target: &str) -> Option<String> {
+    let text = value.get_mut(field)?;
+    let moved = relation_name_in_database(text.as_str()?, target)?;
+    *text = serde_json::Value::String(moved.clone());
+    Some(moved)
 }
 
 fn rewrite_fields(value: &mut serde_json::Value, fields: &[&str], source: &str, target: &str) {
@@ -605,6 +634,68 @@ mod tests {
             "restored.public.analytics"
         );
         assert_eq!(rewritten[0]["references_field"], "analytics");
+    }
+
+    /// The default database stores its own names without the database.
+    ///
+    /// Refs #2947
+    #[test]
+    fn should_point_a_restored_serial_default_at_the_restored_sequence() {
+        // Arrange
+        let value = serde_json::json!([
+            {
+                "field": "id",
+                "default_sequence": "t_id_seq",
+                "default_expression": "nextval('t_id_seq'::regclass)",
+                "references_table": "parents"
+            },
+            {
+                "field": "code",
+                "default_sequence": "analytics.sales.codes",
+                "default_expression": "nextval('analytics.sales.codes'::regclass)"
+            }
+        ]);
+
+        // Act
+        let rewritten = rewrite("constraints", &value);
+
+        // Assert
+        assert_eq!(rewritten[0]["default_sequence"], "restored.public.t_id_seq");
+        assert_eq!(
+            rewritten[0]["default_expression"],
+            "nextval('restored.public.t_id_seq'::regclass)"
+        );
+        assert_eq!(rewritten[0]["references_table"], "restored.public.parents");
+        assert_eq!(rewritten[1]["default_sequence"], "restored.sales.codes");
+        assert_eq!(
+            rewritten[1]["default_expression"],
+            "nextval('restored.sales.codes'::regclass)"
+        );
+    }
+
+    /// Refs #2947
+    #[test]
+    fn should_give_a_restored_sequence_to_the_restored_table() {
+        // Arrange
+        let owned = |table: &str| {
+            serde_json::json!({
+                "name": "analytics.public.t_id_seq",
+                "owned_by": {"table": table, "column": "id"}
+            })
+        };
+        let free = serde_json::json!({"name": "analytics.public.s", "owned_by": null});
+
+        // Act
+        let qualified = rewrite("sequence", &owned("analytics.public.t"));
+        let bare = rewrite("sequence", &owned("t"));
+        let free = rewrite("sequence", &free);
+
+        // Assert
+        assert_eq!(qualified["name"], "restored.public.t_id_seq");
+        assert_eq!(qualified["owned_by"]["table"], "restored.public.t");
+        assert_eq!(qualified["owned_by"]["column"], "id");
+        assert_eq!(bare["owned_by"]["table"], "restored.public.t");
+        assert!(free["owned_by"].is_null());
     }
 
     #[test]

@@ -167,11 +167,16 @@ fn execute_repair_action(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     match plan.scope {
-        ProjectionRepairScope::Row | ProjectionRepairScope::Range => cassie
-            .midge
-            .rebuild_projection_hashes(&plan.target_collection)
-            .map(|_| ())
-            .map_err(|error| QueryError::General(error.to_string())),
+        ProjectionRepairScope::Row | ProjectionRepairScope::Range => {
+            let repaired = cassie
+                .midge
+                .repair_projection_hashes(&plan.target_collection);
+            if repaired.is_err() {
+                // A repair that stopped halfway has marked the hashes stale.
+                let _ = cassie.refresh_projection_metadata(&plan.target_collection);
+            }
+            repaired.map(|_| ()).map_err(QueryError::from)
+        }
         ProjectionRepairScope::Index => cassie
             .midge
             .with_collection_write_gates(std::slice::from_ref(&plan.target_collection), || {
@@ -286,37 +291,26 @@ fn execute_full_rebuild_repair(
 fn execute_index_repair(cassie: &Cassie, collection: &str) -> Result<(), QueryError> {
     cassie
         .midge
-        .rebuild_scalar_indexes_for_collection(collection)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+        .rebuild_scalar_indexes_for_collection(collection)?;
     cassie
         .midge
-        .rebuild_time_series_indexes_for_collection(collection)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+        .rebuild_time_series_indexes_for_collection(collection)?;
     cassie
         .midge
-        .rebuild_column_batches_for_collection(collection)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let vector_indexes = cassie
-        .midge
-        .list_vector_indexes()
-        .map_err(|error| QueryError::General(error.to_string()))?;
+        .rebuild_column_batches_for_collection(collection)?;
+    let vector_indexes = cassie.midge.list_vector_indexes()?;
     for index in vector_indexes
         .into_iter()
         .filter(|index| index.collection.eq_ignore_ascii_case(collection))
     {
-        cassie
-            .midge
-            .rebuild_normalized_vectors_for_index(&index)
-            .map_err(|error| QueryError::General(error.to_string()))?;
+        cassie.midge.rebuild_normalized_vectors_for_index(&index)?;
     }
     cassie
         .midge
-        .refresh_hnsw_indexes_for_collection(collection)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+        .refresh_hnsw_indexes_for_collection(collection)?;
     cassie
         .midge
-        .refresh_ivfflat_indexes_for_collection(collection)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+        .refresh_ivfflat_indexes_for_collection(collection)?;
     Ok(())
 }
 

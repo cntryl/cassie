@@ -97,11 +97,10 @@ impl Cassie {
         }
         let batch = self.new_statement_batch(None)?;
         let mut rows = Vec::new();
-        let documents = self.midge.scan_documents(&index.collection)?;
         let mut validated = false;
-        for document in documents {
+        self.midge.visit_table_rows(&index.collection, |document| {
             let Some(object) = document.payload.as_object() else {
-                continue;
+                return Ok(());
             };
             let has_embedding = object
                 .get(&index.field)
@@ -110,10 +109,10 @@ impl Cassie {
                 .get(&index.source_field)
                 .filter(|value| !value.is_null())
             else {
-                continue;
+                return Ok(());
             };
             if has_embedding {
-                continue;
+                return Ok(());
             }
             if !validated {
                 self.validate_embedding_compatibility(index, None)?;
@@ -138,7 +137,8 @@ impl Cassie {
                 payload.clone(),
             )?;
             rows.push((document.id, payload));
-        }
+            Ok::<_, CassieError>(())
+        })?;
         super::vector_write::requests::ensure_embeddings_are_ready()?;
         Ok(rows)
     }

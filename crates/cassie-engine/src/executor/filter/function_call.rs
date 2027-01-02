@@ -34,7 +34,34 @@ fn take_input_value_clone_count() -> usize {
     INPUT_VALUE_CLONES.with(|count| count.replace(0))
 }
 
+/// Evaluates a call. Its result stays charged until the enclosing call or the
+/// whole expression ends; its arguments are given back when it returns.
 pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
+    function: &FunctionCall,
+    row: &R,
+    context: EvalContext<'_>,
+) -> Result<Value, QueryError> {
+    let Some(results) = context.results.filter(|_| context.memory.is_none()) else {
+        return evaluate_call(function, row, context);
+    };
+    let held = results.bytes();
+    let charged_before = context.deletion_memory.map_or(0, EvaluationMemory::bytes);
+    let value = evaluate_call(function, row, context)?;
+    results.shrink_to(held);
+    // The owner of controlled JSON work already holds a JSON result.
+    let bytes = match (&value, context.deletion_memory) {
+        (Value::Json(_), Some(_)) => 0,
+        (_, None) => cassie_runtime::memory::retained::value_clone_bytes(&value)?,
+        (_, Some(owner)) => cassie_runtime::memory::retained::value_clone_bytes(&value)?
+            .saturating_sub(owner.bytes().saturating_sub(charged_before)),
+    };
+    if bytes > 0 {
+        results.grow(bytes)?;
+    }
+    Ok(value)
+}
+
+fn evaluate_call<R: RowAccess + ?Sized>(
     function: &FunctionCall,
     row: &R,
     context: EvalContext<'_>,

@@ -85,7 +85,11 @@ pub struct ExecutionResultCacheKey {
     pub version: ResultVersion,
     pub user: String,
     pub database: Option<String>,
+    /// The path as written. What it finds also depends on `user` and
+    /// `temporary_schema`.
     pub search_path: Vec<String>,
+    /// The schema of the session's temporary tables, once it has held one.
+    pub temporary_schema: Option<String>,
     pub settings_fingerprint: u64,
     pub mode: ExecutionMode,
     /// Wire results carry `PostgreSQL` row descriptions, not embedded ones.
@@ -105,6 +109,7 @@ impl ExecutionResultCacheKey {
             && self.user == other.user
             && self.database == other.database
             && self.search_path == other.search_path
+            && self.temporary_schema == other.temporary_schema
     }
 }
 

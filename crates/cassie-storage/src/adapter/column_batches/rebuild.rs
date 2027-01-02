@@ -1,11 +1,13 @@
 use super::{
-    column_index_segment_size, storage_v1, CassieError, ColumnBatchMetadata, IndexKind, IndexMeta,
-    Midge, Query, CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
-    CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
+    column_index_segment_size, maintenance::column_conflict, storage_v1, CassieError,
+    ColumnBatchMetadata, IndexKind, IndexMeta, Midge, Query,
+    CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION, CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
-use crate::adapter::{NativePublicationControlScope, NativeStatementReadScope};
-use crate::adapter::{OrderedRowScanRequest, RowDecode, StorageRequestContext};
-use crate::column_batch_format_v1::encode_manifest;
+use crate::adapter::NativePublicationControlScope;
+use crate::adapter::{
+    NativeStatementReadScope, OrderedRowScanRequest, RowDecode, StorageRequestContext,
+};
+use crate::column_batch_format_v1::{decode_manifest, encode_manifest};
 use cassie_core::types::Value;
 use cntryl_lexkey::LexKey;
 
@@ -13,12 +15,6 @@ use cntryl_lexkey::LexKey;
 // each operation in addition to its key and value. Leave room for other jobs.
 const PREPARED_CHUNK_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
 const VALIDATION_OP_BYTES: usize = 512;
-
-#[derive(Clone, Copy)]
-enum RebuildTarget {
-    Visible,
-    Unpublished,
-}
 
 type ChunkRecord<'a> = (Vec<u8>, &'a [u8]);
 
@@ -114,6 +110,14 @@ fn column_batch_segment_retained_bytes(
     Ok(bytes)
 }
 
+/// Where a build stores its segments, and the manifest that it publishes.
+struct BuildTarget {
+    /// The stored manifest that the new one replaces.
+    replaces: Option<Vec<u8>>,
+    first_segment_id: u64,
+    manifest_revision: u64,
+}
+
 /// Encodes, persists and releases one segment of a rebuilt index at a time.
 struct SegmentWriter<'a, 'c> {
     midge: &'a Midge,
@@ -125,6 +129,7 @@ struct SegmentWriter<'a, 'c> {
     memory: crate::adapter::QueryMemoryReservation,
     segments: Vec<super::ColumnBatchSegmentMeta>,
     next_id: u64,
+    plain: bool,
 }
 
 impl SegmentWriter<'_, '_> {
@@ -145,7 +150,12 @@ impl SegmentWriter<'_, '_> {
         })?;
         workspace.try_grow(source_bytes.saturating_mul(4).saturating_add(4096))?;
         let rows = storage_v1::rows_for_segment(documents, self.fields);
-        let encoded = storage_v1::encode_segment(
+        let encode = if self.plain {
+            storage_v1::encode_plain_segment_for_benchmark
+        } else {
+            storage_v1::encode_segment
+        };
+        let encoded = encode(
             self.next_id,
             1,
             rows.as_slice(),
@@ -164,11 +174,20 @@ impl SegmentWriter<'_, '_> {
             workspace.try_grow(bytes - source_bytes.saturating_mul(4).saturating_add(4096))?;
         }
         let (relation_id, index_id) = Midge::column_batch_storage_ids(self.index)?;
-        let mut tx = self.midge.begin_data_rw_tx_for(&self.index.collection)?;
-        storage_v1::write_segment(&mut tx, relation_id, index_id, &encoded)?;
-        self.controls.check_interruption()?;
-        tx.commit(self.midge.write_options_buffered())
-            .map_err(CassieError::from)?;
+        // The manifest is written last, so a segment can take several commits.
+        let records = storage_v1::segment_records(relation_id, index_id, &encoded);
+        for batch in prepared_record_batches(records, PREPARED_CHUNK_TX_BYTE_BUDGET) {
+            self.controls.check_interruption()?;
+            self.midge
+                .commit_index_build_batch(&self.index.collection, |tx| {
+                    for (key, bytes) in &batch {
+                        tx.put(key.clone(), bytes.to_vec(), None)
+                            .map_err(CassieError::from)?;
+                    }
+                    Ok(())
+                })?;
+        }
+        self.midge.record_column_segment_build(&encoded);
         let segment = encoded.metadata.clone();
         let old_capacity = self.segments.capacity();
         let retained = column_batch_segment_retained_bytes(&segment, false)?;
@@ -209,11 +228,14 @@ fn segment_directory(capacity: usize) -> Result<Vec<super::DocumentRef>, CassieE
 impl Midge {
     fn publish_rebuilt_metadata(
         &self,
+        index: &IndexMeta,
         metadata: &ColumnBatchMetadata,
         mut metadata_memory: crate::adapter::QueryMemoryReservation,
-        (relation_id, index_id): (u64, u64),
+        replaces: Option<Vec<u8>>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
+        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+        let key = Self::column_batch_metadata_key(relation_id, index_id);
         let metadata_bytes = column_batch_metadata_retained_bytes(metadata)?;
         if metadata_bytes > metadata_memory.bytes() {
             metadata_memory.try_grow(metadata_bytes - metadata_memory.bytes())?;
@@ -227,19 +249,21 @@ impl Midge {
                 .min(metadata_memory.bytes()),
         );
         let mut tx = self.begin_data_rw_tx_for(&metadata.collection)?;
-        tx.put(
-            Self::column_batch_metadata_key(relation_id, index_id),
-            manifest,
-            None,
-        )
-        .map_err(CassieError::from)?;
+        if tx.get(&key).map_err(CassieError::from)?.as_deref() != replaces.as_deref() {
+            return Err(column_conflict());
+        }
+        if tx.publishes_natively() {
+            tx.assert_value(key.clone(), replaces)
+                .map_err(CassieError::from)?;
+        }
+        tx.put(key, manifest, None).map_err(CassieError::from)?;
         controls.check_interruption()?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
 
-    /// Rebuilds one restored column index without retaining the source
+    /// Builds a new or restored column index without retaining the source
     /// relation. Each controlled segment is encoded, persisted, and released
     /// before the next source row is read.
     pub(in crate::adapter) fn rebuild_staged_column_batch_index(
@@ -253,6 +277,28 @@ impl Midge {
             ));
         }
         controls.check_interruption()?;
+        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+        self.clear_unpublished_column_chunks(
+            &self.canonical_collection_name(&index.collection),
+            Self::column_batch_index_prefix(relation_id, index_id),
+        )?;
+        let target = BuildTarget {
+            replaces: None,
+            first_segment_id: 0,
+            manifest_revision: 1,
+        };
+        self.stream_column_batches(index, target, false, controls)
+    }
+
+    /// Stores the segments of `target` one at a time, and then the manifest that
+    /// names them.
+    fn stream_column_batches(
+        &self,
+        index: &IndexMeta,
+        target: BuildTarget,
+        plain: bool,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ColumnBatchMetadata, CassieError> {
         let mut index = index.clone();
         index.collection = self.canonical_collection_name(&index.collection);
         let fields = index.normalized_fields();
@@ -260,11 +306,6 @@ impl Midge {
         let row_schema = self.row_schema(&index.collection)?;
         let schema_version = row_schema.schema_version;
         let built_generation = self.collection_generation(&index.collection)?;
-        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
-        self.clear_unpublished_column_chunks(
-            &index.collection,
-            Self::column_batch_index_prefix(relation_id, index_id),
-        )?;
 
         let segment_capacity = segment_size
             .checked_add(1)
@@ -286,7 +327,8 @@ impl Midge {
             controls,
             memory: controls.reserve_query_memory(0)?,
             segments: Vec::new(),
-            next_id: 0,
+            next_id: target.first_segment_id,
+            plain,
         };
         let mut cursor = self.open_controlled_ordered_row_cursor(
             OrderedRowScanRequest {
@@ -324,14 +366,16 @@ impl Midge {
         }
 
         let SegmentWriter {
-            memory, segments, ..
+            memory,
+            segments,
+            next_id,
+            ..
         } = writer;
         let metadata = ColumnBatchMetadata {
             metadata_format_version: CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
             summary_format_version: CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
-            manifest_revision: 1,
-            next_segment_id: u64::try_from(segments.len())
-                .map_err(|_| CassieError::ResourceLimit("too many column segments".into()))?,
+            manifest_revision: target.manifest_revision,
+            next_segment_id: next_id,
             collection: index.collection.clone(),
             index_name: index.name.clone(),
             schema_version,
@@ -341,7 +385,7 @@ impl Midge {
             segment_size,
             segments,
         };
-        self.publish_rebuilt_metadata(&metadata, memory, (relation_id, index_id), controls)?;
+        self.publish_rebuilt_metadata(&index, &metadata, memory, target.replaces, controls)?;
         self.record_column_batch_build(&[], true, 0, source_row_count);
         Ok(metadata)
     }
@@ -368,7 +412,7 @@ impl Midge {
         &self,
         index: &IndexMeta,
     ) -> Result<ColumnBatchMetadata, CassieError> {
-        self.rebuild_column_batches_for_index_with_policy(index, false, RebuildTarget::Visible)
+        self.replace_column_batches(index, false)
     }
 
     #[doc(hidden)]
@@ -380,53 +424,77 @@ impl Midge {
         let index = self
             .get_index(collection, index_name)?
             .ok_or_else(|| CassieError::Execution(format!("index not found: {index_name}")))?;
-        self.rebuild_column_batches_for_index_with_policy(&index, true, RebuildTarget::Visible)
+        self.replace_column_batches(&index, true)
     }
 
     pub(in crate::adapter) fn rebuild_prepared_column_batches_for_index(
         &self,
         index: &IndexMeta,
     ) -> Result<(), CassieError> {
-        if self.has_staged_transactional_ddl_scope() {
-            return self.rebuild_column_batches_for_index(index).map(|_| ());
-        }
-        let _fresh_reads = NativeStatementReadScope::enter(None, None);
+        let _fresh_reads = (!self.has_staged_transactional_ddl_scope())
+            .then(|| NativeStatementReadScope::enter(None, None));
         if self.get_index(&index.collection, &index.name)?.is_some() {
             return self.rebuild_column_batches_for_index(index).map(|_| ());
         }
 
-        self.rebuild_column_batches_for_index_with_policy(index, false, RebuildTarget::Unpublished)
+        // An earlier attempt can have stored only part of this index. The build
+        // clears that first and writes the manifest last, and the catalog index
+        // remains absent throughout.
+        self.rebuild_staged_column_batch_index(index, &Self::build_controls())
             .map(|_| ())
     }
 
-    fn rebuild_column_batches_for_index_with_policy(
+    /// Rebuilds an index that can be read meanwhile. The new segments get ids
+    /// that the stored manifest does not name, so readers keep the old segments
+    /// until the new manifest replaces it in one commit. Only then are the old
+    /// segments removed.
+    fn replace_column_batches(
         &self,
         index: &IndexMeta,
-        force_plain: bool,
-        target: RebuildTarget,
+        plain: bool,
     ) -> Result<ColumnBatchMetadata, CassieError> {
         if index.kind != IndexKind::Column {
             return Err(CassieError::Unsupported(
                 "column batch rebuild requires a column index".to_string(),
             ));
         }
-
         let mut index = index.clone();
         index.collection = self.canonical_collection_name(&index.collection);
-        let mut documents = self.scan_documents(&index.collection)?;
-        documents.sort_by(|left, right| left.id.cmp(&right.id));
-        let row_schema = self.row_schema(&index.collection)?;
-        let built_generation = self.collection_generation(&index.collection)?;
-        let (metadata, encoded_segments) = Self::encode_rebuilt_column_batches(
-            &index,
-            &documents,
-            &row_schema,
-            built_generation,
-            force_plain,
-        )?;
-        self.write_rebuilt_column_batches(&index, &metadata, &encoded_segments, target)?;
-        self.record_column_batch_build(&encoded_segments, true, 0, metadata.source_row_count);
-        Ok(metadata)
+        // A write in between would take segment ids that this build uses.
+        let write_gate = self.collection_write_gate(&index.collection);
+        let _write_guard = write_gate.lock();
+        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
+        let replaces = self
+            .begin_data_readonly_tx_for(&index.collection)?
+            .get(&Self::column_batch_metadata_key(relation_id, index_id))
+            .map_err(CassieError::from)?
+            .map(|raw| raw.to_vec());
+        let old = replaces
+            .as_deref()
+            .and_then(|raw| decode_manifest(raw).ok());
+        // Without a readable manifest nothing reads the stored segments.
+        let target = match old {
+            Some(old) => BuildTarget {
+                replaces,
+                first_segment_id: first_unused_segment_id(&old)?,
+                manifest_revision: old.manifest_revision.checked_add(1).ok_or_else(|| {
+                    CassieError::ResourceLimit("manifest revision overflow".to_owned())
+                })?,
+            },
+            None => BuildTarget {
+                replaces,
+                first_segment_id: 0,
+                manifest_revision: 1,
+            },
+        };
+        let controls = Self::build_controls();
+        let rebuilt = self.stream_column_batches(&index, target, plain, &controls);
+        // This removes the segments of the old manifest, or those of a build that
+        // failed. Neither the deadline nor the cancel request of the statement
+        // stops it, and what it leaves, the next start removes.
+        let _cleanup = NativePublicationControlScope::terminal_completion();
+        let _ = self.remove_unnamed_column_batches(&index);
+        rebuilt
     }
 
     pub(super) fn stage_rebuilt_column_index(
@@ -436,13 +504,8 @@ impl Midge {
         row_schema: &crate::row_blob::RowSchema,
         built_generation: u64,
     ) -> Result<Vec<storage_v1::EncodedSegment>, CassieError> {
-        let (metadata, encoded) = Self::encode_rebuilt_column_batches(
-            index,
-            documents,
-            row_schema,
-            built_generation,
-            false,
-        )?;
+        let (metadata, encoded) =
+            Self::encode_rebuilt_column_batches(index, documents, row_schema, built_generation)?;
         let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
         let key = Self::column_batch_metadata_key(relation_id, index_id);
         let old_manifest = tx.get(&key).map_err(CassieError::from)?;
@@ -464,7 +527,6 @@ impl Midge {
         documents: &[super::DocumentRef],
         row_schema: &crate::row_blob::RowSchema,
         built_generation: u64,
-        force_plain: bool,
     ) -> Result<(ColumnBatchMetadata, Vec<storage_v1::EncodedSegment>), CassieError> {
         let fields = index.normalized_fields();
         let segment_size = column_index_segment_size(index)?;
@@ -484,25 +546,14 @@ impl Midge {
             let row_id_end = documents
                 .get(next_position)
                 .map(|document| document.id.clone());
-            let encoded = if force_plain {
-                storage_v1::encode_plain_segment_for_benchmark(
-                    segment_id,
-                    1,
-                    rows.as_slice(),
-                    fields.as_slice(),
-                    row_schema,
-                    row_id_end,
-                )?
-            } else {
-                storage_v1::encode_segment(
-                    segment_id,
-                    1,
-                    rows.as_slice(),
-                    fields.as_slice(),
-                    row_schema,
-                    row_id_end,
-                )?
-            };
+            let encoded = storage_v1::encode_segment(
+                segment_id,
+                1,
+                rows.as_slice(),
+                fields.as_slice(),
+                row_schema,
+                row_id_end,
+            )?;
             encoded_segments.push(encoded);
         }
 
@@ -529,86 +580,6 @@ impl Midge {
         Ok((metadata, encoded_segments))
     }
 
-    fn write_rebuilt_column_batches(
-        &self,
-        index: &IndexMeta,
-        metadata: &ColumnBatchMetadata,
-        encoded_segments: &[storage_v1::EncodedSegment],
-        target: RebuildTarget,
-    ) -> Result<(), CassieError> {
-        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
-
-        let manifest = encode_manifest(metadata)?;
-        let mut data_tx = match target {
-            RebuildTarget::Visible => {
-                let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-                Self::delete_keys_with_prefix(
-                    &mut tx,
-                    Self::column_batch_index_prefix(relation_id, index_id),
-                )?;
-                for segment in encoded_segments {
-                    storage_v1::write_segment(&mut tx, relation_id, index_id, segment)?;
-                }
-                tx
-            }
-            RebuildTarget::Unpublished => {
-                self.stage_unpublished_column_chunks(
-                    &index.collection,
-                    relation_id,
-                    index_id,
-                    encoded_segments,
-                )?;
-                self.begin_data_rw_tx_for(&index.collection)?
-            }
-        };
-        data_tx
-            .put(
-                Self::column_batch_metadata_key(relation_id, index_id),
-                manifest,
-                None,
-            )
-            .map_err(CassieError::from)?;
-        data_tx
-            .commit(self.write_options_buffered())
-            .map_err(CassieError::from)
-    }
-
-    fn stage_unpublished_column_chunks(
-        &self,
-        collection: &str,
-        relation_id: u64,
-        index_id: u64,
-        segments: &[storage_v1::EncodedSegment],
-    ) -> Result<(), CassieError> {
-        // A prepared publication can have committed only part of this identity.
-        // Clear those artifacts before retrying, then let the caller write the
-        // manifest last. The catalog index remains absent throughout.
-        let controls = NativePublicationControlScope::current_request_controls();
-        if let Some(controls) = controls.as_ref() {
-            controls.check_interruption()?;
-        }
-        self.clear_unpublished_column_chunks(
-            collection,
-            Self::column_batch_index_prefix(relation_id, index_id),
-        )?;
-        let records = segments
-            .iter()
-            .flat_map(|segment| storage_v1::segment_records(relation_id, index_id, segment));
-        for batch in prepared_record_batches(records, PREPARED_CHUNK_TX_BYTE_BUDGET) {
-            if let Some(controls) = controls.as_ref() {
-                controls.check_interruption()?;
-            }
-            let mut tx = self.begin_data_rw_tx_for(collection)?;
-            for (key, bytes) in batch {
-                tx.put(key, bytes.to_vec(), None)
-                    .map_err(CassieError::from)?;
-            }
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
-        }
-        Ok(())
-    }
-
     fn clear_unpublished_column_chunks(
         &self,
         collection: &str,
@@ -633,6 +604,18 @@ impl Midge {
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
+}
+
+/// An id above every segment that `metadata` names.
+fn first_unused_segment_id(metadata: &ColumnBatchMetadata) -> Result<u64, CassieError> {
+    metadata
+        .segments
+        .iter()
+        .map(|segment| segment.segment_id)
+        .max()
+        .map_or(Some(0), |id| id.checked_add(1))
+        .map(|id| id.max(metadata.next_segment_id))
+        .ok_or_else(|| CassieError::ResourceLimit("column segment id overflow".to_owned()))
 }
 
 pub(super) fn prepared_record_batches<'a>(

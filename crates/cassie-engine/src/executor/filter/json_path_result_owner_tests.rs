@@ -217,6 +217,7 @@ fn should_preserve_ownerless_general_owner_with_foreign_tracker_paths() {
         controls: Some(&owner_controls),
         memory: Some(&general),
         deletion_memory: Some(&owner),
+        results: None,
     };
     let expression =
         crate::sql::parser::parse_expression("jsonb_extract_path_text('{\"a\":1}'::JSONB, 'a')")

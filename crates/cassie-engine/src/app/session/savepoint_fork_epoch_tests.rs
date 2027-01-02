@@ -17,7 +17,7 @@ fn stage_fork(session: &CassieSession, id: &str) -> super::StatementMutationBatc
     let batch = session.fork_statement_batch().expect("statement fork");
     batch
         .session()
-        .stage_document_write("epoch_rows", id.to_owned(), json!({"id": id}))
+        .stage_document_write("epoch_rows", id.to_owned(), &json!({"id": id}))
         .expect("stage detached row");
     batch
 }
@@ -106,7 +106,7 @@ fn should_leave_savepoint_unchanged_when_rollback_epoch_is_exhausted() {
     // Arrange
     let session = transaction_with_savepoint();
     session
-        .stage_document_write("epoch_rows", "parent".to_owned(), json!({"id": "parent"}))
+        .stage_document_write("epoch_rows", "parent".to_owned(), &json!({"id": "parent"}))
         .expect("parent row after savepoint");
     session.transaction.lock().rollback_epoch = u64::MAX;
     let batch = stage_fork(&session, "fork");
@@ -304,7 +304,7 @@ fn should_publish_nested_forks_in_the_current_savepoint_epoch() {
         .expect("nested fork");
     nested
         .session()
-        .stage_document_write("epoch_rows", "nested".to_owned(), json!({"id": "nested"}))
+        .stage_document_write("epoch_rows", "nested".to_owned(), &json!({"id": "nested"}))
         .expect("nested row");
 
     // Act

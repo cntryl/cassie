@@ -47,9 +47,16 @@ pub(super) fn convert_copy_row<'a>(
         };
         match column {
             CopyColumn::RowId => {
-                row_id = Some(value.ok_or_else(|| {
+                let value = value.ok_or_else(|| {
                     CassieError::Parse(format!("COPY row {line} has NULL row id"))
-                })?);
+                })?;
+                // A storage key cannot hold an empty id: scans skip such a row.
+                if value.is_empty() {
+                    return Err(CassieError::Parse(format!(
+                        "COPY row {line} has an empty row id"
+                    )));
+                }
+                row_id = Some(value);
             }
             CopyColumn::Field(field) => {
                 if options

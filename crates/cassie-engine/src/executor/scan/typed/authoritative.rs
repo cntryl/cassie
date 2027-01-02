@@ -211,7 +211,10 @@ impl AuthoritativeSource {
                 .staged
                 .take_next(|id, payload| {
                     payload
-                        .map(|payload| push_staged(&mut columns, &mut memory, schema, id, payload))
+                        .map(|payload| {
+                            let payload = payload.unpack();
+                            push_staged(&mut columns, &mut memory, schema, id, &payload)
+                        })
                         .transpose()
                 })
                 .transpose()?

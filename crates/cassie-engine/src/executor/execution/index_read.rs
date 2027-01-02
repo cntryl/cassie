@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod candidates;
 mod constant_bounds;
+mod covered_values;
 mod exact_bounds;
 mod expression_keys;
 pub(super) mod key_order;
@@ -368,6 +369,8 @@ fn selected_scalar_spec(
         not_null_fields,
         use_for,
     } = choice;
+    let covered = covered
+        && !covered_values::rounds_any(cassie, &projected.collection, &projected.scan_fields);
     let Some(mut shape) = scalar_index_plan_shape(plan, &index, not_null_fields) else {
         return Ok(None);
     };

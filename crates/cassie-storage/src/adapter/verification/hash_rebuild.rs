@@ -97,7 +97,7 @@ impl ComputedHashes {
             None,
             row_schema.schema_version,
             generation,
-            &rows,
+            rows.len(),
             &ranges,
         );
         Self {
@@ -120,7 +120,7 @@ pub(super) fn is_same_row_hash(stored: &RowHashRecord, computed: &RowHashRecord)
 
 /// Whether the stored bytes state the same hash as `computed`, whenever each
 /// was computed.
-fn is_same_range_hash(stored: &[u8], computed: &RangeHashRecord) -> bool {
+pub(super) fn is_same_range_hash(stored: &[u8], computed: &RangeHashRecord) -> bool {
     serde_json::from_slice::<RangeHashRecord>(stored).is_ok_and(|record| {
         serde_json::to_vec(&RangeHashRecord {
             computed_ms: record.computed_ms,
@@ -141,20 +141,7 @@ impl Midge {
         let name = self.canonical_collection_name(collection);
         let write_gate = self.collection_write_gate(&name);
         let _write_guard = write_gate.lock();
-        // The rebuild counts all rows, so the change that a marker states would
-        // be counted twice if the marker outlived it.
-        let finish = {
-            let tx = self.begin_data_readonly_tx_for(&name)?;
-            let generation = Self::load_collection_generation_from_tx(&tx, &name)?;
-            ObservedHashDebt::read(&tx, &name, generation)?
-                .filter(|debt| debt.owned_bytes().is_some())
-                .zip(Self::load_row_schema_from_tx(&tx, &name)?)
-                .map(|(debt, schema)| BufferedHashFinish {
-                    relation: schema.relation_id,
-                    coalesce: true,
-                    debt: Some(debt),
-                })
-        };
+        let finish = self.counted_hash_finish(&name)?;
         let (root, cleanup) = self.rebuild_projection_hashes_with_finish(&name, finish.as_ref())?;
         if let (HashDebtCleanup::Separate, Some(debt)) =
             (cleanup, finish.and_then(|finish| finish.debt))
@@ -162,6 +149,25 @@ impl Midge {
             self.clear_counted_hash_debt(&name, &debt)?;
         }
         Ok(root)
+    }
+
+    /// What a rebuild of `collection` has to settle. It counts all rows, so the
+    /// change that a marker states would be counted twice if the marker outlived
+    /// it.
+    pub(super) fn counted_hash_finish(
+        &self,
+        collection: &str,
+    ) -> Result<Option<BufferedHashFinish>, CassieError> {
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        let generation = Self::load_collection_generation_from_tx(&tx, collection)?;
+        Ok(ObservedHashDebt::read(&tx, collection, generation)?
+            .filter(|debt| debt.owned_bytes().is_some())
+            .zip(Self::load_row_schema_from_tx(&tx, collection)?)
+            .map(|(debt, schema)| BufferedHashFinish {
+                relation: schema.relation_id,
+                coalesce: true,
+                debt: Some(debt),
+            }))
     }
 
     /// Rebuilds the hashes for a caller that settles the marker itself.
@@ -215,7 +221,6 @@ impl Midge {
             .raw_scan_prefix_for_collection(&collection, &Self::range_hash_prefix(&collection))?;
         let changes = self.hash_changes(&collection, &hashes, stored_rows, stored_ranges);
         let root = &hashes.root;
-        let contents = (hashes.rows.as_slice(), hashes.ranges.as_slice());
         if let Some(finish) = finish {
             // A write that has removed the root leaves nothing to read until this
             // one commit replaces all hashes. A root that is still there goes
@@ -230,7 +235,6 @@ impl Midge {
                     &collection,
                     finish,
                     HashPublication::Eager {
-                        contents,
                         root,
                         changes: &changes,
                     },
@@ -247,7 +251,6 @@ impl Midge {
                 &collection,
                 finish,
                 HashPublication::Eager {
-                    contents,
                     root,
                     changes: &HashChanges::default(),
                 },
@@ -256,7 +259,7 @@ impl Midge {
             }
         }
         self.publish_legacy_hash_root(&collection, root)?;
-        self.update_projection_hash_metadata(&collection, &hashes.rows, &hashes.ranges, root)?;
+        self.update_projection_hash_metadata(&collection, root)?;
         Ok((hashes.root, HashDebtCleanup::Separate))
     }
 
@@ -309,7 +312,6 @@ impl Midge {
             collection,
             finish,
             HashPublication::Eager {
-                contents: (&hashes.rows, &hashes.ranges),
                 root: &hashes.root,
                 changes: &changes,
             },
@@ -468,7 +470,7 @@ impl Midge {
 
     /// A staged schema change can hold newer hashes than a scan returns, so
     /// it stores every record again.
-    fn keeps_current_hashes(&self) -> bool {
+    pub(super) fn keeps_current_hashes(&self) -> bool {
         !self.defers_schema_cleanup()
     }
 

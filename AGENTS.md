@@ -164,7 +164,10 @@ Create GitHub issues and pull requests as durable engineering records. Use real 
 ### Issues
 
 - Use an explicit title prefix: `Bug:`, `Feature request:`, `Enhancement:`, or `Documentation/readiness:`.
-- Apply only existing repository labels: `bug` for broken behavior, `enhancement` for feature requests and improvements, `documentation` for documentation/readiness drift, and `help wanted` only when outside contribution is independently suitable.
+- Set the `Type`, `Priority`, and `Effort` fields and the milestone of every issue. `Type` is `Bug` only for behavior that the docs promise and the code does not deliver; otherwise it is `Feature` or `Task`.
+- Keep the hierarchy milestone, then feature, then tasks and bugs as its sub-issues. A feature is about the size of one pull request; split a larger one into tasks.
+- Close all open bugs before starting feature work.
+- Do not label an issue `bug`, `enhancement`, or `complexity:*`; the fields hold that. Use only existing labels that add something, such as `documentation`, `duplicate`, and `help wanted` when outside contribution is independently suitable.
 - Include these sections: `Type`, `Affected subsystem`, `User/operator impact`, `Current behavior`, `Expected behavior/outcome`, `Deterministic evidence`, `Confidence and support status`, and `Acceptance criteria`.
 - Include exact reproduction steps or source-backed evidence with file/test/workflow/benchmark/browser route, commit or baseline, viewport/environment where applicable, and related issue or documentation links.
 - For planned capabilities, state explicitly that the capability is absent and not a regression. For blockers, name the dependency, link it, record the next action, and do not claim completion.
@@ -173,7 +176,7 @@ Create GitHub issues and pull requests as durable engineering records. Use real 
 ### Pull requests
 
 - Match the linked issue category in the title and use sentence case after the prefix, for example `Enhancement: Add ...` or `Documentation/readiness: Define ...`.
-- Apply the matching existing label and link the issue with `Closes #N`, `Fixes #N`, or `Resolves #N` when the PR completes it.
+- Apply the matching existing label (`bug`, `enhancement`, or `documentation`; pull requests have no `Type`) and link the issue with `Closes #N`, `Fixes #N`, or `Resolves #N` when the PR completes it.
 - Include these sections: `Type`, `Linked issue`, `Summary`, `User/operator impact`, `Current and expected behavior`, `Scope`, `Evidence and support status`, `Validation`, `Acceptance criteria`, and `Status`.
 - Record red/green TDD evidence where code changes are made. List the exact validation commands and distinguish passed, running, canceled, and blocked checks; never report a pending check as passed.
 - State whether the PR changes runtime behavior, documentation/readiness only, or operational process. Record blockers and the next action when a PR cannot proceed.

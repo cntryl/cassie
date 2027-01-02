@@ -126,7 +126,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         sequence: &str,
     ) -> Result<i64, CassieError> {
-        let metadata = self.catalog.get_sequence(sequence);
+        let metadata = self.default_sequence(sequence);
         let Some(metadata) = metadata.filter(|metadata| metadata.object_id != 0) else {
             return self.advance_sequence(session, sequence, SequenceMeta::advance);
         };

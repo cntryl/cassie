@@ -129,7 +129,7 @@ fn should_fail_with_a_resource_limit_rather_than_underfill_given_a_lowered_budge
     let mut outcomes = Vec::new();
 
     // Act
-    for budget in [2 * 1_024, 16 * 1_024, 128 * 1_024, 16 * 1_024 * 1_024] {
+    for budget in [1_024 * 6, 16 * 1_024, 128 * 1_024, 16 * 1_024 * 1_024] {
         let mut config = uncached_config();
         config.limits.query_memory_budget_bytes = budget;
         let fixture = open(rows.clone(), IndexKind::Hnsw, config);

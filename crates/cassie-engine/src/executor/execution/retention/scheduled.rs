@@ -349,16 +349,21 @@ fn account_retention_row(
         staged.skipped = increment(staged.skipped)?;
         return Ok(());
     };
-    if !expired
-        || staged
-            .batch
-            .session()
-            .document_change(&metadata.collection, &document.id)
-            .is_some_and(|change| matches!(change, crate::app::TransactionRowChange::Delete))
-    {
+    if !expired {
         return Ok(());
     }
     staged.expired += 1;
+    // The delete of an earlier row can have cascaded to this one.
+    if staged
+        .batch
+        .session()
+        .document_change(&metadata.collection, &document.id)
+        .is_some_and(|change| matches!(change, crate::app::TransactionRowChange::Delete))
+    {
+        staged.deleted = increment(staged.deleted)?;
+        staged.deleted_ids.push(document.id.clone());
+        return Ok(());
+    }
     let outcome = super::super::dml_referential_actions::delete_existing_row(
         &super::super::dml_referential_actions::ReferentialScope {
             cassie,

@@ -38,8 +38,12 @@ fn controls(budget: usize) -> QueryExecutionControls {
     )
 }
 
+fn upsert(payload: &serde_json::Value) -> TransactionRowChange {
+    TransactionRowChange::upsert(payload).expect("packed row")
+}
+
 fn row(code: u32) -> TransactionRowChange {
-    TransactionRowChange::Upsert(json!({"code": code, "note": "staged"}))
+    upsert(&json!({"code": code, "note": "staged"}))
 }
 
 fn staged(rows: u32, controls: Option<&QueryExecutionControls>) -> Arc<CollectionChanges> {
@@ -58,7 +62,7 @@ fn first_with_code(model: &Model, code: u32, except: &str) -> Option<String> {
         .iter()
         .find(|(id, change)| {
             id.as_str() != except
-                && matches!(change, TransactionRowChange::Upsert(payload) if payload["code"] == code)
+                && matches!(change, TransactionRowChange::Upsert(payload) if payload.unpack()["code"] == code)
         })
         .map(|(id, _)| id.clone())
 }
@@ -155,7 +159,7 @@ fn should_count_how_often_a_proposed_row_was_staged() {
     let mut rows = staged(2, None);
     let mut other = staged(2, None);
     let own = CollectionChanges::make_mut(&mut rows, None).expect("own version");
-    own.insert_proposal("row-0005".to_owned(), json!({"code": 5}), None)
+    own.insert_proposal("row-0005".to_owned(), &json!({"code": 5}), None)
         .expect("stage proposal");
     own.insert("row-0001".to_owned(), row(7), None)
         .expect("stage another row");
@@ -191,22 +195,24 @@ fn should_reserve_what_each_version_can_keep_alive() {
         .key_of(&json!({"code": 7}))
         .expect("derive key")
         .expect("key of a value");
+    let key_bytes = controls.current_query_memory_bytes();
 
     // Act
     let mut rows = staged(300, Some(&controls));
-    let staged_bytes = controls.current_query_memory_bytes();
+    let staged_bytes = controls.current_query_memory_bytes() - key_bytes;
     let retained_bytes = rows.retained_bytes().expect("size of the rows");
     let found = rows.row_with_key(&key, &wanted, None).expect("find row");
-    let ordered_bytes = controls.current_query_memory_bytes();
+    let ordered_bytes = controls.current_query_memory_bytes() - key_bytes;
     let before = Arc::clone(&rows);
     CollectionChanges::make_mut(&mut rows, Some(&controls))
         .expect("own version")
         .remove("row-0001")
         .expect("unstage row");
-    let shared_bytes = controls.current_query_memory_bytes();
+    let shared_bytes = controls.current_query_memory_bytes() - key_bytes;
     drop(before);
-    let final_bytes = controls.current_query_memory_bytes();
+    let final_bytes = controls.current_query_memory_bytes() - key_bytes;
     drop(rows);
+    drop(wanted);
 
     // Assert
     assert_eq!(found.as_deref(), Some("row-0007"));
@@ -229,7 +235,7 @@ fn should_keep_staged_rows_when_another_one_exceeds_the_budget() {
     let controls = controls(8 * 1024);
     let mut rows = staged(2, Some(&controls));
     let reserved = controls.current_query_memory_bytes();
-    let large = TransactionRowChange::Upsert(json!({"note": "x".repeat(16 * 1024)}));
+    let large = upsert(&json!({"note": "x".repeat(16 * 1024)}));
 
     // Act
     let refused = CollectionChanges::make_mut(&mut rows, Some(&controls))
@@ -259,9 +265,7 @@ fn should_rename_a_column_only_in_the_new_version() {
     // Assert
     assert_eq!(
         after.get("row-0002"),
-        Some(&TransactionRowChange::Upsert(
-            json!({"number": 2, "note": "staged"})
-        ))
+        Some(&upsert(&json!({"number": 2, "note": "staged"})))
     );
     assert_eq!(after.get("row-0003"), Some(&TransactionRowChange::Delete));
     assert_eq!(before.get("row-0002"), Some(&row(2)));
@@ -275,7 +279,7 @@ fn should_walk_the_rows_that_were_staged_when_the_cursor_opened() {
     session.begin_transaction(None).expect("begin transaction");
     for number in [3, 1, 2] {
         session
-            .stage_document_write("items", format!("row-{number}"), json!({"code": number}))
+            .stage_document_write("items", format!("row-{number}"), &json!({"code": number}))
             .expect("stage row");
     }
     session
@@ -284,13 +288,14 @@ fn should_walk_the_rows_that_were_staged_when_the_cursor_opened() {
     let mut cursor = StagedRowCursor::open(Some(&session), "items", &controls(1024 * 1024))
         .expect("open cursor");
     session
-        .stage_document_write("items", "row-4".to_owned(), json!({"code": 4}))
+        .stage_document_write("items", "row-4".to_owned(), &json!({"code": 4}))
         .expect("stage later row");
 
     // Act
     let mut walked = Vec::new();
     while let Some(next) = cursor.peek_id().map(str::to_owned) {
-        let taken = cursor.take_next(|id, payload| (id.to_owned(), payload.cloned()));
+        let taken = cursor
+            .take_next(|id, payload| (id.to_owned(), payload.map(|row| row.unpack().into_owned())));
         walked.push((next, taken.expect("pending row")));
     }
 

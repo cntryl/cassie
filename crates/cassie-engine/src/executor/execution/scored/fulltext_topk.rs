@@ -1,3 +1,4 @@
+use super::fulltext_read::json_projected_value;
 use super::{
     adaptive_candidate_decision, analyzer_for_search_field, batch, cached_search_context, filter,
     hybrid, json_search_term_stats_for_query, memory, persisted_search,
@@ -46,7 +47,7 @@ pub(super) fn execute_fulltext_top_k(
         .map(|document| TokenizedFulltextDocument {
             id: document.id,
             text_stats: json_search_term_stats_for_query(
-                document.payload.get(&spec.text_field),
+                json_projected_value(&document.payload, &spec.text_field),
                 &analyzer,
                 &spec.query,
             ),

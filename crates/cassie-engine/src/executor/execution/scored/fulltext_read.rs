@@ -718,7 +718,7 @@ fn fulltext_filtered_scan_fields(spec: &FulltextFilteredReadSpec) -> Vec<String>
     }
     fields
 }
-fn json_projected_value<'a>(
+pub(super) fn json_projected_value<'a>(
     payload: &'a serde_json::Value,
     field: &str,
 ) -> Option<&'a serde_json::Value> {

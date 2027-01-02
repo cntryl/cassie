@@ -1,3 +1,4 @@
+use super::fulltext_read::json_projected_value;
 use super::{
     AnalyzerConfig, BatchRow, BinaryHeap, HybridTopKSpec, QueryError, TokenizedFulltextDocument,
     Value,
@@ -112,9 +113,7 @@ pub(super) fn reserve_tokenized_fulltext_documents(
     analyzer: &AnalyzerConfig,
 ) -> Result<Reservation, QueryError> {
     let bytes = documents.iter().fold(0usize, |total, document| {
-        let text_bytes = document
-            .payload
-            .get(text_field)
+        let text_bytes = json_projected_value(&document.payload, text_field)
             .and_then(serde_json::Value::as_str)
             .map_or(0, |text| tokenized_text_upper_bound(text, analyzer));
         total
@@ -153,8 +152,46 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
 
-    use super::{AccountedScoredCandidates, RankedCandidate};
+    use super::{
+        reserve_tokenized_fulltext_documents, AccountedScoredCandidates, AnalyzerConfig,
+        RankedCandidate,
+    };
     use cassie_runtime::controls::QueryExecutionControls;
+
+    /// Refs #2910
+    #[test]
+    fn should_reserve_the_text_of_a_column_whose_name_needs_quotes() {
+        // Arrange
+        let text = "amber ".repeat(100);
+        let reserved = |stored: &str, referenced: &str| {
+            let controls = QueryExecutionControls::from_limits(
+                &CassieRuntimeLimits::default(),
+                Instant::now(),
+            );
+            let mut payload = serde_json::Map::new();
+            payload.insert(stored.to_string(), serde_json::Value::from(text.as_str()));
+            let documents = [cassie_storage::adapter::DocumentRef {
+                id: "row".to_string(),
+                payload: serde_json::Value::Object(payload),
+            }];
+            let _memory = reserve_tokenized_fulltext_documents(
+                &controls,
+                &documents,
+                referenced,
+                &AnalyzerConfig::default(),
+            )
+            .expect("reserve the text");
+            controls.current_query_memory_bytes()
+        };
+
+        // Act
+        let plain = reserved("body", "body");
+        let quoted = reserved("Body", "\"Body\"");
+
+        // Assert
+        assert!(plain > text.len());
+        assert_eq!(quoted, plain);
+    }
 
     #[test]
     fn should_reserve_before_retaining_a_scored_candidate_given_an_exhausted_budget() {

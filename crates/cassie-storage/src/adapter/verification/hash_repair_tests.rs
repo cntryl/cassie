@@ -182,7 +182,7 @@ fn should_end_a_hash_repair_behind_a_held_write_gate_at_its_deadline() {
     let error = repaired
         .expect("the wait ends at the deadline")
         .expect_err("the gate is still held");
-    assert_eq!(error.sql_state(), "57014");
+    assert!(matches!(error, CassieError::DeadlineExceeded));
     assert_eq!(
         state(&midge, &collection),
         ProjectionVerificationState::Failed

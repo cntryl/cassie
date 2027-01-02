@@ -140,7 +140,11 @@ fn read_relations(
         .filter_map(|written| {
             crate::sql::binder::resolve_relation_name(written, &cassie.catalog, context).ok()
         })
-        .filter_map(|resolved| super::view_dependents::canonical_relation(cassie, &resolved))
+        .filter_map(|resolved| {
+            super::view_dependents::canonical_relation(cassie, &resolved).or_else(|| {
+                crate::catalog::virtual_views::schema_exists(&resolved).then_some(resolved)
+            })
+        })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect()

@@ -118,17 +118,11 @@ impl BindingContext {
         self
     }
 
-    /// Whether the unqualified `name` can mean `relation` in this context. The recorded
-    /// relations leave out system relations, which no later table can hide.
+    /// Whether the unqualified `name` can mean `relation` in this context.
+    /// Recorded system relations stay pinned when a user relation of the same
+    /// name appears earlier on the search path.
     #[must_use]
     pub fn admits_relation(&self, name: &str, relation: &str) -> bool {
-        if matches!(
-            cassie_core::catalog::scope::parse_name(relation),
-            Ok(cassie_core::catalog::scope::ParsedName::SchemaQualified { schema, .. })
-                if cassie_core::catalog::scope::is_system_schema(&schema)
-        ) {
-            return true;
-        }
         let mut known = self
             .definition_relations
             .iter()

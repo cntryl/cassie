@@ -218,6 +218,30 @@ fn should_keep_reading_the_source_that_a_projection_was_created_with() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2790.
+#[test]
+fn should_keep_a_stored_view_on_a_system_relation_after_shadowing() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA system_shadow",
+        "SET search_path TO system_shadow, pg_catalog, public",
+        "CREATE VIEW public.pinned_type AS \
+         SELECT typname FROM pg_type WHERE typname = 'int4'",
+        "CREATE TABLE system_shadow.pg_type (typname TEXT)",
+        "INSERT INTO system_shadow.pg_type VALUES ('shadow')",
+    ]);
+    let script = [
+        sql("SELECT typname FROM pg_type WHERE typname = 'shadow'").returns(&["shadow"]),
+        sql("SELECT typname FROM public.pinned_type").returns(&["int4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2778.
 #[test]
 fn should_rename_only_the_exact_schema_in_a_stored_path() {

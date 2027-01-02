@@ -510478,7 +510478,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 421,
-      "sha256": "4305568066699665ee65510d0d7322c113ea7d2604eb691351ac0948af1165a6",
+      "sha256": "8783c4db50852b322724c42fc1043131114d80fce2f6288704d3e27d1a2a4367",
       "test_declarations": 9,
       "registered_suites": [
         "sql_queries"

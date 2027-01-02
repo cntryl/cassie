@@ -62,7 +62,10 @@ fn should_return_exact_json_numbers_from_a_covering_index() {
         assert!(format!("{rows:?}").contains(EXACT), "{rows:?}");
     }
     assert_eq!(indexed, stored);
-    assert!(plan.contains("index=exact_json_idx"), "{plan}");
+    assert!(
+        plan.contains("index=postgres.public.exact_json_idx"),
+        "{plan}"
+    );
     assert!(plan.contains("covered_index=false"), "{plan}");
     assert!(
         covered_plan.contains("covered_index=true"),

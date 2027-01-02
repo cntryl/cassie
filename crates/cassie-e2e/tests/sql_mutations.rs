@@ -41,6 +41,8 @@ mod array_bound_limits;
 mod bulk_memory;
 #[path = "sql_mutations/ddl/call_argument_expressions.rs"]
 mod call_argument_expressions;
+#[path = "sql_mutations/constraints/foreign_keys/cascaded_matches.rs"]
+mod cascaded_matches;
 #[path = "sql_mutations/dml/case_twin_outer_writes.rs"]
 mod case_twin_outer_writes;
 #[path = "sql_mutations/constraints/unique/char_unique_trailing_blanks.rs"]

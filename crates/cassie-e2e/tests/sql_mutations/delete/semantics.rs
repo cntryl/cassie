@@ -1,4 +1,5 @@
 #![allow(unused_imports, dead_code)]
+use crate::support_sql_fixture::sql_fixture_with_config;
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{
@@ -75,6 +76,36 @@ fn should_execute_delete_where_returning_rows() {
 
         let _ = std::fs::remove_dir_all(path);
     });
+}
+
+/// Refs #2773
+#[test]
+fn should_join_comma_sources_for_delete_using_equalities() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+    config.limits.query_memory_budget_bytes = 32 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("delete-comma-source-join", &[], config);
+    for sql in [
+        "CREATE TABLE a (k INT PRIMARY KEY, x INT)",
+        "CREATE TABLE b (k INT PRIMARY KEY)",
+        "CREATE TABLE c3 (k INT PRIMARY KEY)",
+        "INSERT INTO a SELECT k, k FROM generate_series(1, 20000) AS rows(k)",
+        "INSERT INTO b SELECT k FROM generate_series(1, 5000) AS rows(k)",
+        "INSERT INTO c3 VALUES (10)",
+    ] {
+        fixture.execute(sql).unwrap();
+    }
+
+    // Act
+    let delete = fixture.execute(
+        "DELETE FROM c3 USING a, b \
+         WHERE a.x = b.k AND c3.k = a.k AND (a.k > 7 OR b.k < 9)",
+    );
+    let rows = fixture.rows("SELECT k FROM c3");
+
+    // Assert
+    assert_eq!(delete.expect("delete joined sources").command(), "DELETE 1");
+    assert_eq!(rows, Vec::<Vec<Value>>::new());
 }
 
 #[test]

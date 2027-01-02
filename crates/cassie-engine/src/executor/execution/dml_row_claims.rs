@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::dml_joined::{
     join_condition, matching_pairs, source_rows, ExecutionScope, JoinedTarget, SourceRows,
 };
-use super::dml_joined_update::{joined_schema_and_qualifier, joined_source};
+use super::dml_joined_update::{joined_schema_and_qualifier, joined_source_with_equalities};
 use super::dml_target_rows::matching_target_rows;
 use super::dml_update::matched_dml_rows;
 use super::{
@@ -476,7 +476,8 @@ fn initial_delete_join(
         &schema,
         statement.using.as_ref(),
     );
-    let source = joined_source(&scope, statement.using.as_ref())?;
+    let source =
+        joined_source_with_equalities(&scope, statement.using.as_ref(), statement.filter.as_ref())?;
     let targets = matching_target_rows(&scope, &target, &source, statement.filter.as_ref())?;
     AdmittedJoin::select(&scope, &target, &targets, source, statement.filter.as_ref())
 }

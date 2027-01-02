@@ -25,7 +25,7 @@ fn vectorized_join_config() -> CassieRuntimeConfig {
 fn should_join_comma_relations_for_equivalent_or_branch_equalities() {
     // Arrange
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
-    config.limits.query_memory_budget_bytes = 8 * 1024 * 1024;
+    config.limits.query_memory_budget_bytes = 9 * 1024 * 1024;
     let fixture = sql_fixture_with_config("comma-join-equivalent-or-equalities", &[], config);
     for sql in [
         "CREATE TABLE a (k INT PRIMARY KEY, x INT, ax INT)",

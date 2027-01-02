@@ -450,10 +450,7 @@ pub(super) fn drop_materialized_relations_in_schema(
         .list_projection_metadata()
         .into_iter()
         .filter(|metadata| {
-            metadata
-                .materialized
-                .as_ref()
-                .is_some_and(catalog::is_sql_materialized_view)
+            metadata.kind == catalog::ProjectionKind::Materialized
                 && super::schema_command::schema_namespace_command::object_in_schema(
                     &metadata.collection,
                     schema,

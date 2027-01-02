@@ -15,6 +15,8 @@ use cassie_ddl::lifecycle::schema_qualifier_rewrite::mentions_schema_qualifier;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
+#[path = "schema_namespace_command/cascade.rs"]
+mod cascade;
 #[cfg(test)]
 #[path = "schema_namespace_command/database_retirement_tests.rs"]
 mod database_retirement_tests;
@@ -149,6 +151,7 @@ fn drop_cascaded_objects(
     transactional: bool,
 ) -> Result<(), QueryError> {
     drop_schema_types(cassie, schema)?;
+    cascade::drop_maintained_objects(cassie, schema)?;
     crate::executor::execution::materialized_projection::drop_materialized_relations_in_schema(
         cassie, schema,
     )?;

@@ -119,3 +119,28 @@ fn should_drop_maintained_objects_of_a_schema_only_when_the_transaction_commits(
     assert_eq!(committed, [0, 0]);
     assert_eq!(read_after_commit, expected);
 }
+
+/// Refs #2817
+#[test]
+fn should_drop_a_materialized_projection_with_its_schema() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    seed_events(&cassie, &session, TABLE);
+    let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    run("CREATE SCHEMA s1");
+    run(&format!(
+        "CREATE MATERIALIZED PROJECTION s1.projected AS SELECT tenant, amount FROM public.{TABLE}"
+    ));
+    let list = "SELECT projection_name FROM pg_catalog.pg_materialized_projections";
+    let before = run(list).rows().len();
+
+    // Act
+    run("DROP SCHEMA s1 CASCADE");
+    let after = run(list).rows().len();
+
+    // Assert
+    assert_eq!(before, 1);
+    assert_eq!(after, 0);
+}

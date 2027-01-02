@@ -411,3 +411,38 @@ fn should_evaluate_every_jsonb_as_well_as_inet_comparison_in_an_upsert_condition
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2866.
+#[test]
+fn should_check_the_proposed_row_for_every_form_of_do_nothing() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, e INT UNIQUE, n INT NOT NULL CHECK (n > 0))",
+        "INSERT INTO t VALUES (1, 1, 5)",
+    ]);
+    let targets = ["", "(id)", "(e)", "ON CONSTRAINT t_pkey"];
+    let mut script = Vec::new();
+    for target in targets {
+        for (row, answer) in [
+            ("(1, 1, NULL)", "23502"),
+            ("(1, 1, -1)", "23514"),
+            ("(1, 1, 6)", "INSERT 0 0"),
+        ] {
+            let insert = sql(&format!(
+                "INSERT INTO t VALUES {row} ON CONFLICT {target} DO NOTHING"
+            ));
+            script.push(if answer.starts_with("INSERT") {
+                insert.completes(answer)
+            } else {
+                insert.fails(answer)
+            });
+        }
+    }
+    script.push(sql("SELECT * FROM t").returns(&["1|1|5"]));
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

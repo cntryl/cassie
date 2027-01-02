@@ -45,6 +45,7 @@ struct MergeRun<'a> {
     modified: HashSet<usize>,
     affected: usize,
     keys: super::dml_referential_actions::KeyChanges,
+    rows_before: super::dml_rows_before::RowsBefore,
     returning: ReturningRows<'a>,
 }
 
@@ -137,7 +138,8 @@ pub(in crate::executor::execution) fn execute_merge(
         returning_schema: Some(&returning_schema),
     })?;
     let on = PairCondition::of(&scope, Some(&statement.on));
-    let mut run = MergeRun {
+    let rows_before = rows_before_merge(&scope, statement, &targets, returning.is_wanted())?;
+    let run = MergeRun {
         target,
         scope,
         statement,
@@ -149,14 +151,29 @@ pub(in crate::executor::execution) fn execute_merge(
         modified: HashSet::new(),
         affected: 0,
         keys: super::dml_referential_actions::KeyChanges::default(),
+        rows_before,
         returning,
     };
-    if let Some(join) = join {
-        run.apply_admitted_pairs(join)?;
-    } else {
-        run.apply_initial_pairs()?;
-    }
-    run.finish()
+    run.apply(join)
+}
+
+/// The target rows before the merge, if one of its clauses deletes rows.
+fn rows_before_merge(
+    scope: &ExecutionScope<'_>,
+    statement: &MergeStatement,
+    targets: &[BatchRow],
+    returned: bool,
+) -> Result<super::dml_rows_before::RowsBefore, QueryError> {
+    let deletes = statement
+        .clauses
+        .iter()
+        .any(|clause| matches!(clause.action, MergeAction::Delete));
+    super::dml_rows_before::RowsBefore::read(
+        &scope.referential(),
+        &statement.table,
+        if deletes { targets } else { &[] },
+        returned,
+    )
 }
 
 /// The target rows that a clause of `statement` can apply to.
@@ -175,32 +192,6 @@ pub(super) fn unadmitted_target_rows(
     } else {
         super::dml_target_rows::matching_target_rows(scope, target, source, Some(&statement.on))
     }
-}
-
-/// Whether the foreign keys of `table` lead back to it, through other tables
-/// or directly.
-fn references_itself(catalog: &crate::catalog::Catalog, table: &str) -> bool {
-    let mut reached: Vec<String> = Vec::new();
-    let mut pending = vec![table.to_owned()];
-    while let Some(next) = pending.pop() {
-        for parent in catalog
-            .get_constraints(&next)
-            .into_iter()
-            .filter_map(|constraint| constraint.references_table)
-        {
-            if crate::catalog::name_matches(&parent, table) {
-                return true;
-            }
-            if !reached
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(&parent))
-            {
-                reached.push(parent.clone());
-                pending.push(parent);
-            }
-        }
-    }
-    false
 }
 
 fn prepare_merge_statement(
@@ -303,6 +294,14 @@ fn prepare_merge_row_subqueries(
 }
 
 impl<'a> MergeRun<'a> {
+    fn apply(mut self, join: Option<&AdmittedJoin>) -> Result<QueryResult, QueryError> {
+        match join {
+            Some(join) => self.apply_admitted_pairs(join)?,
+            None => self.apply_initial_pairs()?,
+        }
+        self.finish()
+    }
+
     /// Runs the actions of the keys that the written rows changed.
     fn finish(self) -> Result<QueryResult, QueryError> {
         self.keys
@@ -427,7 +426,10 @@ impl<'a> MergeRun<'a> {
                 clause.kind == MergeMatch::NotMatchedBySource
                     && matches!(clause.action, MergeAction::Delete)
             })
-            && !references_itself(&self.scope.cassie.catalog, &self.statement.table)
+            && !super::dml_rows_before::references_itself(
+                &self.scope.cassie.catalog,
+                &self.statement.table,
+            )
     }
 
     fn recheck_pair(
@@ -584,7 +586,13 @@ impl<'a> MergeRun<'a> {
                 )?;
             }
             MergeAction::Delete => {
-                let Some(before) = delete_target_row(&self.scope, &self.target, &row_id)? else {
+                let Some(before) = delete_target_row(
+                    &self.scope,
+                    &self.target,
+                    &mut self.rows_before,
+                    (target_index, &row_id),
+                )?
+                else {
                     return Ok(());
                 };
                 self.affected += 1;

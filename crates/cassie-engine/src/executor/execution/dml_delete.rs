@@ -135,13 +135,16 @@ fn apply_delete_rows(
         controls,
         children: &children,
     };
-    for row in matched_rows {
+    let mut before = super::dml_rows_before::RowsBefore::read(
+        &scope,
+        &statement.table,
+        matched_rows,
+        returning.is_wanted(),
+    )?;
+    for (index, row) in matched_rows.iter().enumerate() {
         check_timeout(controls)?;
         let row_id = row_id_from_batch_row(row)?;
-        let current = cassie
-            .get_document_for_session(session, &statement.table, &row_id)
-            .map_err(QueryError::from)?;
-        let Some(current) = current else {
+        let Some(payload) = before.delete(&scope, &statement.table, (index, &row_id))? else {
             if super::dml_missing_row::is_own_delete(session, &row_id, &statement.table) {
                 continue;
             }
@@ -151,21 +154,8 @@ fn apply_delete_rows(
                 &statement.table,
             ));
         };
-        let deleted = match dml_referential_actions::delete_existing_row(
-            &scope,
-            &statement.table,
-            &row_id,
-            &current.payload,
-        )? {
-            dml_referential_actions::DeleteOutcome::Deleted(deleted) => deleted,
-            dml_referential_actions::DeleteOutcome::Restricted(error) => return Err(error),
-        };
-        if !deleted {
-            continue;
-        }
         if returning.is_wanted() {
-            let row = inserted_row_to_batch_row(&row_id, schema, &current.payload);
-            returning.push(row)?;
+            returning.push(inserted_row_to_batch_row(&row_id, schema, &payload))?;
         }
         deleted_count += 1;
     }

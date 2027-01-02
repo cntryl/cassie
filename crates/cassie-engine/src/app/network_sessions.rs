@@ -217,7 +217,8 @@ pub fn authenticate(cassie: &Cassie, token: &str) -> Result<NetworkPrincipal, Ca
         }
         Err(error) => return Err(error),
     };
-    let session = CassieSession::authenticated(role.name.clone(), None, role.is_admin);
+    let session =
+        CassieSession::authenticated(role.name.clone(), None, role.is_admin).bound_to_role(&role);
     Ok(NetworkPrincipal::from(AuthenticatedPrincipal {
         session,
         role,

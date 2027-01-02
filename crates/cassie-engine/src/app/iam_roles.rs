@@ -32,7 +32,8 @@ impl CassieSession {
     }
 
     pub(crate) fn catalog_role(&self, catalog: &crate::catalog::Catalog) -> Option<RoleMeta> {
-        catalog.get_role(&self.user).filter(|role| {
+        let role = catalog.get_role(&self.user);
+        role.filter(|role| self.is_login_role(role)).filter(|role| {
             if let Some(authority) = self.external_role.as_deref() {
                 return authority.matches_role(role);
             }

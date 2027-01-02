@@ -52,6 +52,7 @@ impl CassieSession {
             user: self.user.clone(),
             database: self.database.clone(),
             access: self.access,
+            login_role_id: self.login_role_id,
             aws_iam_authority: self.aws_iam_authority.clone(),
             external_role: self.external_role.clone(),
             schema_context,

@@ -7,6 +7,7 @@ use super::super::source::{condition_settings, SourceExecutionEnv};
 use super::super::volatile_plan_inspection::evaluates_volatile;
 use super::super::{filter, BatchRow, ExistsResolutionContext, Expr, LogicalPlan, QueryError};
 use super::super::{SelectItem, Value};
+use super::join_terms;
 use super::names::{self, parsed};
 use super::{closed_plan, Need, Planned};
 use crate::catalog::CatalogQueryIndexes;
@@ -196,6 +197,13 @@ pub(super) fn of(
             return Ok(Some(shape));
         }
     }
+    let moved = join_terms::with_outer_terms_in_filter(select);
+    let _moved_scratch = moved
+        .is_some()
+        .then(|| super::super::exists_projection::reserve_clone(statement, context))
+        .transpose()?;
+    let in_join = moved.is_some();
+    let select = moved.as_ref().unwrap_or(select);
     let Some(columns) = names::of_outer_rows(context, select)? else {
         return Ok(None);
     };
@@ -230,7 +238,9 @@ pub(super) fn of(
         return Ok(None);
     };
     let volatile = evaluates_volatile(&lookup, &context.cassie.catalog);
-    let parts = (!volatile)
+    // Without the outer row, nothing would join the relations that only its
+    // values compare, so such a subquery is never read for all keys at once.
+    let parts = (!volatile && !in_join)
         .then(|| Parts::of(select, &outer, need))
         .flatten();
     let keyed = parts

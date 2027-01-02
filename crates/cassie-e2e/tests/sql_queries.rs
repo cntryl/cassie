@@ -139,6 +139,8 @@ mod column_store_query_controls;
 mod comma_joins;
 #[path = "sql_exists_subqueries/subqueries/correlated_exists.rs"]
 mod correlated_exists;
+#[path = "sql_queries/correlated_join_conditions.rs"]
+mod correlated_join_conditions;
 #[path = "sql_derived_sources/ctes/cte_alias_lists.rs"]
 mod cte_alias_lists;
 #[path = "sql_queries/cte_identity.rs"]

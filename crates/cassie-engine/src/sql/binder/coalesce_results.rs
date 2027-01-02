@@ -2,6 +2,9 @@
 mod coalesce_contains;
 use coalesce_contains::plan_contains_coalesce;
 pub(super) use coalesce_contains::select_contains_coalesce;
+#[path = "scope_columns.rs"]
+mod scope_columns;
+use scope_columns::ScopeColumns;
 
 use super::{BindingContext, Catalog, Expr, SelectItem, SelectStatement};
 use crate::types::{DataType, Schema};
@@ -32,7 +35,7 @@ pub(super) struct ResultTypes {
     pub(super) joined_char_references: std::collections::HashSet<String>,
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     pub(super) temporal: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
-    schema: Schema,
+    schema: ScopeColumns,
     domain_columns: super::domain_columns::DomainColumns,
     comparison_types: super::numeric_outputs::ComparisonTypes,
     cte_schemas: std::collections::HashMap<String, Schema>,
@@ -174,14 +177,7 @@ impl ResultTypes {
         if let Expr::Column(name) = expr {
             if let Ok(column) = crate::sql::ColumnIdentifierPath::parse(name) {
                 if column.is_qualified() {
-                    return !self.schema.fields.iter().any(|field| {
-                        crate::sql::ColumnIdentifierPath::parse(&field.name).is_ok_and(
-                            |candidate| {
-                                candidate.is_qualified()
-                                    && candidate.lookup_key() == column.lookup_key()
-                            },
-                        )
-                    });
+                    return !self.schema.has_qualified(&column);
                 }
             }
         }
@@ -219,7 +215,7 @@ impl ResultTypes {
                 })
             });
         self.schema
-            .fields
+            .fields_mut()
             .extend(outer.schema.fields.iter().cloned());
         self.comparison_types.extend_outer(&outer.comparison_types);
         self.origin = ColumnOrigin::of(self.reads_relations() && outer.reads_relations());
@@ -239,7 +235,7 @@ impl ResultTypes {
     /// `merge_action()` and the `OLD`/`NEW` row images.
     pub(super) fn with_extra_fields(mut self, fields: Vec<crate::types::FieldSchema>) -> Self {
         self.comparison_types.extend_excluded(&fields);
-        self.schema.fields.extend(fields);
+        self.schema.fields_mut().extend(fields);
         self
     }
 
@@ -264,9 +260,11 @@ impl ResultTypes {
             }
             // A target without a column `id` has the identity of its row there.
             if bare.name == crate::types::row_identity::LEGACY_ID_COLUMN {
-                self.schema.fields.retain(|held| held.name != bare.name);
+                self.schema
+                    .fields_mut()
+                    .retain(|held| held.name != bare.name);
             }
-            self.schema.fields.push(bare);
+            self.schema.fields_mut().push(bare);
         }
         self
     }
@@ -299,7 +297,7 @@ impl ResultTypes {
             .collect::<Vec<_>>();
         self.domain_columns.add_image("excluded", &schema.fields);
         self.comparison_types.extend_excluded(&excluded);
-        self.schema.fields.extend(excluded);
+        self.schema.fields_mut().extend(excluded);
         self
     }
 
@@ -471,7 +469,7 @@ impl ResultTypes {
             internal_char_columns: crate::executor::aggregate::internal_char_columns(source),
             joined_char_references: crate::executor::aggregate::joined_char_references(source),
             temporal: context.temporal.clone(),
-            schema,
+            schema: schema.into(),
             domain_columns: super::domain_columns::DomainColumns::of(source, catalog),
             comparison_types,
             origin: ColumnOrigin::of(reads_relations),

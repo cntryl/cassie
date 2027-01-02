@@ -34,6 +34,7 @@ pub(super) use names::{
 use shape::{Outer, Shape};
 
 mod by_key;
+mod join_terms;
 mod keys;
 mod names;
 mod shape;

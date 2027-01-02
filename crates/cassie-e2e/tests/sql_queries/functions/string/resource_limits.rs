@@ -102,7 +102,7 @@ fn should_charge_array_fill_over_row_values_to_the_query_budget() {
 
 /// Refs #2848
 #[test]
-fn should_charge_text_arguments_and_concat_output_to_the_query_budget() {
+fn should_charge_text_arguments_with_concat_output_to_the_query_budget() {
     // Arrange
     let setup = [
         "CREATE TABLE sizes (id BIGINT PRIMARY KEY, c TEXT, n INTEGER)",
@@ -152,7 +152,7 @@ fn should_give_back_the_arguments_of_a_finished_call() {
 
 /// Refs #2849
 #[test]
-fn should_refuse_array_to_string_and_array_replace_over_the_query_budget() {
+fn should_refuse_large_array_function_results_over_the_query_budget() {
     // Arrange
     let setup = [
         "CREATE TABLE lists (id BIGINT PRIMARY KEY, n INTEGER, c TEXT, wide INTEGER)",

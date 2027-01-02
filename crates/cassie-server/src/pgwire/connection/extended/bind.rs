@@ -2,7 +2,7 @@
 
 use super::{
     bind_parameters, bind_planning, check_prepared_storage_admission, current_catalog_version,
-    describe_prepared, descriptors, missing_statement_error, session_vector_oid,
+    describe_prepared, descriptors, session_vector_oid, sql_prepared_statement,
     validate_format_codes, validate_format_count, validate_result_formats, write_bind_complete,
     Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, Portal, RuntimeState, SessionState,
     MAX_PORTALS_PER_CONNECTION,
@@ -47,22 +47,7 @@ pub(super) async fn handle_bind(
     let prepared = if let Some(prepared) = state.prepared_statements.get(&statement).cloned() {
         prepared
     } else {
-        let sql = cassie
-            .pgwire_sql_prepared(session, &statement)?
-            .ok_or_else(|| missing_statement_error(&statement))?;
-        let parameter_count = sql.parameter_types.len();
-        let sql_fingerprint = crate::runtime::sql_fingerprint(&sql.parsed);
-        crate::pgwire::protocol::PreparedStatement {
-            id: state.next_prepared_id(),
-            name: statement.clone().into(),
-            query: sql.query,
-            parsed: Some(Arc::new(sql.parsed)),
-            sql_fingerprint,
-            parameter_count,
-            parameter_types: Arc::new(sql.parameter_types),
-            described: false,
-            memory: None,
-        }
+        sql_prepared_statement(&cassie, state, session, &statement)?
     };
     if parameters.len() != prepared.parameter_count {
         return Err(ExtendedQueryError::protocol(format!(

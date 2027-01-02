@@ -124,6 +124,31 @@ pub(super) async fn store_prepared_statement(
     Ok(())
 }
 
+/// The statement `name` of a SQL `PREPARE`, as the protocol sees it. The
+/// session keeps it, so no result descriptor is retained under its id.
+pub(super) fn sql_prepared_statement(
+    cassie: &Cassie,
+    state: &mut SessionState,
+    session: &CassieSession,
+    name: &str,
+) -> Result<PreparedStatement, ExtendedQueryError> {
+    let sql = cassie
+        .pgwire_sql_prepared(session, name)?
+        .ok_or_else(|| super::missing_statement_error(name))?;
+    let parameter_types = normalize_parameter_type_oids(&sql.parameter_types);
+    Ok(PreparedStatement {
+        id: state.next_prepared_id(),
+        name: name.into(),
+        sql_fingerprint: crate::runtime::sql_fingerprint(&sql.parsed),
+        query: sql.query,
+        parsed: Some(std::sync::Arc::new(sql.parsed)),
+        parameter_count: parameter_types.len(),
+        parameter_types: std::sync::Arc::new(parameter_types),
+        described: false,
+        memory: None,
+    })
+}
+
 /// PostgreSQL refuses to describe a row-returning statement or portal while
 /// the transaction is aborted; statements without a result stay describable.
 pub(super) fn reject_result_describe_in_failed_transaction(

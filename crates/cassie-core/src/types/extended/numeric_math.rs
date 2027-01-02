@@ -429,8 +429,10 @@ pub fn sqrt(value: &Numeric) -> Result<Numeric, TypeInputError> {
     let sweight = (weight + 1) * 4 / 2 - 1;
     let result_scale = clamp_scale((MIN_SIG_DIGITS - sweight).max(i64::from(*scale)));
     // round(sqrt(m / 10^s) * 10^r) = round(sqrt(m * 10^(2r - s)))
-    let radicand = mantissa * pow10(2 * result_scale - *scale);
-    let doubled = (radicand * 4u8).sqrt();
+    // A scale above 2r divides instead. The remainder cannot change the floor
+    // of the root, so the rounding stays exact.
+    let quadrupled = mantissa * 4u8;
+    let doubled = Numeric::rescaled_mantissa(&quadrupled, *scale, 2 * result_scale).sqrt();
     Ok(Numeric::finite((doubled + 1u8) / 2u8, result_scale))
 }
 

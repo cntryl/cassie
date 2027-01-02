@@ -419,3 +419,33 @@ fn should_preserve_near_unity_numeric_powers_with_large_integral_exponents() {
     // Assert
     assert_eq!(actual, cases.map(|(_, _, expected)| expected));
 }
+
+/// Refs #2960
+#[test]
+fn should_take_the_square_root_of_a_numeric_with_a_large_scale() {
+    // Arrange
+    let zero = format!("0.{}", "0".repeat(1000));
+    let root = |digits: &str, zeros: usize| format!("0.{}{digits}", "0".repeat(zeros));
+
+    // Act
+    let results = [
+        "1e-3000", "1e-2000", "4e-2000", "1e-2001", "25e-2002", "24e-2002", "1e-16383",
+    ]
+    .map(|value| text(sqrt(&numeric(value))));
+    let wide = text(sqrt(&numeric(&format!("4.{}", "0".repeat(2001)))));
+
+    // Assert
+    assert_eq!(
+        results,
+        [
+            zero.clone(),
+            root("1", 999),
+            root("2", 999),
+            zero.clone(),
+            root("1", 999),
+            zero.clone(),
+            zero,
+        ]
+    );
+    assert_eq!(wide, format!("2.{}", "0".repeat(1000)));
+}

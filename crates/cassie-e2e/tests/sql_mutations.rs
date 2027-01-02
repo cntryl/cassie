@@ -305,6 +305,8 @@ mod quoted_check_identifiers;
 mod quoted_with_sources;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
+#[path = "sql_mutations/constraints/foreign_keys/long_cascade_chain.rs"]
+mod long_cascade_chain;
 #[path = "sql_mutations/constraints/foreign_keys/referencing_row_lookup.rs"]
 mod referencing_row_lookup;
 #[path = "sql_mutations/constraints/foreign_keys/referential_row_claims.rs"]

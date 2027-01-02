@@ -264,6 +264,8 @@ pub(super) fn referencing_rows(
     constraint: &FieldConstraint,
     parent: &ParentKey<'_>,
 ) -> Result<Vec<DocumentRef>, QueryError> {
+    #[cfg(test)]
+    super::stack_tests::note_stack_position();
     check_timeout(scope.controls)?;
     let fields = constraint
         .foreign_key_columns()

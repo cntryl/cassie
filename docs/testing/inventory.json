@@ -72,10 +72,10 @@
         "file": "tests/types.rs"
       }
     ],
-    "files": 2309,
-    "rust_files": 2277,
-    "rust_test_declarations": 15405,
-    "registered_rust_instances": 15417,
+    "files": 2409,
+    "rust_files": 2291,
+    "rust_test_declarations": 15500,
+    "registered_rust_instances": 15512,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -3294,11 +3294,42 @@
       }
     },
     {
+      "id": "tests/analytics/projections/projection_hash_recovery.rs::should_expose_rebuilt_hash_coverage_after_renaming_a_pending_table",
+      "name": "should_expose_rebuilt_hash_coverage_after_renaming_a_pending_table",
+      "current_file": "tests/analytics/projections/projection_hash_recovery.rs",
+      "line": 13,
+      "end_line": 76,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "projection_hash_recovery::should_expose_rebuilt_hash_coverage_after_renaming_a_pending_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "projections",
+        "directory": "tests/analytics/projections",
+        "file": "tests/analytics/projections/projection_hash_recovery.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/analytics/projections/projection_hash_recovery.rs::should_retry_projection_hash_debt_after_restart",
       "name": "should_retry_projection_hash_debt_after_restart",
       "current_file": "tests/analytics/projections/projection_hash_recovery.rs",
-      "line": 8,
-      "end_line": 84,
+      "line": 79,
+      "end_line": 155,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8101,6 +8132,37 @@
       }
     },
     {
+      "id": "tests/bench_diagnostics/request_memory_atomic_work.rs::should_count_request_memory_operations_on_a_heap_read",
+      "name": "should_count_request_memory_operations_on_a_heap_read",
+      "current_file": "tests/bench_diagnostics/request_memory_atomic_work.rs",
+      "line": 22,
+      "end_line": 76,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "request_memory_atomic_work::should_count_request_memory_operations_on_a_heap_read"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "resources",
+        "directory": "tests/bench_diagnostics/resources",
+        "file": "tests/bench_diagnostics/resources/request_memory_atomic_work.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_validate_window_frames_with_the_registered_ordering",
       "name": "should_validate_window_frames_with_the_registered_ordering",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
@@ -8846,11 +8908,42 @@
       }
     },
     {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_require_the_hosted_password_profile_resource_limits",
+      "name": "should_require_the_hosted_password_profile_resource_limits",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 304,
+      "end_line": 322,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_require_the_hosted_password_profile_resource_limits"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "scaling_fixtures",
+        "directory": "tests/bench_diagnostics/scaling_fixtures",
+        "file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_count_each_password_sample_once_when_frames_overlap_or_are_missing",
       "name": "should_count_each_password_sample_once_when_frames_overlap_or_are_missing",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 301,
-      "end_line": 349,
+      "line": 326,
+      "end_line": 374,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8859,6 +8952,37 @@
         {
           "suite": "bench_diagnostics",
           "name": "scaling_fixtures::pgwire::should_count_each_password_sample_once_when_frames_overlap_or_are_missing"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "scaling_fixtures",
+        "directory": "tests/bench_diagnostics/scaling_fixtures",
+        "file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_start_product_pgwire_from_the_default_password",
+      "name": "should_start_product_pgwire_from_the_default_password",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 378,
+      "end_line": 407,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_start_product_pgwire_from_the_default_password"
         }
       ],
       "attributes": [
@@ -9621,15 +9745,114 @@
       }
     },
     {
-      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_retain_raw_evidence_for_native_mixed_pilot",
-      "name": "should_retain_raw_evidence_for_native_mixed_pilot",
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_select_full_dispatches_for_time_series_qualification",
+      "name": "should_select_full_dispatches_for_time_series_qualification",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 23,
-      "end_line": 41,
+      "line": 26,
+      "end_line": 63,
       "inline_modules": [
         "tests"
       ],
-      "inline_module_lines": 81,
+      "inline_module_lines": 182,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::tests::should_select_full_dispatches_for_time_series_qualification"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_retain_statement_progress_on_a_retention_deadline",
+      "name": "should_retain_statement_progress_on_a_retention_deadline",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 67,
+      "end_line": 85,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 182,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::tests::should_retain_statement_progress_on_a_retention_deadline"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_distinguish_measured_samples_in_the_deadline_receipt",
+      "name": "should_distinguish_measured_samples_in_the_deadline_receipt",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 89,
+      "end_line": 120,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 182,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::tests::should_distinguish_measured_samples_in_the_deadline_receipt"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_retain_raw_evidence_for_native_mixed_pilot",
+      "name": "should_retain_raw_evidence_for_native_mixed_pilot",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 124,
+      "end_line": 142,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 182,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -9657,12 +9880,12 @@
       "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_write_product_receipts_after_raw_mixed_evidence",
       "name": "should_write_product_receipts_after_raw_mixed_evidence",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 45,
-      "end_line": 66,
+      "line": 146,
+      "end_line": 167,
       "inline_modules": [
         "tests"
       ],
-      "inline_module_lines": 81,
+      "inline_module_lines": 182,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -9690,12 +9913,12 @@
       "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_write_only_raw_evidence_for_product_baselines",
       "name": "should_write_only_raw_evidence_for_product_baselines",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 70,
-      "end_line": 83,
+      "line": 171,
+      "end_line": 184,
       "inline_modules": [
         "tests"
       ],
-      "inline_module_lines": 81,
+      "inline_module_lines": 182,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -9720,15 +9943,147 @@
       }
     },
     {
-      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_keep_post_window_drain_out_of_the_steady_backlog",
-      "name": "should_keep_post_window_drain_out_of_the_steady_backlog",
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_keep_the_paced_window_open_until_its_deadline",
+      "name": "should_keep_the_paced_window_open_until_its_deadline",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 94,
-      "end_line": 104,
+      "line": 199,
+      "end_line": 225,
       "inline_modules": [
         "measured_window"
       ],
-      "inline_module_lines": 45,
+      "inline_module_lines": 152,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_keep_the_paced_window_open_until_its_deadline"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_retry_a_full_paced_offer_when_capacity_returns",
+      "name": "should_retry_a_full_paced_offer_when_capacity_returns",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 229,
+      "end_line": 250,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 152,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_retry_a_full_paced_offer_when_capacity_returns"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_discard_a_pending_paced_offer_at_the_deadline",
+      "name": "should_discard_a_pending_paced_offer_at_the_deadline",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 254,
+      "end_line": 274,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 152,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_discard_a_pending_paced_offer_at_the_deadline"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_count_acknowledgements_within_the_paced_window",
+      "name": "should_count_acknowledgements_within_the_paced_window",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 278,
+      "end_line": 298,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 152,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_count_acknowledgements_within_the_paced_window"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_keep_post_window_drain_out_of_the_steady_backlog",
+      "name": "should_keep_post_window_drain_out_of_the_steady_backlog",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 302,
+      "end_line": 312,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 152,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -9756,12 +10111,12 @@
       "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_exclude_outside_work_from_the_measured_tail",
       "name": "should_exclude_outside_work_from_the_measured_tail",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 108,
-      "end_line": 118,
+      "line": 316,
+      "end_line": 326,
       "inline_modules": [
         "measured_window"
       ],
-      "inline_module_lines": 45,
+      "inline_module_lines": 152,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -9789,12 +10144,12 @@
       "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_preserve_exact_boundary_counts_even_without_a_sampler_tick",
       "name": "should_preserve_exact_boundary_counts_even_without_a_sampler_tick",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 122,
-      "end_line": 132,
+      "line": 330,
+      "end_line": 340,
       "inline_modules": [
         "measured_window"
       ],
-      "inline_module_lines": 45,
+      "inline_module_lines": 152,
       "language": "rust",
       "registration": "registered",
       "instances": [
@@ -9822,8 +10177,8 @@
       "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::should_exclude_corrections_from_steady_acknowledgements_at_every_boundary",
       "name": "should_exclude_corrections_from_steady_acknowledgements_at_every_boundary",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
-      "line": 137,
-      "end_line": 150,
+      "line": 345,
+      "end_line": 358,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -28553,6 +28908,99 @@
       }
     },
     {
+      "id": "tests/catalog_security/issues/postgresql19_catalogs.rs::should_describe_column_types_with_standard_names",
+      "name": "should_describe_column_types_with_standard_names",
+      "current_file": "tests/catalog_security/issues/postgresql19_catalogs.rs",
+      "line": 9,
+      "end_line": 64,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_postgresql19_catalogs::should_describe_column_types_with_standard_names"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/postgresql19_catalogs.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/postgresql19_catalogs.rs::should_show_sequence_defaults_as_the_search_path_finds_them",
+      "name": "should_show_sequence_defaults_as_the_search_path_finds_them",
+      "current_file": "tests/catalog_security/issues/postgresql19_catalogs.rs",
+      "line": 70,
+      "end_line": 129,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_postgresql19_catalogs::should_show_sequence_defaults_as_the_search_path_finds_them"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/postgresql19_catalogs.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/postgresql19_catalogs.rs::should_index_a_quoted_function_call_like_a_plain_one",
+      "name": "should_index_a_quoted_function_call_like_a_plain_one",
+      "current_file": "tests/catalog_security/issues/postgresql19_catalogs.rs",
+      "line": 133,
+      "end_line": 153,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_postgresql19_catalogs::should_index_a_quoted_function_call_like_a_plain_one"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/postgresql19_catalogs.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/catalog_security/issues/psql_commands.rs::should_list_databases_as_well_as_tablespaces_as_psql_asks",
       "name": "should_list_databases_as_well_as_tablespaces_as_psql_asks",
       "current_file": "tests/catalog_security/issues/psql_commands.rs",
@@ -29325,6 +29773,502 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_find_only_qualified_names_with_an_empty_search_path",
+      "name": "should_find_only_qualified_names_with_an_empty_search_path",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 7,
+      "end_line": 46,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_find_only_qualified_names_with_an_empty_search_path"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_refuse_new_objects_without_a_schema_when_the_path_names_none",
+      "name": "should_refuse_new_objects_without_a_schema_when_the_path_names_none",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 50,
+      "end_line": 87,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_refuse_new_objects_without_a_schema_when_the_path_names_none"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_show_a_search_path_as_text_that_sets_it_again",
+      "name": "should_show_a_search_path_as_text_that_sets_it_again",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 91,
+      "end_line": 124,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_show_a_search_path_as_text_that_sets_it_again"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_refresh_a_materialized_view_with_the_names_it_was_created_with",
+      "name": "should_refresh_a_materialized_view_with_the_names_it_was_created_with",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 128,
+      "end_line": 165,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_refresh_a_materialized_view_with_the_names_it_was_created_with"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_not_share_cached_results_of_an_empty_path_with_the_default_path",
+      "name": "should_not_share_cached_results_of_an_empty_path_with_the_default_path",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 169,
+      "end_line": 188,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_not_share_cached_results_of_an_empty_path_with_the_default_path"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_keep_reading_the_source_that_a_projection_was_created_with",
+      "name": "should_keep_reading_the_source_that_a_projection_was_created_with",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 192,
+      "end_line": 219,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_keep_reading_the_source_that_a_projection_was_created_with"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_rename_only_the_exact_schema_in_a_stored_path",
+      "name": "should_rename_only_the_exact_schema_in_a_stored_path",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 223,
+      "end_line": 254,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_rename_only_the_exact_schema_in_a_stored_path"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_refresh_a_stored_query_from_the_tables_it_was_created_with",
+      "name": "should_refresh_a_stored_query_from_the_tables_it_was_created_with",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 258,
+      "end_line": 297,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_refresh_a_stored_query_from_the_tables_it_was_created_with"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_keep_the_meaning_of_a_stored_query_when_its_table_changes",
+      "name": "should_keep_the_meaning_of_a_stored_query_when_its_table_changes",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 304,
+      "end_line": 375,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_keep_the_meaning_of_a_stored_query_when_its_table_changes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_tell_two_sources_of_the_same_name_apart_when_a_column_changes",
+      "name": "should_tell_two_sources_of_the_same_name_apart_when_a_column_changes",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 379,
+      "end_line": 432,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_tell_two_sources_of_the_same_name_apart_when_a_column_changes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/renamed_schema_objects.rs::should_find_every_routine_or_type_under_the_new_name_of_its_schema",
+      "name": "should_find_every_routine_or_type_under_the_new_name_of_its_schema",
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "line": 41,
+      "end_line": 59,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "renamed_schema_objects::should_find_every_routine_or_type_under_the_new_name_of_its_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/renamed_schema_objects.rs::should_restore_the_old_names_when_a_schema_rename_is_rolled_back",
+      "name": "should_restore_the_old_names_when_a_schema_rename_is_rolled_back",
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "line": 63,
+      "end_line": 81,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "renamed_schema_objects::should_restore_the_old_names_when_a_schema_rename_is_rolled_back"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/renamed_schema_objects.rs::should_drop_the_routines_of_a_dropped_schema_for_every_session",
+      "name": "should_drop_the_routines_of_a_dropped_schema_for_every_session",
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "line": 85,
+      "end_line": 105,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "renamed_schema_objects::should_drop_the_routines_of_a_dropped_schema_for_every_session"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/renamed_schema_objects.rs::should_rename_what_a_view_with_casts_uses_in_another_database",
+      "name": "should_rename_what_a_view_with_casts_uses_in_another_database",
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "line": 109,
+      "end_line": 134,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "renamed_schema_objects::should_rename_what_a_view_with_casts_uses_in_another_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/renamed_schema_objects.rs::should_leave_the_objects_of_a_schema_whose_name_differs_in_case",
+      "name": "should_leave_the_objects_of_a_schema_whose_name_differs_in_case",
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "line": 138,
+      "end_line": 196,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "renamed_schema_objects::should_leave_the_objects_of_a_schema_whose_name_differs_in_case"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/renamed_schema_objects.rs::should_rename_the_schema_of_columns_that_a_stored_query_names_with_it",
+      "name": "should_rename_the_schema_of_columns_that_a_stored_query_names_with_it",
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "line": 200,
+      "end_line": 228,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "renamed_schema_objects::should_rename_the_schema_of_columns_that_a_stored_query_names_with_it"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -30196,6 +31140,99 @@
       }
     },
     {
+      "id": "tests/catalog_security/namespaces/stored_type_names.rs::should_find_the_types_of_a_view_through_the_path_it_was_created_with",
+      "name": "should_find_the_types_of_a_view_through_the_path_it_was_created_with",
+      "current_file": "tests/catalog_security/namespaces/stored_type_names.rs",
+      "line": 17,
+      "end_line": 42,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "stored_type_names::should_find_the_types_of_a_view_through_the_path_it_was_created_with"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/stored_type_names.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/stored_type_names.rs::should_take_a_default_that_names_its_type_with_the_schema",
+      "name": "should_take_a_default_that_names_its_type_with_the_schema",
+      "current_file": "tests/catalog_security/namespaces/stored_type_names.rs",
+      "line": 46,
+      "end_line": 67,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "stored_type_names::should_take_a_default_that_names_its_type_with_the_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/stored_type_names.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/stored_type_names.rs::should_refuse_a_default_of_another_type_for_an_enum_column",
+      "name": "should_refuse_a_default_of_another_type_for_an_enum_column",
+      "current_file": "tests/catalog_security/namespaces/stored_type_names.rs",
+      "line": 71,
+      "end_line": 83,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "stored_type_names::should_refuse_a_default_of_another_type_for_an_enum_column"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/stored_type_names.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/catalog_security/namespaces/udf_database_scope.rs::should_reject_user_function_defined_only_in_another_database",
       "name": "should_reject_user_function_defined_only_in_another_database",
       "current_file": "tests/catalog_security/namespaces/udf_database_scope.rs",
@@ -30541,7 +31578,7 @@
       "name": "should_require_opaque_rest_sessions",
       "current_file": "tests/catalog_security/security/auth.rs",
       "line": 443,
-      "end_line": 550,
+      "end_line": 558,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63524,8 +64561,8 @@
       "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_read_one_bucket_of_an_index_without_partitions",
       "name": "should_read_one_bucket_of_an_index_without_partitions",
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
-      "line": 177,
-      "end_line": 227,
+      "line": 178,
+      "end_line": 228,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63555,8 +64592,8 @@
       "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_bound_the_read_by_text_parameters",
       "name": "should_bound_the_read_by_text_parameters",
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
-      "line": 230,
-      "end_line": 246,
+      "line": 231,
+      "end_line": 247,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63586,8 +64623,8 @@
       "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_read_each_unnamed_partition_within_the_bounds",
       "name": "should_read_each_unnamed_partition_within_the_bounds",
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
-      "line": 249,
-      "end_line": 268,
+      "line": 250,
+      "end_line": 269,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63617,8 +64654,8 @@
       "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_answer_from_the_rows_when_the_index_read_exceeds_its_memory",
       "name": "should_answer_from_the_rows_when_the_index_read_exceeds_its_memory",
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
-      "line": 271,
-      "end_line": 282,
+      "line": 272,
+      "end_line": 283,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63648,8 +64685,8 @@
       "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_keep_few_rows_of_a_range_whose_index_read_exceeds_its_memory",
       "name": "should_keep_few_rows_of_a_range_whose_index_read_exceeds_its_memory",
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
-      "line": 285,
-      "end_line": 298,
+      "line": 286,
+      "end_line": 299,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63679,8 +64716,8 @@
       "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_filter_the_rows_one_at_a_time_while_the_index_is_unused",
       "name": "should_filter_the_rows_one_at_a_time_while_the_index_is_unused",
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
-      "line": 301,
-      "end_line": 328,
+      "line": 302,
+      "end_line": 329,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -63689,6 +64726,130 @@
         {
           "suite": "types",
           "name": "time_series_bounded_reads::should_filter_the_rows_one_at_a_time_while_the_index_is_unused"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_read_one_partition_given_a_declared_parameter",
+      "name": "should_read_one_partition_given_a_declared_parameter",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+      "line": 333,
+      "end_line": 361,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_bounded_reads::should_read_one_partition_given_a_declared_parameter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_read_one_integer_partition_given_a_declared_parameter",
+      "name": "should_read_one_integer_partition_given_a_declared_parameter",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+      "line": 365,
+      "end_line": 391,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_bounded_reads::should_read_one_integer_partition_given_a_declared_parameter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_keep_every_match_given_a_cast_that_changes_the_partition_value",
+      "name": "should_keep_every_match_given_a_cast_that_changes_the_partition_value",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+      "line": 395,
+      "end_line": 435,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_bounded_reads::should_keep_every_match_given_a_cast_that_changes_the_partition_value"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs::should_keep_every_match_given_a_padded_character_parameter",
+      "name": "should_keep_every_match_given_a_padded_character_parameter",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
+      "line": 439,
+      "end_line": 458,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_bounded_reads::should_keep_every_match_given_a_padded_character_parameter"
         }
       ],
       "attributes": [
@@ -64820,6 +65981,254 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_fetch_only_the_start_of_a_range_for_a_page_in_time_order",
+      "name": "should_fetch_only_the_start_of_a_range_for_a_page_in_time_order",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 77,
+      "end_line": 99,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_fetch_only_the_start_of_a_range_for_a_page_in_time_order"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_split_equal_timestamps_across_pages_as_a_full_sort_does",
+      "name": "should_split_equal_timestamps_across_pages_as_a_full_sort_does",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 102,
+      "end_line": 124,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_split_equal_timestamps_across_pages_as_a_full_sort_does"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_widen_the_read_until_a_page_is_full",
+      "name": "should_widen_the_read_until_a_page_is_full",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 127,
+      "end_line": 153,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_widen_the_read_until_a_page_is_full"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_read_the_whole_range_when_the_page_is_not_in_time_order",
+      "name": "should_read_the_whole_range_when_the_page_is_not_in_time_order",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 156,
+      "end_line": 180,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_read_the_whole_range_when_the_page_is_not_in_time_order"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_bound_the_rows_fetched_for_a_page_that_never_fills",
+      "name": "should_bound_the_rows_fetched_for_a_page_that_never_fills",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 184,
+      "end_line": 203,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_bound_the_rows_fetched_for_a_page_that_never_fills"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_fetch_a_large_group_of_equal_timestamps_once",
+      "name": "should_fetch_a_large_group_of_equal_timestamps_once",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 207,
+      "end_line": 229,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_fetch_a_large_group_of_equal_timestamps_once"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_open_one_scan_for_a_page_of_one_partition",
+      "name": "should_open_one_scan_for_a_page_of_one_partition",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 234,
+      "end_line": 247,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_open_one_scan_for_a_page_of_one_partition"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_page_reads.rs::should_find_the_rows_of_every_bucket_in_a_short_range",
+      "name": "should_find_the_rows_of_every_bucket_in_a_short_range",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "line": 251,
+      "end_line": 309,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "time_series_page_reads::should_find_the_rows_of_every_bucket_in_a_short_range"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "indexes",
+        "directory": "tests/types/indexes",
+        "file": "tests/types/indexes/time_series_page_reads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -103756,6 +105165,37 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pagila/mod.rs::should_answer_the_pagila_queries_like_postgresql",
+      "name": "should_answer_the_pagila_queries_like_postgresql",
+      "current_file": "tests/pagila/mod.rs",
+      "line": 83,
+      "end_line": 94,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "pagila::should_answer_the_pagila_queries_like_postgresql"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -271690,7 +273130,7 @@
       "name": "should_reject_expanding_projection_before_building_output",
       "current_file": "tests/query_scan_controls/resources/query_resource_controls.rs",
       "line": 609,
-      "end_line": 652,
+      "end_line": 654,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271720,8 +273160,8 @@
       "id": "tests/query_scan_controls/resources/query_resource_controls.rs::should_cancel_wildcard_scan_at_the_same_controlled_storage_boundary",
       "name": "should_cancel_wildcard_scan_at_the_same_controlled_storage_boundary",
       "current_file": "tests/query_scan_controls/resources/query_resource_controls.rs",
-      "line": 655,
-      "end_line": 687,
+      "line": 657,
+      "end_line": 689,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271751,8 +273191,8 @@
       "id": "tests/query_scan_controls/resources/query_resource_controls.rs::should_stream_filtered_aggregate_with_a_constant_scalar_function",
       "name": "should_stream_filtered_aggregate_with_a_constant_scalar_function",
       "current_file": "tests/query_scan_controls/resources/query_resource_controls.rs",
-      "line": 690,
-      "end_line": 736,
+      "line": 692,
+      "end_line": 738,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271782,8 +273222,8 @@
       "id": "tests/query_scan_controls/resources/query_resource_controls.rs::should_stream_common_aggregates_across_storage_modes",
       "name": "should_stream_common_aggregates_across_storage_modes",
       "current_file": "tests/query_scan_controls/resources/query_resource_controls.rs",
-      "line": 739,
-      "end_line": 835,
+      "line": 741,
+      "end_line": 837,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -276556,8 +277996,8 @@
       "id": "tests/rest/metrics/semantics.rs::should_report_populated_capacity_through_the_authenticated_capacity_route",
       "name": "should_report_populated_capacity_through_the_authenticated_capacity_route",
       "current_file": "tests/rest/metrics/semantics.rs",
-      "line": 139,
-      "end_line": 199,
+      "line": 140,
+      "end_line": 203,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -310966,8 +312406,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_preserve_materialized_identity_when_renamed_view_is_refreshed",
       "name": "should_preserve_materialized_identity_when_renamed_view_is_refreshed",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 15,
-      "end_line": 61,
+      "line": 16,
+      "end_line": 62,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -310997,8 +312437,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_preserve_catalog_oid_when_renaming_legacy_metadata_without_projection_id",
       "name": "should_preserve_catalog_oid_when_renaming_legacy_metadata_without_projection_id",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 64,
-      "end_line": 104,
+      "line": 65,
+      "end_line": 105,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311028,8 +312468,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_preserve_unpopulated_identity_when_quoted_materialized_view_is_renamed",
       "name": "should_preserve_unpopulated_identity_when_quoted_materialized_view_is_renamed",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 107,
-      "end_line": 136,
+      "line": 108,
+      "end_line": 137,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311059,8 +312499,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_publish_materialized_rename_only_at_transaction_commit",
       "name": "should_publish_materialized_rename_only_at_transaction_commit",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 139,
-      "end_line": 175,
+      "line": 140,
+      "end_line": 176,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311090,8 +312530,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_preserve_materialized_names_when_rename_validation_fails",
       "name": "should_preserve_materialized_names_when_rename_validation_fails",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 178,
-      "end_line": 204,
+      "line": 179,
+      "end_line": 205,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311121,8 +312561,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_reject_unsupported_dependent_definitions_before_materialized_rename",
       "name": "should_reject_unsupported_dependent_definitions_before_materialized_rename",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 207,
-      "end_line": 225,
+      "line": 208,
+      "end_line": 226,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311152,8 +312592,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_recover_committed_materialized_rename_after_local_restart",
       "name": "should_recover_committed_materialized_rename_after_local_restart",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 228,
-      "end_line": 303,
+      "line": 229,
+      "end_line": 304,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311183,8 +312623,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_preserve_original_materialized_view_when_metadata_commit_fails",
       "name": "should_preserve_original_materialized_view_when_metadata_commit_fails",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 306,
-      "end_line": 331,
+      "line": 307,
+      "end_line": 332,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311214,8 +312654,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_restore_original_materialized_name_when_transaction_is_rolled_back",
       "name": "should_restore_original_materialized_name_when_transaction_is_rolled_back",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 334,
-      "end_line": 349,
+      "line": 335,
+      "end_line": 350,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311245,8 +312685,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_preserve_index_ownership_when_renaming_a_versioned_materialized_view",
       "name": "should_preserve_index_ownership_when_renaming_a_versioned_materialized_view",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 352,
-      "end_line": 408,
+      "line": 353,
+      "end_line": 409,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311276,8 +312716,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_resolve_only_the_active_materialized_index_after_concurrent_refresh",
       "name": "should_resolve_only_the_active_materialized_index_after_concurrent_refresh",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 411,
-      "end_line": 432,
+      "line": 412,
+      "end_line": 433,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311307,8 +312747,8 @@
       "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_refresh_original_sources_after_repeated_quoted_materialized_renames",
       "name": "should_refresh_original_sources_after_repeated_quoted_materialized_renames",
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
-      "line": 435,
-      "end_line": 457,
+      "line": 436,
+      "end_line": 458,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -311317,6 +312757,37 @@
         {
           "suite": "sql_mutations",
           "name": "materialized_view_rename::should_refresh_original_sources_after_repeated_quoted_materialized_renames"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "ddl",
+        "directory": "tests/sql_mutations/ddl",
+        "file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/ddl/materialized_view_rename.rs::should_rename_a_materialized_view_beside_routines_with_parameters",
+      "name": "should_rename_a_materialized_view_beside_routines_with_parameters",
+      "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
+      "line": 462,
+      "end_line": 484,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "materialized_view_rename::should_rename_a_materialized_view_beside_routines_with_parameters"
         }
       ],
       "attributes": [
@@ -330431,11 +331902,42 @@
       }
     },
     {
+      "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_check_a_deferred_foreign_key_of_the_same_transaction_at_commit",
+      "name": "should_check_a_deferred_foreign_key_of_the_same_transaction_at_commit",
+      "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
+      "line": 38,
+      "end_line": 90,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "issues_foreign_key_forms::should_check_a_deferred_foreign_key_of_the_same_transaction_at_commit"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "issues",
+        "directory": "tests/sql_mutations/issues",
+        "file": "tests/sql_mutations/issues/foreign_key_forms.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_check_a_deferred_foreign_key_at_once_after_set_constraints",
       "name": "should_check_a_deferred_foreign_key_at_once_after_set_constraints",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 38,
-      "end_line": 65,
+      "line": 94,
+      "end_line": 121,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330465,8 +331967,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_run_the_actions_of_a_deferred_foreign_key_at_once",
       "name": "should_run_the_actions_of_a_deferred_foreign_key_at_once",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 69,
-      "end_line": 89,
+      "line": 125,
+      "end_line": 145,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330496,8 +331998,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_add_a_foreign_key_as_not_valid_as_well_as_validate_it_later",
       "name": "should_add_a_foreign_key_as_not_valid_as_well_as_validate_it_later",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 93,
-      "end_line": 117,
+      "line": 149,
+      "end_line": 173,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330527,8 +332029,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_accept_validate_of_a_foreign_key_that_is_already_checked",
       "name": "should_accept_validate_of_a_foreign_key_that_is_already_checked",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 121,
-      "end_line": 138,
+      "line": 177,
+      "end_line": 194,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330558,8 +332060,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_enforce_a_foreign_key_over_two_columns_with_its_actions",
       "name": "should_enforce_a_foreign_key_over_two_columns_with_its_actions",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 142,
-      "end_line": 164,
+      "line": 198,
+      "end_line": 220,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330589,8 +332091,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_add_a_foreign_key_over_two_columns_to_a_table_with_rows",
       "name": "should_add_a_foreign_key_over_two_columns_to_a_table_with_rows",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 168,
-      "end_line": 190,
+      "line": 224,
+      "end_line": 246,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330620,8 +332122,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_protect_parents_for_every_pair_of_key_types_a_foreign_key_accepts",
       "name": "should_protect_parents_for_every_pair_of_key_types_a_foreign_key_accepts",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 275,
-      "end_line": 302,
+      "line": 331,
+      "end_line": 358,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330651,8 +332153,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_match_a_time_stamp_to_a_date_key_only_at_midnight",
       "name": "should_match_a_time_stamp_to_a_date_key_only_at_midnight",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 306,
-      "end_line": 331,
+      "line": 362,
+      "end_line": 387,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330682,8 +332184,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_match_a_key_over_reordered_columns_of_other_types",
       "name": "should_match_a_key_over_reordered_columns_of_other_types",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 335,
-      "end_line": 357,
+      "line": 391,
+      "end_line": 413,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330713,8 +332215,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_keep_a_key_over_two_columns_through_changes_of_both_tables",
       "name": "should_keep_a_key_over_two_columns_through_changes_of_both_tables",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 361,
-      "end_line": 389,
+      "line": 417,
+      "end_line": 445,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330744,8 +332246,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_set_every_column_of_a_key_with_set_null_as_well_as_set_default",
       "name": "should_set_every_column_of_a_key_with_set_null_as_well_as_set_default",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 393,
-      "end_line": 412,
+      "line": 449,
+      "end_line": 468,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330775,8 +332277,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_refuse_a_key_over_columns_that_are_no_key_of_the_other_table",
       "name": "should_refuse_a_key_over_columns_that_are_no_key_of_the_other_table",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 416,
-      "end_line": 438,
+      "line": 472,
+      "end_line": 494,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330806,8 +332308,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_defer_the_refusal_of_a_removed_parent",
       "name": "should_defer_the_refusal_of_a_removed_parent",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 442,
-      "end_line": 474,
+      "line": 498,
+      "end_line": 530,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330837,8 +332339,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_restore_the_constraint_timing_with_a_savepoint",
       "name": "should_restore_the_constraint_timing_with_a_savepoint",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 478,
-      "end_line": 505,
+      "line": 534,
+      "end_line": 561,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -330868,8 +332370,8 @@
       "id": "tests/sql_mutations/issues/foreign_key_forms.rs::should_change_other_columns_of_a_row_that_a_not_valid_key_skipped",
       "name": "should_change_other_columns_of_a_row_that_a_not_valid_key_skipped",
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
-      "line": 509,
-      "end_line": 534,
+      "line": 565,
+      "end_line": 590,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -341779,6 +343281,99 @@
       }
     },
     {
+      "id": "tests/sql_mutations/transactions/definitions_beside_writes.rs::should_commit_new_definitions_beside_rows_written_to_another_table",
+      "name": "should_commit_new_definitions_beside_rows_written_to_another_table",
+      "current_file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+      "line": 32,
+      "end_line": 57,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "definitions_beside_writes::should_commit_new_definitions_beside_rows_written_to_another_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/definitions_beside_writes.rs::should_mark_a_new_materialized_view_stale_when_its_source_was_written_since",
+      "name": "should_mark_a_new_materialized_view_stale_when_its_source_was_written_since",
+      "current_file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+      "line": 61,
+      "end_line": 134,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "definitions_beside_writes::should_mark_a_new_materialized_view_stale_when_its_source_was_written_since"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/definitions_beside_writes.rs::should_keep_the_freshness_of_a_renamed_materialized_view",
+      "name": "should_keep_the_freshness_of_a_renamed_materialized_view",
+      "current_file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+      "line": 138,
+      "end_line": 176,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "definitions_beside_writes::should_keep_the_freshness_of_a_renamed_materialized_view"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_mutations/transactions/drop_recreate_staged_rows.rs::should_hide_pre_drop_rows_from_recreated_table_within_transaction",
       "name": "should_hide_pre_drop_rows_from_recreated_table_within_transaction",
       "current_file": "tests/sql_mutations/transactions/drop_recreate_staged_rows.rs",
@@ -343419,6 +345014,254 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_commit_a_refresh_after_another_session_wrote_to_an_unrelated_table",
+      "name": "should_commit_a_refresh_after_another_session_wrote_to_an_unrelated_table",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 54,
+      "end_line": 63,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_commit_a_refresh_after_another_session_wrote_to_an_unrelated_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_commit_a_refresh_after_another_session_wrote_to_its_source",
+      "name": "should_commit_a_refresh_after_another_session_wrote_to_its_source",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 67,
+      "end_line": 76,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_commit_a_refresh_after_another_session_wrote_to_its_source"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_show_the_later_source_row_after_the_next_refresh",
+      "name": "should_show_the_later_source_row_after_the_next_refresh",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 80,
+      "end_line": 95,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_show_the_later_source_row_after_the_next_refresh"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_keep_the_stale_mark_of_a_source_write_that_the_refresh_missed",
+      "name": "should_keep_the_stale_mark_of_a_source_write_that_the_refresh_missed",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 99,
+      "end_line": 115,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_keep_the_stale_mark_of_a_source_write_that_the_refresh_missed"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_commit_a_refresh_beside_several_writes_to_its_source",
+      "name": "should_commit_a_refresh_beside_several_writes_to_its_source",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 119,
+      "end_line": 135,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_commit_a_refresh_beside_several_writes_to_its_source"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_refuse_a_refresh_after_another_session_changed_or_refreshed",
+      "name": "should_refuse_a_refresh_after_another_session_changed_or_refreshed",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 139,
+      "end_line": 161,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_refuse_a_refresh_after_another_session_changed_or_refreshed"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_refuse_a_block_whose_other_statement_missed_a_write",
+      "name": "should_refuse_a_block_whose_other_statement_missed_a_write",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 165,
+      "end_line": 200,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_refuse_a_block_whose_other_statement_missed_a_write"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/refresh_beside_writes.rs::should_commit_a_refresh_of_an_indexed_view_beside_writes",
+      "name": "should_commit_a_refresh_of_an_indexed_view_beside_writes",
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "line": 204,
+      "end_line": 243,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "refresh_beside_writes::should_commit_a_refresh_of_an_indexed_view_beside_writes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -380904,8 +382747,8 @@
       "id": "tests/sql_queries/functions/function_body_scope.rs::should_read_the_table_rather_than_a_with_query_in_a_function_body",
       "name": "should_read_the_table_rather_than_a_with_query_in_a_function_body",
       "current_file": "tests/sql_queries/functions/function_body_scope.rs",
-      "line": 36,
-      "end_line": 103,
+      "line": 37,
+      "end_line": 104,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -380935,8 +382778,8 @@
       "id": "tests/sql_queries/functions/function_body_scope.rs::should_read_the_table_in_a_function_that_a_write_calls",
       "name": "should_read_the_table_in_a_function_that_a_write_calls",
       "current_file": "tests/sql_queries/functions/function_body_scope.rs",
-      "line": 106,
-      "end_line": 134,
+      "line": 107,
+      "end_line": 135,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -380945,6 +382788,99 @@
         {
           "suite": "sql_queries",
           "name": "function_body_scope::should_read_the_table_in_a_function_that_a_write_calls"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "functions",
+        "directory": "tests/sql_queries/functions",
+        "file": "tests/sql_queries/functions/function_body_scope.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/functions/function_body_scope.rs::should_refuse_numbered_arguments_in_function_bodies",
+      "name": "should_refuse_numbered_arguments_in_function_bodies",
+      "current_file": "tests/sql_queries/functions/function_body_scope.rs",
+      "line": 139,
+      "end_line": 171,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "function_body_scope::should_refuse_numbered_arguments_in_function_bodies"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "functions",
+        "directory": "tests/sql_queries/functions",
+        "file": "tests/sql_queries/functions/function_body_scope.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/functions/function_body_scope.rs::should_refuse_a_stored_function_with_numbered_arguments_inside_another",
+      "name": "should_refuse_a_stored_function_with_numbered_arguments_inside_another",
+      "current_file": "tests/sql_queries/functions/function_body_scope.rs",
+      "line": 175,
+      "end_line": 208,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "function_body_scope::should_refuse_a_stored_function_with_numbered_arguments_inside_another"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "functions",
+        "directory": "tests/sql_queries/functions",
+        "file": "tests/sql_queries/functions/function_body_scope.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/functions/function_body_scope.rs::should_call_a_user_function_named_like_a_keyword_by_its_quoted_name",
+      "name": "should_call_a_user_function_named_like_a_keyword_by_its_quoted_name",
+      "current_file": "tests/sql_queries/functions/function_body_scope.rs",
+      "line": 212,
+      "end_line": 239,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "function_body_scope::should_call_a_user_function_named_like_a_keyword_by_its_quoted_name"
         }
       ],
       "attributes": [
@@ -402629,6 +404565,99 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/joins/comma_joins.rs::should_join_comma_separated_tables_within_the_memory_budget",
+      "name": "should_join_comma_separated_tables_within_the_memory_budget",
+      "current_file": "tests/sql_queries/joins/comma_joins.rs",
+      "line": 42,
+      "end_line": 65,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "comma_joins::should_join_comma_separated_tables_within_the_memory_budget"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "joins",
+        "directory": "tests/sql_queries/joins",
+        "file": "tests/sql_queries/joins/comma_joins.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_queries/joins/comma_joins.rs::should_keep_the_meaning_of_comma_separated_tables",
+      "name": "should_keep_the_meaning_of_comma_separated_tables",
+      "current_file": "tests/sql_queries/joins/comma_joins.rs",
+      "line": 69,
+      "end_line": 99,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "comma_joins::should_keep_the_meaning_of_comma_separated_tables"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "joins",
+        "directory": "tests/sql_queries/joins",
+        "file": "tests/sql_queries/joins/comma_joins.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_queries/joins/comma_joins.rs::should_join_decimals_to_floats_as_double_precision",
+      "name": "should_join_decimals_to_floats_as_double_precision",
+      "current_file": "tests/sql_queries/joins/comma_joins.rs",
+      "line": 103,
+      "end_line": 143,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "comma_joins::should_join_decimals_to_floats_as_double_precision"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "joins",
+        "directory": "tests/sql_queries/joins",
+        "file": "tests/sql_queries/joins/comma_joins.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -442095,6 +444124,533 @@
       }
     },
     {
+      "id": "tests/sqllogictest/mod.rs::should_pass_select1",
+      "name": "should_pass_select1",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 23,
+      "end_line": 32,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_select1"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_select2",
+      "name": "should_pass_select2",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 35,
+      "end_line": 44,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_select2"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_first_part_of_select3",
+      "name": "should_pass_the_first_part_of_select3",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 47,
+      "end_line": 56,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_first_part_of_select3"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_second_part_of_select3",
+      "name": "should_pass_the_second_part_of_select3",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 59,
+      "end_line": 68,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_second_part_of_select3"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_first_part_of_select4",
+      "name": "should_pass_the_first_part_of_select4",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 72,
+      "end_line": 81,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_first_part_of_select4"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_second_part_of_select4",
+      "name": "should_pass_the_second_part_of_select4",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 85,
+      "end_line": 94,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_second_part_of_select4"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_third_part_of_select4",
+      "name": "should_pass_the_third_part_of_select4",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 98,
+      "end_line": 107,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_third_part_of_select4"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_fourth_part_of_select4",
+      "name": "should_pass_the_fourth_part_of_select4",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 111,
+      "end_line": 120,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_fourth_part_of_select4"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_first_part_of_select5",
+      "name": "should_pass_the_first_part_of_select5",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 126,
+      "end_line": 135,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_first_part_of_select5"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_the_second_part_of_select5",
+      "name": "should_pass_the_second_part_of_select5",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 139,
+      "end_line": 148,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_the_second_part_of_select5"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_evidence_of_in",
+      "name": "should_pass_evidence_of_in",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 151,
+      "end_line": 160,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_evidence_of_in"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_refuse_only_an_empty_list_in_evidence_of_in",
+      "name": "should_refuse_only_an_empty_list_in_evidence_of_in",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 164,
+      "end_line": 173,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_refuse_only_an_empty_list_in_evidence_of_in"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_refuse_only_a_repeated_target_in_evidence_of_update",
+      "name": "should_refuse_only_a_repeated_target_in_evidence_of_update",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 178,
+      "end_line": 187,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_refuse_only_a_repeated_target_in_evidence_of_update"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_evidence_of_createview",
+      "name": "should_pass_evidence_of_createview",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 190,
+      "end_line": 199,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_evidence_of_createview"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_evidence_of_dropindex",
+      "name": "should_pass_evidence_of_dropindex",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 202,
+      "end_line": 211,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_evidence_of_dropindex"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_evidence_of_droptable",
+      "name": "should_pass_evidence_of_droptable",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 214,
+      "end_line": 223,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_evidence_of_droptable"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sqllogictest/mod.rs::should_pass_evidence_of_dropview",
+      "name": "should_pass_evidence_of_dropview",
+      "current_file": "tests/sqllogictest/mod.rs",
+      "line": 226,
+      "end_line": 235,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sqllogictest::should_pass_evidence_of_dropview"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/storage_indexes/column_store/alter.rs::should_add_column_with_constant_default_on_both_table_kinds",
       "name": "should_add_column_with_constant_default_on_both_table_kinds",
       "current_file": "tests/storage_indexes/column_store/alter.rs",
@@ -451767,6 +454323,37 @@
       }
     },
     {
+      "id": "tests/storage_indexes/issues/event_replay.rs::should_refuse_a_null_of_a_not_null_column_before_the_startup",
+      "name": "should_refuse_a_null_of_a_not_null_column_before_the_startup",
+      "current_file": "tests/storage_indexes/issues/event_replay.rs",
+      "line": 312,
+      "end_line": 360,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_event_replay::should_refuse_a_null_of_a_not_null_column_before_the_startup"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/event_replay.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/issues/index_builds.rs::should_stop_a_canceled_index_build_at_the_next_batch_of_rows",
       "name": "should_stop_a_canceled_index_build_at_the_next_batch_of_rows",
       "current_file": "tests/storage_indexes/issues/index_builds.rs",
@@ -452390,8 +454977,8 @@
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_recompute_one_hourly_bucket_after_a_one_row_insert",
       "name": "should_recompute_one_hourly_bucket_after_a_one_row_insert",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 104,
-      "end_line": 106,
+      "line": 105,
+      "end_line": 107,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -452421,8 +455008,8 @@
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_recompute_one_bucket_of_two_keys_after_a_one_row_insert",
       "name": "should_recompute_one_bucket_of_two_keys_after_a_one_row_insert",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 110,
-      "end_line": 112,
+      "line": 111,
+      "end_line": 113,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -452452,8 +455039,8 @@
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups",
       "name": "should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 116,
-      "end_line": 141,
+      "line": 117,
+      "end_line": 142,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -452483,8 +455070,8 @@
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_read_the_same_hourly_bucket_when_unrelated_buckets_exist",
       "name": "should_read_the_same_hourly_bucket_when_unrelated_buckets_exist",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 145,
-      "end_line": 170,
+      "line": 146,
+      "end_line": 171,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -452511,11 +455098,135 @@
       }
     },
     {
+      "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_read_a_bucket_again_only_when_its_changes_do_not_decide_the_group",
+      "name": "should_read_a_bucket_again_only_when_its_changes_do_not_decide_the_group",
+      "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
+      "line": 224,
+      "end_line": 310,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_maintenance_batches::should_read_a_bucket_again_only_when_its_changes_do_not_decide_the_group"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/maintenance_batches.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_refresh_only_the_changed_group_after_a_retention_sized_delete",
+      "name": "should_refresh_only_the_changed_group_after_a_retention_sized_delete",
+      "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
+      "line": 314,
+      "end_line": 346,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_maintenance_batches::should_refresh_only_the_changed_group_after_a_retention_sized_delete"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/maintenance_batches.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_match_the_source_when_one_batch_changes_a_document_twice",
+      "name": "should_match_the_source_when_one_batch_changes_a_document_twice",
+      "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
+      "line": 351,
+      "end_line": 381,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_maintenance_batches::should_match_the_source_when_one_batch_changes_a_document_twice"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/maintenance_batches.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_match_the_source_when_the_stored_group_is_missing",
+      "name": "should_match_the_source_when_the_stored_group_is_missing",
+      "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
+      "line": 386,
+      "end_line": 416,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_maintenance_batches::should_match_the_source_when_the_stored_group_is_missing"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/maintenance_batches.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_delete_expired_rows_in_batches_when_retention_is_enforced_by_command",
       "name": "should_delete_expired_rows_in_batches_when_retention_is_enforced_by_command",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 174,
-      "end_line": 214,
+      "line": 420,
+      "end_line": 460,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454464,6 +457175,68 @@
       }
     },
     {
+      "id": "tests/storage_indexes/issues/rollups.rs::should_total_the_named_column_when_names_differ_only_by_case",
+      "name": "should_total_the_named_column_when_names_differ_only_by_case",
+      "current_file": "tests/storage_indexes/issues/rollups.rs",
+      "line": 301,
+      "end_line": 336,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_rollups::should_total_the_named_column_when_names_differ_only_by_case"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/rollups.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/rollups.rs::should_type_a_rollup_sum_as_its_table_does_after_a_type_change",
+      "name": "should_type_a_rollup_sum_as_its_table_does_after_a_type_change",
+      "current_file": "tests/storage_indexes/issues/rollups.rs",
+      "line": 341,
+      "end_line": 375,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_rollups::should_type_a_rollup_sum_as_its_table_does_after_a_type_change"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/rollups.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_commit_a_single_row_write_at_most_twice",
       "name": "should_commit_a_single_row_write_at_most_twice",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
@@ -454916,6 +457689,130 @@
         {
           "suite": "storage_indexes",
           "name": "issues_time_series::should_find_a_partition_by_any_spelling_of_its_value"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/time_series.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/time_series.rs::should_read_every_spelling_of_a_partition_value",
+      "name": "should_read_every_spelling_of_a_partition_value",
+      "current_file": "tests/storage_indexes/issues/time_series.rs",
+      "line": 239,
+      "end_line": 263,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_time_series::should_read_every_spelling_of_a_partition_value"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/time_series.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/time_series.rs::should_read_the_partition_of_a_parameter_declared_with_another_type",
+      "name": "should_read_the_partition_of_a_parameter_declared_with_another_type",
+      "current_file": "tests/storage_indexes/issues/time_series.rs",
+      "line": 267,
+      "end_line": 320,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_time_series::should_read_the_partition_of_a_parameter_declared_with_another_type"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/time_series.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/time_series.rs::should_report_invalid_text_of_a_parameter_when_no_row_is_in_range",
+      "name": "should_report_invalid_text_of_a_parameter_when_no_row_is_in_range",
+      "current_file": "tests/storage_indexes/issues/time_series.rs",
+      "line": 324,
+      "end_line": 363,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_time_series::should_report_invalid_text_of_a_parameter_when_no_row_is_in_range"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/time_series.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/time_series.rs::should_report_invalid_text_of_a_name_parameter_on_a_partition_column",
+      "name": "should_report_invalid_text_of_a_name_parameter_on_a_partition_column",
+      "current_file": "tests/storage_indexes/issues/time_series.rs",
+      "line": 368,
+      "end_line": 391,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_time_series::should_report_invalid_text_of_a_name_parameter_on_a_partition_column"
         }
       ],
       "attributes": [
@@ -459466,8 +462363,8 @@
       "id": "tests/storage_indexes/storage/midge_release_051.rs::should_reject_older_formats_given_a_preserved_marker_when_cassie_opens",
       "name": "should_reject_older_formats_given_a_preserved_marker_when_cassie_opens",
       "current_file": "tests/storage_indexes/storage/midge_release_051.rs",
-      "line": 36,
-      "end_line": 57,
+      "line": 37,
+      "end_line": 67,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -459497,8 +462394,8 @@
       "id": "tests/storage_indexes/storage/midge_release_051.rs::should_recover_sql_state_given_a_fresh_store_when_cassie_restarts",
       "name": "should_recover_sql_state_given_a_fresh_store_when_cassie_restarts",
       "current_file": "tests/storage_indexes/storage/midge_release_051.rs",
-      "line": 60,
-      "end_line": 125,
+      "line": 70,
+      "end_line": 135,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -459528,8 +462425,8 @@
       "id": "tests/storage_indexes/storage/midge_release_051.rs::should_persist_post_recovery_writes_given_a_fresh_store_when_cassie_restarts_again",
       "name": "should_persist_post_recovery_writes_given_a_fresh_store_when_cassie_restarts_again",
       "current_file": "tests/storage_indexes/storage/midge_release_051.rs",
-      "line": 128,
-      "end_line": 183,
+      "line": 138,
+      "end_line": 193,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -460613,6 +463510,37 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/tpch/mod.rs::should_answer_the_tpch_queries_like_postgresql",
+      "name": "should_answer_the_tpch_queries_like_postgresql",
+      "current_file": "tests/tpch/mod.rs",
+      "line": 52,
+      "end_line": 66,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "tpch::should_answer_the_tpch_queries_like_postgresql"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/mod.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -462024,6 +464952,37 @@
         {
           "suite": "types",
           "name": "issues_character::should_drop_the_padding_when_create_table_as_stores_text"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "issues",
+        "directory": "tests/types/issues",
+        "file": "tests/types/issues/character.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/types/issues/character.rs::should_store_text_of_any_length_in_a_bpchar_column",
+      "name": "should_store_text_of_any_length_in_a_bpchar_column",
+      "current_file": "tests/types/issues/character.rs",
+      "line": 262,
+      "end_line": 292,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "issues_character::should_store_text_of_any_length_in_a_bpchar_column"
         }
       ],
       "attributes": [
@@ -478250,9 +481209,9 @@
       "current_file": "tests/analytics/projections/projection_hash_recovery.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 84,
-      "sha256": "7cdf8f4a798bbbc34e044a4bb62d628d14e5afecb84a1057bc818c2cafd2aee2",
-      "test_declarations": 1,
+      "lines": 155,
+      "sha256": "d7197d67d7b24ed15205dc8ec02b83b94224333dcb3174fcb6b4972071df193f",
+      "test_declarations": 2,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -478637,6 +481596,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/request_memory_atomic_work.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 170,
+      "sha256": "f57fd50dfb230a49c2ca6c759e34b071f492844adf454c0599f3d28ad6579966",
+      "test_declarations": 1,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/resources/request_memory_atomic_work.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
       "role": "test_module",
       "action": "keep",
@@ -478700,9 +481674,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 349,
-      "sha256": "430c64db1ff2258fe713c5578c1eb1f90ed983f25afa4c204b1aead176c45b96",
-      "test_declarations": 7,
+      "lines": 407,
+      "sha256": "8edae5970ff4ffd555c92af17543ce1cfdb876365f20bc17ce06f0174e32882a",
+      "test_declarations": 9,
       "registered_suites": [
         "bench_diagnostics"
       ],
@@ -478806,7 +481780,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 39,
-      "sha256": "2093b04d517819cdff524f738ef1d35f5b44b3e33dd3d3ea068bd46a5d2d5981",
+      "sha256": "badc156b5ca88b403e55286ac47b4874a6c417eb6374280d2fd30400a868eb56",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"
@@ -478820,9 +481794,9 @@
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
       "role": "test_module",
       "action": "split_by_contract",
-      "lines": 150,
-      "sha256": "a8cf215befc51663d5486d759b3a864dfce06ea997766f0a3b3722996405034c",
-      "test_declarations": 7,
+      "lines": 358,
+      "sha256": "63c101395c57d21cd97a1bbe99da26b5a81b97ed781117b6fa97367cb45393d5",
+      "test_declarations": 14,
       "registered_suites": [
         "bench_diagnostics"
       ],
@@ -478837,8 +481811,8 @@
       "current_file": "tests/bench_diagnostics.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 33,
-      "sha256": "0bc42cb411112477306155a7ed0aac7b699b940e7c781ac8ace5c78bfe1e04f4",
+      "lines": 41,
+      "sha256": "6becb8fc9353f91478067a44b840761976024e57a202bd18ca639bb4be3d5d9b",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"
@@ -478988,7 +481962,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 216,
-      "sha256": "7aedfa014e63909a15d161ddb40ecb641a711af08ff677d40293a317978dcbd7",
+      "sha256": "56abfaca7b7374d819667cd4cf5696316b9fef1993a3d664aa475854e44324e9",
       "test_declarations": 1,
       "registered_suites": [
         "catalog_security"
@@ -480184,6 +483158,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/catalog_security/issues/postgresql19_catalogs.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 153,
+      "sha256": "31a3a5bc8363daa3cb7f6a27c29ef256bb3d9bcf3a65ee07441f07950c02c6f5",
+      "test_declarations": 3,
+      "registered_suites": [
+        "catalog_security"
+      ],
+      "destinations": [
+        "tests/catalog_security/catalogs/postgresql19_catalogs.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/catalog_security/issues/psql_commands.rs",
       "role": "test_module",
       "action": "keep",
@@ -480225,6 +483214,36 @@
       ],
       "destinations": [
         "tests/catalog_security/namespaces/database_scope.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 432,
+      "sha256": "5bc0e6ddb71156d99a35949697a4b4ba1af207aa2b74ad4ec4d31161d63dbdaa",
+      "test_declarations": 10,
+      "registered_suites": [
+        "catalog_security"
+      ],
+      "destinations": [
+        "tests/catalog_security/catalogs/empty_search_path.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/catalog_security/namespaces/renamed_schema_objects.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 228,
+      "sha256": "8d9830f96d7af4ea29de41fff468406b8fc22f91d1722acb754442e1769306b3",
+      "test_declarations": 6,
+      "registered_suites": [
+        "catalog_security"
+      ],
+      "destinations": [
+        "tests/catalog_security/catalogs/ddl/renamed_schema_objects.rs"
       ],
       "line_limit": 1000
     },
@@ -480274,6 +483293,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/catalog_security/namespaces/stored_type_names.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 83,
+      "sha256": "ab93fc015d5810412a623cd0d970ac926073d85ca952b53e1e5f132386f3f0f3",
+      "test_declarations": 3,
+      "registered_suites": [
+        "catalog_security"
+      ],
+      "destinations": [
+        "tests/catalog_security/catalogs/stored_type_names.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/catalog_security/namespaces/udf_database_scope.rs",
       "role": "test_module",
       "action": "keep",
@@ -480292,8 +483326,8 @@
       "current_file": "tests/catalog_security/security/auth.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 550,
-      "sha256": "3c9416b79b5405fb1cc1fe19b0a274c24d8b3cf3ef559ca0c23793e5d12d0268",
+      "lines": 558,
+      "sha256": "9b713b18a6a3252b38a7845a69c0883c160fe84bb820d422f9471c7375ed909a",
       "test_declarations": 10,
       "registered_suites": [
         "catalog_security"
@@ -480577,8 +483611,8 @@
       "current_file": "tests/catalog_security.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 238,
-      "sha256": "8b798984de6f54575b8a408542f1b79d15ca2e9a7ed6150154d1038bcae26d5a",
+      "lines": 246,
+      "sha256": "f6d232f1a387f9622f38c7a410ec1ba5f480c04cbfca42997252653ecf434f0a",
       "test_declarations": 0,
       "registered_suites": [
         "catalog_security"
@@ -483587,6 +486621,253 @@
       "line_limit": null
     },
     {
+      "current_file": "tests/corpus/pagila/LICENSE.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 19,
+      "sha256": "dcc10ac50b94172e627f7a5ec9c08f9e4568e6dd51a952f96ec09506f70163fb",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/LICENSE.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/README.md",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 13,
+      "sha256": "a193b555a1f4550237a57e084107aa72df21b9582419ed630b5fda5f3fccc391",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/README.md"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/actor.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 28,
+      "sha256": "d63ff3cb91608dd0cb875a2a7176271f368cb617c5450bcf62f227b538dcdf91",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/actor.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/address.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 278,
+      "sha256": "9d9a7ca54aa677880b9652e8da9fe86d7a0ac43b550700bd657301de57eb9ba0",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/address.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/answers.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1070,
+      "sha256": "7b0e66e87e5b2984e819c5959214025da09c994089420e906eca5372e753488d",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/answers.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/category.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 4,
+      "sha256": "dde70fe915f30d690b8abb8b7f8a54bfa1cb812913d93d81fc76d1f49cd3310d",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/category.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/city.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 103,
+      "sha256": "3c656f505685bd986c826259a705b94ac85b45f9e899deb251e8d3ef4aba0814",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/city.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/country.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 29,
+      "sha256": "fec56f6390cab25f2d85b0f571d557e805791856c087e412ed2826d2e241bb53",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/country.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/customer.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 327,
+      "sha256": "995e5503962876650300fa310606fad097456cda195bf6f2626de4f101d55d51",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/customer.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/film.sql.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 332,
+      "sha256": "b2d34a3c8971e6261cce54bcefa699be916ac333f0e63f7c14d052c91d410b7b",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/film.sql.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/film_actor.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 549,
+      "sha256": "e3a251abc344cf8ec992af550276d561ef745db8fa3712ea71e40e501e82db6e",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/film_actor.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/film_category.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 240,
+      "sha256": "2addfbccf15cdf6b1f1018017772550614ecc4b2cb08d8418656bc08984afebd",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/film_category.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/inventory.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 463,
+      "sha256": "39c0969ac1d805d3419b2239b47140b4a42bb20b93f97cdc9598e7878cbee4e6",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/inventory.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/language.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 3,
+      "sha256": "e19a2f11263d6728689a0d024e4151b802f573b2819bd57133dc73fd96caebec",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/language.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/payment.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1979,
+      "sha256": "5b51e5d140e613a357715d53da544cfa72b2f0f4ad807b9051acc6a26181fd0a",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/payment.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/rental.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 2167,
+      "sha256": "168f7a1bd5b1745b7710c68334bc54deb07a9ac78159cf3360e2965e4aee8433",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/rental.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/schema.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 298,
+      "sha256": "2c41a44a3d1a4f9b059cc72ae41cd0634648b9ee8592a444d7300039634b1870",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/schema.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/staff.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 514,
+      "sha256": "de52047553c4fcd48eb18350a85e806c2e8d130fc9b002a6ff0abd54f106d525",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/staff.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/pagila/store.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 54,
+      "sha256": "142b67b40b6d3e551e743cd449d5e3c2500b89747dfb5f637693873b07e98651",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/pagila/store.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
       "current_file": "tests/corpus/postgresql18/UPSTREAM-LICENSE",
       "role": "oracle_data",
       "action": "keep",
@@ -483847,12 +487128,883 @@
       "line_limit": null
     },
     {
+      "current_file": "tests/corpus/sqllogictest/README.md",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 11,
+      "sha256": "886089b28bc67aa7afb8b12dce0c2349dd9f262d53599d354b83456ff241d1ef",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/README.md"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/in1.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1155,
+      "sha256": "83d8958a4f86de196a0756e548f24c71db6edf2679d70393d546d542c84fc2fd",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/in1.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/in2.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 313,
+      "sha256": "2002fcdee665882916dea3de6172ba0ae9b5aae704d661d8f7daa810e1222383",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/in2.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/slt_lang_createview.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 128,
+      "sha256": "313eda94759b5798e0498b35658900fd1811b347ad3081a378e0a21e78b48113",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/slt_lang_createview.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/slt_lang_dropindex.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 34,
+      "sha256": "d8c7b2c4b3bc44ae2121bc05506959aac189a5dc45c67b987eb0cceb742a50f7",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/slt_lang_dropindex.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/slt_lang_droptable.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 55,
+      "sha256": "4f4ecbc72c6a6d82b5cf54b2905431256ca8a901ff861c82d8d8b6a58ffef04b",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/slt_lang_droptable.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/slt_lang_dropview.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 59,
+      "sha256": "b57fde4c9d87bda2aa71c52c0fc45c0484e6fea68aae112dafc213feaecdf087",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/slt_lang_dropview.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/evidence/slt_lang_update.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 197,
+      "sha256": "75c0dd5cc3ea56d33f584b7a8fdaa1fc362bb004deca9b0a519422decf5e2de2",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/evidence/slt_lang_update.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/select1.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 12188,
+      "sha256": "e93b83d64d06f78aee0e690455b6c604e86ad9a339f77d927a782cefb6b0e1d5",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/select1.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/select2.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 11218,
+      "sha256": "a8ecc3d206c4d4b2cd6a154c18999e558ec97168cd7e327a4369e23aaf31be64",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/select2.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/select3.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 40769,
+      "sha256": "d5c321683bfe903c9be95ebe80a8d23da4d8f4a39193b2087dbc34cb4e137623",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/select3.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/select4.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 48300,
+      "sha256": "155ff6bb9bbf7c2dcf1e5659bb1688dec5dab58126f8dc66d23dcae6df43f59e",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/select4.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/sqllogictest/select5.test",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 31948,
+      "sha256": "049a5d0bf90999c56db2d5880ef28febdc88906526f87069cc96af9f84c99869",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/sqllogictest/select5.test"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/README.md",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 9,
+      "sha256": "fb42239cf115048c468ebda5dba93601479798834cdd8df105bb1db05153c77e",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/README.md"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/customer.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 707,
+      "sha256": "c6b216dfa6ec4aa3ce29e148f42d57f3a8d2c79ee62c7535725dfdb6b4cc5de8",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/customer.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/lineitem.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 12514,
+      "sha256": "b457f790e6a24c5d979a4deea177b4215b930d3ba2c43e4cb1be7420d7e03035",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/lineitem.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/nation.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 11,
+      "sha256": "1749e02a65230717751de9b6a0c23201be7aa47ec6c77f77c37abeb3f14224f5",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/nation.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/orders.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 3009,
+      "sha256": "81c92ec7ddca4f62f4d47ba5407667c948f5e19fcf4ca87a044678ab78314b30",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/orders.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/part.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 413,
+      "sha256": "662121704b19afb062604cb8e30052618d1bea77fcbfd472df6272566fc6f7ab",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/part.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/partsupp.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1831,
+      "sha256": "35d3a92cc03accc9f15291f85eee6ad95698a4102b5cb37fc90dc939c5ab9b78",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/partsupp.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q01.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 21,
+      "sha256": "8aefe77a1c97459bc69acbbcdaf3b8637d8ea22dfc3ac7be732d4446da83b69b",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q01.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q01.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 4,
+      "sha256": "4ac296f8e6e38d2d5e1e9a93dfd48f6940921662f373bc83d96308863e4a1303",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q01.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q02.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 43,
+      "sha256": "a2219893f952dd2a2586ab297d909ec2d440faabb5e692f24880158aa6877344",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q02.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q02.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 4,
+      "sha256": "0b557934b46c22ff4c36e3af43e1b8bc67a4b45c33b060b4776a26a0b0e2fe31",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q02.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q03.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 23,
+      "sha256": "1f120d790d4914652cbf3fbc0fa28ed6573e4adee61ae7164a8c3d99b7c6b7fe",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q03.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q03.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 10,
+      "sha256": "78cf96d18ee771867c0b91937edc393dbc5f1e72867847a0ac2f510bb459a4f7",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q03.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q04.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 20,
+      "sha256": "2a2be89752fc917bc71e1a59168ead9d00d40c40ea0bbe646206e414b372f888",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q04.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q04.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 5,
+      "sha256": "55799e59dcbbfa82620ccae31c8a0de9be94f25016b2aea8e9a9c6b7b2017222",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q04.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q05.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 24,
+      "sha256": "495def7debb02ab1def31da07fbc88b4796813b754832ce15d54a35dcb104577",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q05.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q05.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 5,
+      "sha256": "62091b2de3cc8e47768c88fdc47276d63bcae9c9d81c48c1d36e244e765c6b51",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q05.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q06.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 10,
+      "sha256": "3638535fb92a6026b3359a2ad9e6ed7da9ad9080152513e6fd3818d1a853c29f",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q06.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q06.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "abded82b8723bb59e8641dfd58f10f65e22194be3734b004874701019ef95cef",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q06.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q07.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 38,
+      "sha256": "5e8077121a42ca8ebf5ff54e5842a614e839da945b0331e3b63d9ccad2361201",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q07.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q07.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 4,
+      "sha256": "d999ffe24a3dcbcc7ba862556f2a5580406fb51714cab481f52f539e60b9697e",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q07.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q08.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 38,
+      "sha256": "948338f54b97a2c49aea15f8c4d609ecf244d00ad7754edcea60b4748504a1ce",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q08.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q08.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 2,
+      "sha256": "9c9d32524fa0ae8891a41a76cd1eacd841f8a92f9131f81c3392714840e13a73",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q08.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q09.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 30,
+      "sha256": "af90ccbe30ece396209e6627c10c0086ed54208100357922ee404de8bb867e56",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q09.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q09.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 173,
+      "sha256": "5db7e5951eb7c715e992bd233d170aefd56872092f13ef4d45ad139c014d5590",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q09.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q10.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 32,
+      "sha256": "0b48b00cffa3776b32e67e9041191dea25095e2a952ee5251990b9c8585031ed",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q10.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q10.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 20,
+      "sha256": "8729cc08857f883b586aeb520304b7d4238f05b4e7ef5d1d16d89a0db30250f1",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q10.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q11.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 27,
+      "sha256": "f313c766fac507c1204fb6f2bacd35719a61a11c0f69601302555150dddeda78",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q11.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q11.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 359,
+      "sha256": "da4f7ebce81ab3375e9d5eb7f7ad7af21ff35a8f06bba046c3e00fa713a5abf8",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q11.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q12.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 30,
+      "sha256": "3814c9f4b7a476ee894c477d43cedb299603b1ed0f5315790d52839c8da355bf",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q12.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q12.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 2,
+      "sha256": "36450d47a93904dc28f97c96bc23f7c6b454dcfadcf410d65f5ce1224340c6e3",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q12.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q13.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 19,
+      "sha256": "4a4a0b2c5646b2cad8f220a8f4b73ccb9f0acd45542353d63c18a69227bc20a3",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q13.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q13.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 32,
+      "sha256": "470621d47d2ca343f4ae3468e8bee3f3abe3e317029502a979f6999fffe36942",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q13.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q14.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 14,
+      "sha256": "e7ec7960a4c49219fc76dc03495a1530aeb30c796413dd1dc9d501b86934f222",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q14.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q14.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "e6f72d1bd91784881a92238a1fd397abb9b4e7a072805e338385cfcfd1d4178a",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q14.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q15.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 29,
+      "sha256": "1cb57383eeff60261a1b4b2a141c71d8672729d743a7dfa74d9a4bcaf69c44d4",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q15.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q15.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "ea00609b91e538ac1e3d7897ced3497c9df5e6535daa65b067a2036a25d1fb76",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q15.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q16.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 29,
+      "sha256": "45085e7672cb1500e625e048156fc55369e7a9bc91fd3647c3f7735a870c3ef8",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q16.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q16.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 296,
+      "sha256": "33154837160949473989ccd7149c4c5cc4d035e732ce03c9c2b9ed19922e2c38",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q16.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q17.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 16,
+      "sha256": "dfc7f00ac8a500c2ac2735b05b41b462bbe4af9ce7cd6c37e42d1bb9df4a02e1",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q17.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q17.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "21726c10dcf9e11a1bc65ffab39bb4df9a068d87d16f1946d8f54d44860395a5",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q17.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q18.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 33,
+      "sha256": "8c5076061727d974f96708f0da930fc58843eac297a80c7ad658d64d152a19bb",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q18.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q18.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 2,
+      "sha256": "81791d6db2995d3a86eabe1ec5d28a2cb8993bd19a89d6cefc73bab5cdd8f2d0",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q18.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q19.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 29,
+      "sha256": "341f97d1f74deb30aca2a8b0ee849772a3b0e098a06cf12266c63573cb985478",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q19.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q19.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "036532864180d26d1ce524df08d0d48c898d158f6a920d52345f8179c74a21f6",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q19.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q20.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 34,
+      "sha256": "fa96ad5cb897bf31ec9b96a6b2a0d1f7132e71e2f481321e6db16628bc3e5fd5",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q20.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q20.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "3afff0ef200f482d5043ce38146df16111ca12c9f749a44d30edbb3a8b1e86ea",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q20.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q21.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 38,
+      "sha256": "b29463f30a64e45a795047ee6e557e6c3c1f01fc612acc997873594048e74b59",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q21.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q21.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 1,
+      "sha256": "e588ffecc807573be165b390d0f41545bf072420040687bbb1bcc9bbfdf99fdc",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q21.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q22.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 31,
+      "sha256": "d8ed6332e75f9193391000ba071e17adcf735a2d99c5a4da0f7c13d695ccbd42",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q22.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/q22.txt",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 7,
+      "sha256": "e5057af66332a1bb61efc70fe833a2eeacad9fa91d7908359cdefa06104cc03e",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/q22.txt"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/region.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 4,
+      "sha256": "7c6a72f4bfe64dffd6f8394d857a0c8cc91f4d09eb03dd1aa78052660b0bdf73",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/region.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/schema.sql",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 8,
+      "sha256": "98f8b78387bc0285d4ef969a9e7cf0c0c5b5bb18e3f4a3d06637fd9e1aca7ee9",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/schema.sql"
+      ],
+      "line_limit": null
+    },
+    {
+      "current_file": "tests/corpus/tpch/supplier.csv.zst",
+      "role": "oracle_data",
+      "action": "keep",
+      "lines": 37,
+      "sha256": "ec60c6c7f370c3997643af2372cefb0b1b8a96f787beac9e4b4f22d3034c3ee7",
+      "test_declarations": 0,
+      "registered_suites": [],
+      "destinations": [
+        "tests/corpus/tpch/supplier.csv.zst"
+      ],
+      "line_limit": null
+    },
+    {
       "current_file": "tests/domain_models/time_series/indexes/time_series_bounded_reads.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 328,
-      "sha256": "4952118737c9f52709610a0dd6816a789fae9f1ae6ca5c5748f0def72f19a185",
-      "test_declarations": 6,
+      "lines": 458,
+      "sha256": "cd2555b7f75928d316b680064dc5c050448ef2f58fa7e9d94e9f880512cbd2bc",
+      "test_declarations": 10,
       "registered_suites": [
         "types"
       ],
@@ -483963,6 +488115,21 @@
       ],
       "destinations": [
         "tests/domain_models/time_series/indexes/time_series_indexes/semantics.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/domain_models/time_series/indexes/time_series_page_reads.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 309,
+      "sha256": "fe660f5074b020e5e14f2acf770120db262c77e80f31f3baeaa19b619798bf6c",
+      "test_declarations": 8,
+      "registered_suites": [
+        "types"
+      ],
+      "destinations": [
+        "tests/types/indexes/time_series_page_reads.rs"
       ],
       "line_limit": 1000
     },
@@ -486612,7 +490779,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 159,
-      "sha256": "956327aeb53237b7daca3c5f9260a269b583c90fb37ad2f15082acc0a68ddccc",
+      "sha256": "5eca5b1e3d2251cdf1b521a6d76501273b64ed27f2a13c3d6d5a997acc123728",
       "test_declarations": 1,
       "registered_suites": [
         "server"
@@ -486934,6 +491101,21 @@
       ],
       "destinations": [
         "tests/null_safe_predicates/versioned_definitions.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pagila/mod.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 94,
+      "sha256": "2e51563e09d98cd1bc113e060d334feedab171dd6bfdb1d7e7148130bd1dea13",
+      "test_declarations": 1,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sql_queries/expressions/mod.rs"
       ],
       "line_limit": 1000
     },
@@ -498146,8 +502328,8 @@
       "current_file": "tests/query_scan_controls/resources/query_resource_controls.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 835,
-      "sha256": "859caf810272de96bd71d319958a35448fdc40b36d54986a26100456ffb23939",
+      "lines": 837,
+      "sha256": "6c093ef5d6fb8bdc175289d28c8b729adf4f3aa0380b2f55e863de195359186b",
       "test_declarations": 14,
       "registered_suites": [
         "sql_queries"
@@ -498626,8 +502808,8 @@
       "current_file": "tests/rest/metrics/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 199,
-      "sha256": "946302ef8c16ca6c15b26136e2b8d1585fc026bcbfe523c870e77cc6f7f3d794",
+      "lines": 203,
+      "sha256": "94703ec569e029c6d1a255de1f5607f70ca6936e9416dd67a29f181dbdce34d2",
       "test_declarations": 2,
       "registered_suites": [
         "server"
@@ -501011,9 +505193,9 @@
       "current_file": "tests/sql_mutations/ddl/materialized_view_rename.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 457,
-      "sha256": "150b071ac9c6beac1af6ba6716610e45f14e54831e5cf2f755bd6e755e218e54",
-      "test_declarations": 12,
+      "lines": 484,
+      "sha256": "e7f30065a744550181966e89037e0ca73c2e33573fb34c1388dd81bceb98a036",
+      "test_declarations": 13,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -501042,7 +505224,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 877,
-      "sha256": "4e947e233fc0ad36505d018c0dd03a8919a9736c1b9899690e945cfca57db588",
+      "sha256": "30f89badd066eff2a93085f39d79954afb87728a7264d0ba44637c0317d21495",
       "test_declarations": 11,
       "registered_suites": [
         "sql_mutations"
@@ -502106,9 +506288,9 @@
       "current_file": "tests/sql_mutations/issues/foreign_key_forms.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 534,
-      "sha256": "f483943ae5759a42acb25b41708929cdc9c01b79641e822b25b14cd96a201d9c",
-      "test_declarations": 16,
+      "lines": 590,
+      "sha256": "aa8a9562f1ad562123ee77a0155f343aecd37553fe8fbd9f0ed4eea75b661660",
+      "test_declarations": 17,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -502748,6 +506930,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/sql_mutations/transactions/definitions_beside_writes.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 176,
+      "sha256": "9ccd8d0870757fb464c03bc6e9968e52a4ea50069f34a31f7abd3e5f1f4705af",
+      "test_declarations": 3,
+      "registered_suites": [
+        "sql_mutations"
+      ],
+      "destinations": [
+        "tests/sql_mutations/transactions/definitions_beside_writes.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/sql_mutations/transactions/drop_recreate_staged_rows.rs",
       "role": "test_module",
       "action": "keep",
@@ -502834,6 +507031,21 @@
       ],
       "destinations": [
         "tests/sql_mutations/transactions/rebuild_swap.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sql_mutations/transactions/refresh_beside_writes.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 243,
+      "sha256": "a6fa5cd7cfc20b50129d5dc750691286ac178949d6ad0fd713b70a99bfb56cde",
+      "test_declarations": 8,
+      "registered_suites": [
+        "sql_mutations"
+      ],
+      "destinations": [
+        "tests/sql_mutations/transactions/refresh_beside_writes.rs"
       ],
       "line_limit": 1000
     },
@@ -503471,8 +507683,8 @@
       "current_file": "tests/sql_mutations.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 443,
-      "sha256": "01f0caa2111c8d1b52abc9149e8278441b5b429f01531000b42f5d7a6d3ccd61",
+      "lines": 447,
+      "sha256": "d924e797e4143a25c45740951085feb5325904cef17b980cb62e5358d2d9fa1e",
       "test_declarations": 0,
       "registered_suites": [
         "sql_mutations"
@@ -505256,9 +509468,9 @@
       "current_file": "tests/sql_queries/functions/function_body_scope.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 134,
-      "sha256": "c4c9127536448b74e720f52ddf126f8993f3247e6dd79c9a82848e5fccd8ebf4",
-      "test_declarations": 2,
+      "lines": 239,
+      "sha256": "dd2d138230447d34b3f58321ad0a46b0e998cfa80a7117484fa864522f27569d",
+      "test_declarations": 5,
       "registered_suites": [
         "sql_queries"
       ],
@@ -506104,6 +510316,21 @@
       ],
       "destinations": [
         "tests/sql_queries/joins/aggregate_window_oracle/semantics.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sql_queries/joins/comma_joins.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 143,
+      "sha256": "c248e78bfa3ac085953fd9b5b41a562c74a770a8bbec4ec29fb6e1d2da7b9e15",
+      "test_declarations": 3,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sql_queries/joins/comma_joins.rs"
       ],
       "line_limit": 1000
     },
@@ -508106,8 +512333,8 @@
       "current_file": "tests/sql_queries.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 597,
-      "sha256": "9aed1e8b4460875eaae0d8419d3aab4df7ebd0c28955fb4cb94e598ffa440ceb",
+      "lines": 605,
+      "sha256": "86b86b9ddba4945dc6bc1f7146de0367b78280401d9e8380d98c3dd8bd1b57c6",
       "test_declarations": 0,
       "registered_suites": [
         "sql_queries"
@@ -508234,6 +512461,51 @@
       ],
       "destinations": [
         "tests/sql_set_operations/set_operations/set_operation_widths.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sqllogictest/mod.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 235,
+      "sha256": "ecd01d01779e3fe92347fe56b5516bc64f2e91e6588a86e08a96dcdc0b857c01",
+      "test_declarations": 17,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sql_queries/expressions/mod.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sqllogictest/runner.rs",
+      "role": "test_support",
+      "action": "keep",
+      "lines": 155,
+      "sha256": "89f3f10dc128ae9b69081e1837a73fe7e53e12f2359abefa55e6bc3da5122202",
+      "test_declarations": 0,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sqllogictest/runner.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/sqllogictest/script.rs",
+      "role": "test_support",
+      "action": "keep",
+      "lines": 92,
+      "sha256": "09e1370b01aabc6539221c8d614e1dea8475e2471e32e59786c7ac95234104a6",
+      "test_declarations": 0,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sqllogictest/script.rs"
       ],
       "line_limit": 1000
     },
@@ -508916,9 +513188,9 @@
       "current_file": "tests/storage_indexes/issues/event_replay.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 308,
-      "sha256": "43f0f7005e7aee19ef0790c44112e7f9f6904caad03b56c19aeddfeac3699b8e",
-      "test_declarations": 9,
+      "lines": 360,
+      "sha256": "e1bc7cbc026e246af50dfeb87718b0358809b0ff34cce1fa4bfd1c91a911e9f9",
+      "test_declarations": 10,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -508976,9 +513248,9 @@
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 214,
-      "sha256": "0206d7fb543336346a9cec08a8ad5f7e0e17751c48efd1dad57de51229f6aadb",
-      "test_declarations": 5,
+      "lines": 460,
+      "sha256": "ea27a1fdd780936c8f62a8e7f2d30a8cb7f3b2d2a91149b28dd2ba67b053807f",
+      "test_declarations": 9,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -509126,9 +513398,9 @@
       "current_file": "tests/storage_indexes/issues/rollups.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 285,
-      "sha256": "77edbdd31df55e61e6b72618e17e903885e10cabd2586379c6af345db74a21b3",
-      "test_declarations": 7,
+      "lines": 375,
+      "sha256": "d1c4fbb4cc119485528d16da3920a4a8873318f2508ac9abbb147f3ad5ac25a3",
+      "test_declarations": 9,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -509156,9 +513428,9 @@
       "current_file": "tests/storage_indexes/issues/time_series.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 113,
-      "sha256": "3dc35bdf58c7cd86709b023b60fcfcd696d2a847fc1bef67806f6d976561806d",
-      "test_declarations": 3,
+      "lines": 391,
+      "sha256": "d91f5ee04cb64ce439438baf3788b3744f07466eddf2df293163fb5c7b4cc09f",
+      "test_declarations": 7,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -509501,8 +513773,8 @@
       "current_file": "tests/storage_indexes/storage/midge_release_051.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 183,
-      "sha256": "918d895c485d03afbe760bb4186d311731f3efd442006ca16efbc237a38add13",
+      "lines": 193,
+      "sha256": "2faf927dfd4f0c01740e622a0446e12864c2ce1312b895d7858016014b0d489f",
       "test_declarations": 4,
       "registered_suites": [
         "storage_indexes"
@@ -511368,6 +515640,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/tpch/mod.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 66,
+      "sha256": "8f1da7bfc88494ba2aecd76095ce413eda7520e277c227d06f58a7c85a5ace52",
+      "test_declarations": 1,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sql_queries/expressions/mod.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/types/issues/arrays.rs",
       "role": "test_module",
       "action": "keep",
@@ -511401,9 +515688,9 @@
       "current_file": "tests/types/issues/character.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 258,
-      "sha256": "ccb83aa79ac59a610d769a1ab9dec5cf8da13f0ded608f4a50aa48647319ea30",
-      "test_declarations": 11,
+      "lines": 292,
+      "sha256": "218c2e1037a5e96166c3629c439d6f1ff9e6cd38d60dfec648b5be5469d9aa56",
+      "test_declarations": 12,
       "registered_suites": [
         "types"
       ],
@@ -511717,8 +516004,8 @@
       "current_file": "tests/types.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 187,
-      "sha256": "b016f4bf5ce14aa9f032f680aa798778fe0bed24210902b47c238e553b4e1fae",
+      "lines": 189,
+      "sha256": "65550658624e6f940f93de315fb8f11c0bc8400292c77e1e13bc18b69d9f4bc7",
       "test_declarations": 0,
       "registered_suites": [
         "types"

@@ -182,6 +182,8 @@ mod issues_activity_views;
 mod issues_catalogs;
 #[path = "catalog_security/issues/client_catalogs.rs"]
 mod issues_client_catalogs;
+#[path = "catalog_security/issues/postgresql19_catalogs.rs"]
+mod issues_postgresql19_catalogs;
 #[path = "catalog_security/issues/psql_commands.rs"]
 mod issues_psql_commands;
 #[path = "catalog_security/issues/roles.rs"]

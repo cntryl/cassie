@@ -403,7 +403,7 @@ fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
     fixture
         .execute("ROLLBACK")
         .expect("rollback failed COPY transaction");
-    let rows = fixture.rows("SELECT count(*) FROM copy_owner");
+    let rows = fixture.rows("SELECT count(*), payload->>'before' FROM copy_owner WHERE id = 1");
 
     // Assert
     let error = copied.expect_err("staged owner decode must be admitted first");
@@ -411,5 +411,80 @@ fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
         error.to_string().contains("query memory budget exceeded"),
         "{error}"
     );
-    assert_eq!(rows, vec![vec![cassie::types::Value::Int64(1)]]);
+    assert_eq!(
+        rows,
+        vec![vec![
+            cassie::types::Value::Int64(1),
+            cassie::types::Value::String("true".to_owned())
+        ]]
+    );
+}
+
+/// Refs #2766.
+#[test]
+fn should_reserve_expanded_staged_unique_key_derivation_before_copy() {
+    // Arrange
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 16 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("copy_expanded_unique_owner_memory", &[], config);
+    fixture
+        .execute("CREATE TABLE copy_expr_owner (id INT PRIMARY KEY, body TEXT, marker TEXT)")
+        .expect("create expression-index owner table");
+    let body = "x".repeat(1_048_576);
+    fixture
+        .execute(&format!(
+            "INSERT INTO copy_expr_owner VALUES (1, '{body}', 'before')"
+        ))
+        .expect("insert stored owner");
+    fixture
+        .execute(
+            "CREATE UNIQUE INDEX copy_expr_owner_expanded ON copy_expr_owner \
+             ((concat(body, body, body)))",
+        )
+        .expect("create supported expanding expression index");
+    fixture.execute("BEGIN").expect("begin transaction");
+    fixture
+        .execute("UPDATE copy_expr_owner SET marker = 'after' WHERE id = 1")
+        .expect("stage unrelated update to the expression-index owner");
+    let limits = cassie::config::CassieRuntimeLimits {
+        query_memory_budget_bytes: 8 * 1024 * 1024,
+        ..cassie::config::CassieRuntimeLimits::default()
+    };
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
+    let control_scope = cassie::midge::adapter::PublicationControlScope::enter(Some(&controls));
+    let statement = cassie::sql::ast::CopyStatement {
+        table: "copy_expr_owner".to_owned(),
+        columns: vec!["id".to_owned(), "body".to_owned()],
+        format: cassie::sql::ast::CopyFormat::Csv,
+        header: false,
+    };
+    let csv = format!("2,{body}\n");
+
+    // Act
+    let copied = fixture
+        .cassie
+        .copy_from_csv_stdin(&fixture.session, &statement, csv.as_bytes());
+    drop(control_scope);
+    fixture
+        .execute("ROLLBACK")
+        .expect("rollback failed COPY transaction");
+    let after_rollback = fixture
+        .rows("SELECT body = repeat('x', 1048576), marker FROM copy_expr_owner WHERE id = 1");
+
+    // Assert
+    let error = copied.expect_err("expanded staged key derivation must be admitted first");
+    assert!(
+        error.to_string().contains("query memory budget exceeded"),
+        "{error}"
+    );
+    assert_eq!(
+        after_rollback,
+        vec![vec![
+            cassie::types::Value::Bool(true),
+            cassie::types::Value::String("before".to_owned())
+        ]]
+    );
 }

@@ -71,6 +71,8 @@ mod constraint_names;
 mod copy_array_text_input;
 #[path = "sql_mutations/copy/copy_csv_null_fields.rs"]
 mod copy_csv_null_fields;
+#[path = "sql_mutations/copy/copy_empty_row_id.rs"]
+mod copy_empty_row_id;
 #[path = "sql_mutations/copy/copy_transaction_boundaries.rs"]
 mod copy_transaction_boundaries;
 #[path = "sql_mutations/ddl/covered_column_drops.rs"]

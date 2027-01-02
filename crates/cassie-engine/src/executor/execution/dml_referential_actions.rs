@@ -19,6 +19,8 @@ mod key_changes;
 #[cfg(test)]
 mod stack_tests;
 mod update_walk;
+#[cfg(test)]
+mod walk_memory_tests;
 
 pub(super) use child_rows::ChildRows;
 pub(crate) use child_rows::{index_finds_reference, IndexedReference};
@@ -225,6 +227,8 @@ impl DeletePass for FindRestriction {
 struct ApplyActions;
 
 impl DeletePass for ApplyActions {
+    const DELETES_ROWS: bool = true;
+
     fn follow(
         &mut self,
         scope: &ReferentialScope<'_>,

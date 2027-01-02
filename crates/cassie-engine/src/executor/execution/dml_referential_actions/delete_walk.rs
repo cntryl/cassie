@@ -53,6 +53,11 @@ pub(super) struct Reference<'a> {
 
 /// What one pass over the rows does with them.
 pub(super) trait DeletePass {
+    /// Whether [`Self::leave`] deletes the row. The children of a deleted row
+    /// are gone, so that it costs nothing to reach the row once more, and the
+    /// walk does not have to remember it.
+    const DELETES_ROWS: bool = false;
+
     /// Handles the `rows` that refer to a row, of which there is at least one.
     /// Returns those that the pass visits next, or the error that ends it.
     fn follow(
@@ -156,33 +161,49 @@ impl<'a> OpenRow<'a> {
     }
 }
 
-/// The rows that a walk has visited, so that it ends when rows refer to each
-/// other in a circle.
+/// The rows that a walk does not visit again, so that it ends when rows refer to
+/// each other in a circle.
 struct VisitedRows {
-    rows: BTreeSet<(String, String)>,
+    tables: BTreeMap<String, BTreeSet<String>>,
     memory: QueryMemoryReservation,
 }
 
 impl VisitedRows {
+    fn row_bytes(row_id: &str) -> Result<usize, QueryError> {
+        Ok(add(size_of::<String>(), row_id.len())?)
+    }
+
     /// Whether the row is new.
     fn insert(&mut self, table: &str, row_id: &str) -> Result<bool, QueryError> {
-        if !self.rows.insert((table.to_owned(), row_id.to_owned())) {
+        if !self.tables.contains_key(table) {
+            self.memory.try_grow(Self::row_bytes(table)?)?;
+            self.tables.insert(table.to_owned(), BTreeSet::new());
+        }
+        let rows = self.tables.get_mut(table).expect("the table was added");
+        if rows.contains(row_id) {
             return Ok(false);
         }
-        let names = add(table.len(), row_id.len())?;
-        self.memory
-            .try_grow(add(size_of::<(String, String)>(), names)?)?;
-        Ok(true)
+        self.memory.try_grow(Self::row_bytes(row_id)?)?;
+        Ok(rows.insert(row_id.to_owned()))
+    }
+
+    fn forget(&mut self, table: &str, row_id: &str) -> Result<(), QueryError> {
+        let rows = self.tables.get_mut(table);
+        if rows.is_some_and(|rows| rows.remove(row_id)) {
+            let left = self.memory.bytes().saturating_sub(Self::row_bytes(row_id)?);
+            self.memory.shrink_to(left);
+        }
+        Ok(())
     }
 }
 
 /// Visits the row `first`, given by its table, id and payload, and the rows
 /// that `pass` follows from there: the children of a row before the next row
 /// beside it. Returns the error with which the pass ended the walk, if it did.
-pub(super) fn walk_delete(
+pub(super) fn walk_delete<P: DeletePass>(
     scope: &ReferentialScope<'_>,
     first: (&str, &str, &serde_json::Value),
-    pass: &mut impl DeletePass,
+    pass: &mut P,
 ) -> Result<Option<QueryError>, QueryError> {
     check_timeout(scope.controls)?;
     let mut known = KnownKeys::default();
@@ -191,7 +212,7 @@ pub(super) fn walk_delete(
         return Ok(None);
     }
     let mut visited = VisitedRows {
-        rows: BTreeSet::new(),
+        tables: BTreeMap::new(),
         memory: scope.controls.reserve_query_memory(0)?,
     };
     visited.insert(first.0, first.1)?;
@@ -199,8 +220,9 @@ pub(super) fn walk_delete(
     while let Some(row) = open.last_mut() {
         check_timeout(scope.controls)?;
         if let Some(child) = row.children.next() {
-            if visited.insert(&row.child_table, &child.id)? {
-                let keys = known.of(scope, &row.child_table)?;
+            let keys = known.of(scope, &row.child_table)?;
+            // A row to which no table can refer has no children to visit.
+            if !keys.is_empty() && visited.insert(&row.child_table, &child.id)? {
                 let child = OpenRow::child(scope, row.child_table.clone(), child, keys)?;
                 open.push(child);
             } else {
@@ -223,6 +245,9 @@ pub(super) fn walk_delete(
         let done = open.pop();
         if let Some(done) = done.filter(|_| !open.is_empty()) {
             pass.leave(scope, &done.table, &done.row_id)?;
+            if P::DELETES_ROWS {
+                visited.forget(&done.table, &done.row_id)?;
+            }
         }
     }
     Ok(None)

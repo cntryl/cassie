@@ -670,6 +670,12 @@ fn apply_joined_delete(
         matches,
     } = *pairs;
     let mut deleted = 0usize;
+    let mut rows_before = super::dml_rows_before::RowsBefore::read(
+        &scope.referential(),
+        target.table,
+        targets,
+        returning.is_wanted(),
+    )?;
     for (target_index, source_index) in first_matches(matches, targets.len())
         .into_iter()
         .enumerate()
@@ -681,7 +687,9 @@ fn apply_joined_delete(
         if !claim_row(scope.session, &target.schema.collection, &row_id)? {
             continue;
         }
-        let Some(before) = delete_target_row(scope, target, &row_id)? else {
+        let Some(before) =
+            delete_target_row(scope, target, &mut rows_before, (target_index, &row_id))?
+        else {
             continue;
         };
         deleted += 1;
@@ -739,30 +747,19 @@ fn recheck_join_pairs(
         .collect()
 }
 
-/// Deletes the stored target row `row_id` with its referential actions and
-/// returns its prior payload; `None` when the row is no longer visible.
+/// Deletes the stored target row `row_id`, which is the matched row `index`,
+/// with its referential actions and returns its prior payload; `None` when the
+/// row is no longer visible.
 pub(super) fn delete_target_row(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
-    row_id: &str,
+    before: &mut super::dml_rows_before::RowsBefore,
+    (index, row_id): (usize, &str),
 ) -> Result<Option<serde_json::Value>, QueryError> {
     check_timeout(scope.controls)?;
-    let Some(current) = scope
-        .cassie
-        .get_document_for_session(scope.session, target.table, row_id)
-        .map_err(QueryError::from)?
-    else {
+    let deleted = before.delete(&scope.referential(), target.table, (index, row_id))?;
+    if deleted.is_none() {
         check_skipped_row(scope.session, row_id, target.table)?;
-        return Ok(None);
-    };
-    match dml_referential_actions::delete_existing_row(
-        &scope.referential(),
-        target.table,
-        row_id,
-        &current.payload,
-    )? {
-        dml_referential_actions::DeleteOutcome::Deleted(true) => Ok(Some(current.payload)),
-        dml_referential_actions::DeleteOutcome::Deleted(false) => Ok(None),
-        dml_referential_actions::DeleteOutcome::Restricted(error) => Err(error),
     }
+    Ok(deleted)
 }

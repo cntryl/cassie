@@ -78,7 +78,7 @@ pub(super) fn binary_scalar(
     right: &ScalarValue,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
-    if let Some(result) = super::array_operators::evaluate(left, op, right) {
+    if let Some(result) = super::array_operators::evaluate(left, op, right, controls) {
         return result;
     }
     if let Some(result) = super::json_path_operator::evaluate(left, op, right, None) {

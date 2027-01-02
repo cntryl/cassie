@@ -7,6 +7,7 @@ mod jsonb_array_comparison_tests;
 use super::{BinaryOp, QueryError, ScalarValue};
 use crate::types::extended::TypedOperator;
 use crate::types::{ArrayDimension, SqlArray, Value};
+use cassie_runtime::controls::QueryExecutionControls;
 pub(super) use jsonb_array_comparison::compare_arrays_controlled;
 
 pub(super) fn concatenate_operand(
@@ -114,6 +115,7 @@ pub(super) fn evaluate(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
+    controls: Option<&QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     if matches!(
         op,
@@ -177,9 +179,9 @@ pub(super) fn evaluate(
         return Some(Err(unsupported(op)));
     };
     let result = match operator {
-        TypedOperator::ContainsOrEqual => Ok(ScalarValue::Bool(contains(left, right))),
-        TypedOperator::ContainedOrEqual => Ok(ScalarValue::Bool(contains(right, left))),
-        TypedOperator::Overlap => Ok(ScalarValue::Bool(overlaps(left, right))),
+        TypedOperator::ContainsOrEqual => contains(left, right, controls).map(ScalarValue::Bool),
+        TypedOperator::ContainedOrEqual => contains(right, left, controls).map(ScalarValue::Bool),
+        TypedOperator::Overlap => overlaps(left, right, controls).map(ScalarValue::Bool),
         TypedOperator::Concat => concatenate(left, right).map(ScalarValue::Array),
         _ => return None,
     };
@@ -305,23 +307,61 @@ pub(in crate::executor::filter) fn same_element(left: &Value, right: &Value) -> 
     }
 }
 
-fn contains(candidate: &SqlArray, required: &SqlArray) -> bool {
-    required.elements().iter().all(|element| {
-        !matches!(element, Value::Null)
-            && candidate.elements().iter().any(|candidate| {
-                !matches!(candidate, Value::Null) && same_element(candidate, element)
-            })
-    })
+fn contains(
+    candidate: &SqlArray,
+    required: &SqlArray,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<bool, QueryError> {
+    let mut comparisons = 0;
+    for element in required.elements() {
+        if !has_element(candidate, element, controls, &mut comparisons)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn overlaps(left: &SqlArray, right: &SqlArray) -> bool {
-    left.elements().iter().any(|element| {
-        !matches!(element, Value::Null)
-            && right
-                .elements()
-                .iter()
-                .any(|other| !matches!(other, Value::Null) && same_element(other, element))
-    })
+fn overlaps(
+    left: &SqlArray,
+    right: &SqlArray,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<bool, QueryError> {
+    let mut comparisons = 0;
+    for element in left.elements() {
+        if has_element(right, element, controls, &mut comparisons)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `array` holds an element equal to `element`. NULL equals nothing.
+/// `comparisons` counts through the whole operator, so that short arrays do not
+/// read the clock for each element.
+fn has_element(
+    array: &SqlArray,
+    element: &Value,
+    controls: Option<&QueryExecutionControls>,
+    comparisons: &mut usize,
+) -> Result<bool, QueryError> {
+    if matches!(element, Value::Null) {
+        return Ok(false);
+    }
+    for candidate in array.elements() {
+        *comparisons = comparisons.wrapping_add(1);
+        if let Some(controls) = controls {
+            // One comparison of JSON documents can take long by itself.
+            if matches!(candidate, Value::Json(_)) || matches!(element, Value::Json(_)) {
+                controls.check_interruption()?;
+            } else {
+                controls.check_interruption_at(*comparisons)?;
+            }
+        }
+        if !matches!(candidate, Value::Null) && same_element(candidate, element) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn concatenate(left: &SqlArray, right: &SqlArray) -> Result<SqlArray, QueryError> {
@@ -456,9 +496,10 @@ fn unsupported(op: &BinaryOp) -> QueryError {
 mod tests {
     use super::super::binary::binary_scalar_with_controls;
     use super::{
-        concatenate_operand, BinaryOp, QueryError, ScalarValue, SqlArray, TypedOperator, Value,
+        concatenate_operand, BinaryOp, QueryError, QueryExecutionControls, ScalarValue, SqlArray,
+        TypedOperator, Value,
     };
-    use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::controls::QueryCancellationHandle;
     use cassie_runtime::CassieError;
     use std::time::Instant;
 

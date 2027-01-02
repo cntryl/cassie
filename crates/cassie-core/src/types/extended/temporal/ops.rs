@@ -7,6 +7,7 @@ use super::calendar::{
     timestamp_to_fields, DATE_NOBEGIN, DATE_NOEND, MONTHS_PER_YEAR, POSTGRES_EPOCH_JDATE,
     TIMESTAMP_END_JULIAN, TIMESTAMP_NOBEGIN, TIMESTAMP_NOEND, USECS_PER_DAY, USECS_PER_SEC,
 };
+use super::functions::utc_of;
 use super::zone::Zone;
 use super::{range_error, Interval, TemporalSession, TimeTz};
 use crate::types::extended::TypeInputError;
@@ -307,7 +308,7 @@ fn timestamp_arithmetic(
     use ArithmeticOp::{Add, Sub};
     use Operand::Typed as T;
     use TypedValue::{Date, Interval as I, Timestamp as Ts, TimestampTz as Tstz};
-    let instant = |local: i64| session.zone.local_to_utc(local);
+    let instant = |local: i64| utc_of(local, &session.zone);
     let midnight = |date: i32| date_to_timestamp(date).map(instant);
     Some(match (left, op, right) {
         (T(Ts(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Ts(value))) => {
@@ -402,13 +403,7 @@ fn common(
     // A date that no timestamp can hold is later than every one of them.
     let as_timestamp = |date: i32| Some(date_to_timestamp(date).unwrap_or(i64::MAX));
     let since_midnight = |time: i64| Span(Interval::new(0, 0, time));
-    let zoned = |local: i64| {
-        if is_infinite_timestamp(local) {
-            local
-        } else {
-            session.zone.local_to_utc(local)
-        }
-    };
+    let zoned = |local: i64| utc_of(local, &session.zone);
     Some(match (left, right) {
         (Date(date), Ts(_)) => (Ts(as_timestamp(*date)?), right.clone()),
         (Ts(_), Date(date)) => (left.clone(), Ts(as_timestamp(*date)?)),

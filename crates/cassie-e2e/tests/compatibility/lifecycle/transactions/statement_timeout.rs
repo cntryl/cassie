@@ -141,3 +141,42 @@ fn should_cancel_overdue_statement_with_sqlstate() {
         server.shutdown(connection).await;
     });
 }
+
+/// Refs #2968
+#[test]
+fn should_cancel_an_overdue_array_overlap_with_sqlstate() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("statement_timeout_array_overlap").await;
+        let (client, connection) = server.connect().await;
+        let left = (0..10_000).collect::<Vec<i32>>();
+        let right = (10_000..20_000).collect::<Vec<i32>>();
+        client
+            .batch_execute("SET statement_timeout = '50ms'")
+            .await
+            .expect("set a short statement timeout");
+
+        // Act
+        let canceled = client
+            .query_one("SELECT $1::int[] && $2::int[]", &[&left, &right])
+            .await
+            .expect_err("an overdue comparison of arrays must be canceled");
+        client
+            .batch_execute("RESET statement_timeout")
+            .await
+            .expect("reset the statement timeout after cancellation");
+        let recovered: i32 = client
+            .query_one("SELECT 1", &[])
+            .await
+            .expect("reuse the session after timeout cancellation")
+            .get(0);
+
+        // Assert
+        assert_eq!(db_error(&canceled).code().code(), "57014");
+        assert_eq!(recovered, 1);
+
+        drop(client);
+        server.shutdown(connection).await;
+    });
+}

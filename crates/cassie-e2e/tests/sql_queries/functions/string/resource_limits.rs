@@ -172,3 +172,42 @@ fn should_refuse_large_array_function_results_over_the_query_budget() {
     // Assert
     assert_refused("array-text-budget", 4 * 1024 * 1024, &setup, &statements);
 }
+
+/// Refs #2850
+#[test]
+fn should_refuse_a_reg_cast_of_a_constant_over_the_query_budget() {
+    // Arrange
+    let setup = ["CREATE TABLE shapes (id BIGINT PRIMARY KEY)"];
+
+    // Act
+    let statements = [
+        "SELECT repeat('x', 10000000)::regclass",
+        "SELECT repeat('x', 10000000)::regtype",
+        "SELECT id FROM shapes WHERE id = repeat('x', 10000000)::regclass::bigint",
+    ];
+
+    // Assert
+    assert_refused("reg-cast-budget", 1024 * 1024, &setup, &statements);
+}
+
+/// Refs #2850
+#[test]
+fn should_cast_a_table_name_to_regclass() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "reg-cast-name",
+        &["CREATE TABLE shapes (id BIGINT PRIMARY KEY)"],
+    );
+
+    // Act
+    let rows = fixture.rows("SELECT 'shapes'::regclass::text, 'integer'::regtype::text");
+
+    // Assert
+    assert_eq!(
+        rows,
+        vec![vec![
+            Value::String("shapes".into()),
+            Value::String("integer".into())
+        ]]
+    );
+}

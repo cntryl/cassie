@@ -205,3 +205,41 @@ fn should_refuse_as_well_as_round_the_other_frame_offsets() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2891.
+#[test]
+fn should_move_a_range_frame_in_the_session_time_zone() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE days (id INT, t TIMESTAMPTZ)",
+        "INSERT INTO days VALUES (1, '2024-03-09 16:30:00+00'), (2, '2024-03-10 16:00:00+00')",
+        "CREATE TABLE months (id INT, t TIMESTAMPTZ)",
+        "INSERT INTO months VALUES (1, '2024-02-29 12:00:00+00'), (2, '2024-03-31 02:00:00+00')",
+    ]);
+    let statements = [
+        "SELECT count(*) OVER (ORDER BY t RANGE BETWEEN '1 day' PRECEDING AND CURRENT ROW) \
+         FROM days ORDER BY id",
+        "SELECT count(*) OVER (ORDER BY t DESC RANGE BETWEEN '1 day' PRECEDING AND CURRENT ROW) \
+         FROM days ORDER BY id",
+        "SELECT count(*) OVER (ORDER BY t RANGE BETWEEN CURRENT ROW AND '1 day' FOLLOWING) \
+         FROM days ORDER BY id",
+        "SELECT count(*) OVER (ORDER BY t RANGE BETWEEN '1 month' PRECEDING AND CURRENT ROW) \
+         FROM months ORDER BY id",
+    ];
+    let mut script = vec![sql("SET TIME ZONE 'America/New_York'").completes("SET")];
+    // The local day and month before the second row start after the first row.
+    script.extend(statements.map(|statement| sql(statement).returns(&["1", "1"])));
+    script.push(sql("SET TIME ZONE 'UTC'").completes("SET"));
+    script.extend(
+        statements
+            .into_iter()
+            .zip([["1", "2"], ["2", "1"], ["2", "1"], ["1", "2"]])
+            .map(|(statement, counts)| sql(statement).returns(&counts)),
+    );
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -23,7 +23,7 @@ pub(super) fn bounds(
     range: &RangeOffsetContext<'_>,
     values: &[Value],
 ) -> Result<Option<(usize, usize)>, QueryError> {
-    let session = TemporalSession::default();
+    let session = crate::executor::filter::temporal::session_of(Some(range.controls));
     let current = &values[position];
     let offsets = range.frame.offsets.as_deref();
     let ascending = matches!(range.direction, SortDirection::Asc);
@@ -90,7 +90,9 @@ fn boundary(
     let subtract = preceding == ascending;
     match (current, offset) {
         (Value::Typed(key), RangeOffset::Interval(text)) if ops::is_temporal(key) => {
-            let span = parse_interval(text, -1, session).map_err(type_error)?;
+            // The parser has read the offset with these settings and refused a
+            // negative one. Only the time zone of the session moves the key.
+            let span = parse_interval(text, -1, &TemporalSession::default()).map_err(type_error)?;
             if let TypedValue::Time(time) = key {
                 // The time of day does not wrap, and only the time of the span counts.
                 let moved = if subtract {

@@ -303,16 +303,7 @@ impl Folder<'_> {
         if self.parameters.is_some() {
             return Ok(None);
         }
-        let row: Vec<(crate::types::ColumnName, crate::types::Value)> = Vec::new();
-        match filter::eval_scalar(
-            &row,
-            expr,
-            self.parameters.unwrap_or(&[]),
-            None,
-            &self.no_functions,
-            None,
-            None,
-        ) {
+        match filter::evaluation::eval_constant_scalar(expr, &self.no_functions, self.controls) {
             Ok(value) => Ok(Some(value)),
             Err(error) if is_folding_error(&error) => Err(error),
             Err(_) => Ok(None),

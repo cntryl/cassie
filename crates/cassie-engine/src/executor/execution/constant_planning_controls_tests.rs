@@ -225,3 +225,38 @@ fn should_skip_expanding_bytea_input_given_a_dead_branch_when_constant_memory_is
     result.expect("dead conversion allocates no output");
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2850
+#[test]
+fn should_deny_a_large_constant_given_a_reg_cast_that_planning_cannot_resolve() {
+    // Arrange
+    let statements = [
+        "SELECT repeat('x', 10000000)::regclass",
+        "SELECT repeat('x', 10000000)::regtype",
+    ];
+    for sql in statements {
+        let plan = logical(sql);
+        let controls = controls(1_048_576);
+        // Act
+        let result = check_plan(&plan, &controls).map_err(CassieError::from);
+        // Assert
+        assert!(
+            matches!(result, Err(CassieError::ResourceLimit(_))),
+            "{sql}: {result:?}"
+        );
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+}
+
+/// Refs #2850
+#[test]
+fn should_leave_a_reg_cast_to_run_time_given_a_constant_within_the_budget() {
+    // Arrange
+    let plan = logical("SELECT repeat('x', 10)::regclass");
+    let controls = controls(1_048_576);
+    // Act
+    let result = check_plan(&plan, &controls);
+    // Assert
+    result.expect("only the running statement can look up the name");
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

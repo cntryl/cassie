@@ -10,7 +10,7 @@ use std::sync::Arc;
 use cassie_runtime::CassieError;
 use cassie_sql::catalog_declarations::UniqueViolationDetails;
 use cassie_storage::adapter::{
-    scalar_index_canonical_payload, unique_constraint_key_value, QueryStorageRequest,
+    QueryStorageRequest, scalar_index_canonical_payload, unique_constraint_key_value,
 };
 use cassie_storage::row_blob::RowSchema;
 
@@ -561,7 +561,20 @@ impl Cassie {
         if let Some(owner) = self.stored_key_owner(collection, rule, key, staged)? {
             if except != Some(owner.as_str()) {
                 let still_holds_key = match staged.get(&owner) {
-                    Some(change) => rule.definition.key_of_change(change)?.as_ref() == Some(key),
+                    Some(change) => {
+                        let controls =
+                            PublicationControlScope::current_query_controls().or_else(|| {
+                                session
+                                    .and_then(CassieSession::statement_execution_controls)
+                                    .cloned()
+                            });
+                        let _derivation_memory = controls
+                            .map(|controls| {
+                                controls.reserve_query_memory(key_change_derivation_bytes(change)?)
+                            })
+                            .transpose()?;
+                        rule.definition.key_of_change(change)?.as_ref() == Some(key)
+                    }
                     None => true,
                 };
                 if still_holds_key {
@@ -719,6 +732,15 @@ impl RuledTable<'_> {
 
 fn nulls_are_equal(constraint: &FieldConstraint) -> bool {
     constraint.unique_null_policy == UniqueNullPolicy::NotDistinct
+}
+
+/// Bounds decoding and deriving the key from a staged change before `unpack` allocates.
+fn key_change_derivation_bytes(change: &TransactionRowChange) -> Result<usize, CassieError> {
+    let TransactionRowChange::Upsert(payload) = change else {
+        return Ok(0);
+    };
+    let values_and_encoding = cassie_runtime::memory::retained::mul(payload.unpacked_bytes(), 2)?;
+    cassie_runtime::memory::retained::add(payload.unpacking_bytes(), values_and_encoding)
 }
 
 /// The only column of an index that has neither expressions nor a predicate.

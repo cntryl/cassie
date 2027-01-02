@@ -9,9 +9,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use cassie_core::types::packed_document::PackedDocument;
+use cassie_runtime::CassieError;
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
-use cassie_runtime::CassieError;
 
 use super::shared_list::{Position, SharedList};
 use super::staged_keys::{KeyedRow, StagedKeys};
@@ -57,6 +57,10 @@ impl StagedRow {
             TransactionRowChange::Upsert(payload) => payload.heap_bytes(),
             TransactionRowChange::Delete => 0,
         };
+        Self::retained_payload_bytes(id, payload)
+    }
+
+    fn retained_payload_bytes(id: usize, payload: usize) -> Result<usize, CassieError> {
         sum(&[size_of::<Self>(), 2 * size_of::<usize>(), id, payload])
     }
 
@@ -243,6 +247,33 @@ impl CollectionChanges {
         self.put(row.bytes, controls, || Arc::new(row))
     }
 
+    /// Admits a document before packing it into a retained row.
+    pub(super) fn insert_owned(
+        &mut self,
+        id: String,
+        payload: serde_json::Value,
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<(), CassieError> {
+        let payload_bytes = PackedDocument::heap_bytes_for(&payload)?;
+        let bytes = StagedRow::retained_payload_bytes(id.capacity(), payload_bytes)?;
+        self.reserve(sum(&[bytes, Rows::CHUNK_BYTES])?, controls)?;
+        let change = match TransactionRowChange::upsert_owned(payload) {
+            Ok(change) => change,
+            Err(error) => {
+                self.release()?;
+                return Err(error);
+            }
+        };
+        let row = match StagedRow::new(id, change, 0) {
+            Ok(row) => row,
+            Err(error) => {
+                self.release()?;
+                return Err(error);
+            }
+        };
+        self.put_reserved(row.bytes, || Arc::new(row))
+    }
+
     /// Stages a new row that an `INSERT ... ON CONFLICT` proposes.
     pub(super) fn insert_proposal(
         &mut self,
@@ -291,6 +322,14 @@ impl CollectionChanges {
     ) -> Result<(), CassieError> {
         // A full chunk splits before the replaced row is released.
         self.reserve(sum(&[bytes, Rows::CHUNK_BYTES])?, controls)?;
+        self.put_reserved(bytes, row)
+    }
+
+    fn put_reserved(
+        &mut self,
+        bytes: usize,
+        row: impl FnOnce() -> Arc<StagedRow>,
+    ) -> Result<(), CassieError> {
         let mut row = row();
         let position = self.rows.search(|other| other.id.cmp(&row.id));
         // A row that another version shares already has its count.

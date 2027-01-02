@@ -56,6 +56,47 @@ impl PackedDocument {
         })
     }
 
+    /// Takes ownership of a document and avoids cloning its value when packing would not save
+    /// enough memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an accounting error when the size of `value` exceeds the supported size.
+    pub fn pack_owned(value: Value) -> Result<Self, AccountingError> {
+        let mut size = Size(0);
+        write_value(&mut size, &value);
+        let unpacked_bytes = retained_bytes(&value)?;
+        let form = if keep_value(unpacked_bytes, size.0) {
+            Form::Value(value)
+        } else {
+            let mut bytes = Vec::with_capacity(size.0);
+            write_value(&mut bytes, &value);
+            Form::Packed(bytes.into_boxed_slice())
+        };
+        Ok(Self {
+            form,
+            unpacked_bytes,
+        })
+    }
+
+    /// The heap bytes [`Self::pack_owned`] will retain for `value`.
+    ///
+    /// Call this before packing when the retained bytes must be admitted before allocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an accounting error when the size of `value` exceeds the supported size.
+    pub fn heap_bytes_for(value: &Value) -> Result<usize, AccountingError> {
+        let mut size = Size(0);
+        write_value(&mut size, value);
+        let unpacked_bytes = retained_bytes(value)?;
+        Ok(if keep_value(unpacked_bytes, size.0) {
+            unpacked_bytes
+        } else {
+            size.0
+        })
+    }
+
     /// The document, without a copy when it was not worth packing.
     #[must_use]
     pub fn unpack(&self) -> Cow<'_, Value> {
@@ -88,6 +129,10 @@ impl PackedDocument {
             Form::Value(_) => 0,
         }
     }
+}
+
+fn keep_value(unpacked_bytes: usize, packed_bytes: usize) -> bool {
+    unpacked_bytes / 2 < packed_bytes
 }
 
 impl PartialEq for PackedDocument {

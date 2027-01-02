@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use super::{CassieSession, CollectionChanges, SharedTransactionWrites, TransactionRowChange};
 use crate::midge::adapter::PublicationControlScope;
+use cassie_runtime::CassieError;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(crate) struct WriteMap<V> {
@@ -212,6 +212,21 @@ impl CassieSession {
             .insert(id, change, controls.as_ref())
     }
 
+    pub(crate) fn stage_document_write_owned(
+        &self,
+        collection: &str,
+        id: String,
+        payload: serde_json::Value,
+    ) -> Result<(), CassieError> {
+        self.ensure_transaction_writable()?;
+        self.preflight_transaction_collections(&[collection.to_owned()])?;
+        let mut transaction = self.transaction.lock();
+        self.ensure_operation_current_locked(&transaction)?;
+        let controls = controls();
+        self.rows_to_stage(&mut transaction, collection, controls.as_ref())?
+            .insert_owned(id, payload, controls.as_ref())
+    }
+
     /// Stages a new row that an `INSERT ... ON CONFLICT` proposes.
     pub(crate) fn stage_proposed_row(
         &self,
@@ -335,7 +350,7 @@ pub(super) fn reserve_default_clone(
     field: &str,
     default_value: &serde_json::Value,
 ) -> Result<QueryMemoryReservation, CassieError> {
-    use cassie_runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
+    use cassie_runtime::accounted::json::{JSON_MAP_ENTRY_BYTES, retained_bytes};
     let payload_bytes = retained_bytes(payload)?;
     let default_bytes = retained_bytes(default_value)?;
     let bytes = payload_bytes

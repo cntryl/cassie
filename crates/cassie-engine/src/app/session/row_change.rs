@@ -13,4 +13,8 @@ impl TransactionRowChange {
     pub(super) fn upsert(payload: &serde_json::Value) -> Result<Self, CassieError> {
         Ok(Self::Upsert(PackedDocument::pack(payload)?))
     }
+
+    pub(super) fn upsert_owned(payload: serde_json::Value) -> Result<Self, CassieError> {
+        Ok(Self::Upsert(PackedDocument::pack_owned(payload)?))
+    }
 }

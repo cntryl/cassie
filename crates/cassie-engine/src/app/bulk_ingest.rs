@@ -7,10 +7,10 @@ use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
 use crate::sql::ast::CopyStatement;
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
+use cassie_runtime::CassieError;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::CassieError;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
@@ -19,7 +19,7 @@ mod memory;
 mod pressure_tests;
 #[path = "bulk_ingest/row.rs"]
 mod row;
-use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};
+use row::{CopyInputRow, CopyRowOutcome, convert_copy_row};
 #[path = "bulk_ingest/row_claims.rs"]
 mod row_claims;
 #[path = "bulk_ingest/target.rs"]
@@ -441,7 +441,7 @@ impl Cassie {
             seen_ids.insert(row_id.clone());
             let keys = working.new_row_keys(staging, &statement.table, &constraints, &prepared)?;
             references.collect(&statement.table, &keys, &prepared, schema.as_ref())?;
-            staging.stage_document_write(&statement.table, row_id, &prepared)?;
+            staging.stage_document_write_owned(&statement.table, row_id, prepared)?;
             affected = affected.saturating_add(1);
             if affected == 1 {
                 controls.copy_row_staged(1)?;

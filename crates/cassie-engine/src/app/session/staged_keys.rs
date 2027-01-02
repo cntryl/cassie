@@ -12,6 +12,7 @@ use std::sync::Arc;
 use cassie_runtime::CassieError;
 use cassie_runtime::controls::QueryMemoryReservation;
 
+use super::TransactionRowChange;
 use super::collection_changes::{StagedRow, sum};
 use super::shared_list::SharedList;
 use crate::app::unique_rules::{KeyDefinition, UniqueKey};
@@ -64,9 +65,12 @@ impl StagedKeys {
     ) -> Result<Option<String>, CassieError> {
         if rows.len() <= COMPARED_ROWS {
             for row in rows.iter() {
-                if except != Some(row.id.as_str())
-                    && definition.key_of_change(&row.change)?.as_ref() == Some(key)
-                {
+                if except == Some(row.id.as_str()) {
+                    continue;
+                }
+                let _derivation_memory =
+                    KeyedRow::reserve_derivation(row_memory, Some(row), None, 1)?;
+                if definition.key_of_change(&row.change)?.as_ref() == Some(key) {
                     return Ok(Some(row.id.clone()));
                 }
             }
@@ -134,6 +138,7 @@ impl StagedKeys {
         definition: &Arc<KeyDefinition>,
     ) -> Result<(), CassieError> {
         for row in rows.iter() {
+            let _derivation_memory = KeyedRow::reserve_derivation(row_memory, Some(row), None, 1)?;
             if let Some(added) = KeyedRow::new(definition, row)? {
                 self.reserve(added.reserved_bytes(), row_memory)?;
                 self.directories
@@ -154,6 +159,11 @@ impl StagedKeys {
         added: Option<&Arc<StagedRow>>,
         row_memory: Option<&QueryMemoryReservation>,
     ) -> Result<KeyChanges, CassieError> {
+        if self.directories.is_empty() {
+            return Ok(KeyChanges(Vec::new()));
+        }
+        let _derivation_memory =
+            KeyedRow::reserve_derivation(row_memory, removed, added, self.directories.len())?;
         let keyed = |definition: &KeyDefinition, row: Option<&Arc<StagedRow>>| {
             row.map_or(Ok(None), |row| KeyedRow::new(definition, row))
         };
@@ -280,6 +290,42 @@ impl KeyedRow {
     fn reserved_bytes(&self) -> usize {
         self.key_bytes() + SharedList::<Self>::CHUNK_BYTES
     }
+
+    /// Bounds a decoded row and the temporary values and encoded key created from it.
+    fn derivation_bytes(row: Option<&Arc<StagedRow>>) -> Result<usize, CassieError> {
+        let Some(row) = row else {
+            return Ok(0);
+        };
+        let TransactionRowChange::Upsert(payload) = &row.change else {
+            return Ok(0);
+        };
+        let payload_bytes = payload.unpacked_bytes();
+        sum(&[
+            payload.unpacking_bytes(),
+            payload_bytes,
+            payload_bytes,
+            row.id.capacity(),
+        ])
+    }
+
+    fn reserve_derivation(
+        row_memory: Option<&QueryMemoryReservation>,
+        first: Option<&Arc<StagedRow>>,
+        second: Option<&Arc<StagedRow>>,
+        repeats: usize,
+    ) -> Result<Option<QueryMemoryReservation>, CassieError> {
+        let per_key = sum(&[
+            Self::derivation_bytes(first)?,
+            Self::derivation_bytes(second)?,
+        ])?;
+        let mut bytes = 0;
+        for _ in 0..repeats {
+            bytes = sum(&[bytes, per_key])?;
+        }
+        row_memory
+            .map(|memory| memory.try_sibling(bytes))
+            .transpose()
+    }
 }
 
 #[cfg(test)]
@@ -294,6 +340,7 @@ mod tests {
     use crate::config::CassieRuntimeLimits;
     use crate::types::DataType;
 
+    /// Refs #2766.
     #[test]
     fn should_reserve_payload_decode_before_deriving_staged_keys() {
         // Arrange
@@ -322,8 +369,12 @@ mod tests {
             .in_key_order(&definition)
             .expect("establish unique-key directory");
         let used = controls.current_query_memory_bytes();
+        let filler_bytes = BUDGET
+            .checked_sub(used)
+            .and_then(|available| available.checked_sub(REMAINING))
+            .expect("setup fits with the decode headroom");
         let _filler = controls
-            .reserve_query_memory(BUDGET - used - REMAINING)
+            .reserve_query_memory(filler_bytes)
             .expect("leave room for row staging but not payload decode");
 
         let mut fields = Map::new();

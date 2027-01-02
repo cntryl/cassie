@@ -1,4 +1,4 @@
-use super::{parse_copy_request, split_copy_where};
+use super::{parse_copy_request, split_copy_where, CopyTarget};
 
 #[test]
 fn should_parse_copy_where_at_the_start_of_the_option_tail() {
@@ -103,4 +103,80 @@ fn should_accept_stdin_as_well_as_stdout_in_both_copy_directions() {
 
     // Assert
     assert_eq!(accepted, [true, true], "{statements:?}");
+}
+
+/// Refs #2873.
+#[test]
+fn should_accept_copy_keywords_next_to_a_parenthesis() {
+    // Arrange
+    let statements = [
+        "COPY t TO STDOUT WITH(FORMAT csv)",
+        "COPY t FROM STDIN(FORMAT csv)",
+        "COPY(SELECT 1) TO STDOUT",
+        "COPY(SELECT 1)TO STDOUT",
+        "COPY t(a)FROM STDIN",
+        "COPY t FROM STDIN WHERE(a = 1)",
+        "COPY t FROM STDIN WITH (FORMAT csv)WHERE a = 1",
+    ];
+
+    // Act
+    let parsed = statements.map(|sql| {
+        let request = parse_copy_request(sql).ok().flatten()?;
+        Some((request.target, request.where_clause))
+    });
+
+    // Assert
+    let table = |columns: &[&str], target_sql: &str| CopyTarget::Table {
+        relation: "t".to_owned(),
+        columns: columns.iter().map(|&column| column.to_owned()).collect(),
+        target_sql: target_sql.to_owned(),
+    };
+    let query = || CopyTarget::Query("SELECT 1".to_owned());
+    let condition = Some("a = 1".to_owned());
+    assert_eq!(
+        parsed,
+        [
+            Some((table(&[], "t"), None)),
+            Some((table(&[], "t"), None)),
+            Some((query(), None)),
+            Some((query(), None)),
+            Some((table(&["a"], "t(a)"), None)),
+            Some((table(&[], "t"), condition.clone())),
+            Some((table(&[], "t"), condition)),
+        ]
+    );
+}
+
+/// Refs #2873.
+#[test]
+fn should_scan_escape_and_dollar_quoted_literals_in_copy() {
+    // Arrange
+    let quotes = [
+        "COPY t TO STDOUT WITH (FORMAT csv, QUOTE E'\\'')",
+        "COPY t TO STDOUT WITH (FORMAT csv, QUOTE $$'$$)",
+        "COPY t TO STDOUT CSV QUOTE E'\\''",
+    ];
+    let queries = [
+        r"SELECT E'a\'b'",
+        "SELECT $$it's$$",
+        "SELECT $q$) TO STDOUT ($q$",
+        r#"SELECT E'\') TO ' AS "a""b""#,
+    ];
+
+    // Act
+    let quote_values = quotes.map(|sql| {
+        let request = parse_copy_request(sql).ok().flatten()?;
+        Some(request.quote)
+    });
+    let targets = queries.map(|query| {
+        let request = parse_copy_request(&format!("COPY ({query}) TO STDOUT"));
+        Some(request.ok().flatten()?.target)
+    });
+
+    // Assert
+    assert_eq!(quote_values, [Some('\''); 3]);
+    assert_eq!(
+        targets,
+        queries.map(|query| Some(CopyTarget::Query(query.to_owned())))
+    );
 }

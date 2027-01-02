@@ -137,3 +137,23 @@ fn should_load_three_dimensions_as_well_as_quoted_elements_as_well_as_refuse_a_r
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2873.
+#[test]
+fn should_run_copy_with_keywords_next_to_a_parenthesis() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (a INT, b TEXT)"]);
+    let script = [
+        sql("COPY t(a, b)FROM STDIN(FORMAT csv)")
+            .copy_input("1,it's\n")
+            .completes("COPY 1"),
+        sql("COPY(SELECT a, b FROM t)TO STDOUT WITH(FORMAT csv)").returns(&["1,it's"]),
+        sql(r"COPY (SELECT E'a\'b', $$it's$$) TO STDOUT").returns(&["a'b\tit's"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

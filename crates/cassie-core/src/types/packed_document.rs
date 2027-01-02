@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Number, Value};
 
-use crate::request::accounted::{json::retained_bytes, AccountingError};
+use crate::request::accounted::{AccountingError, json::retained_bytes};
 
 const NULL: u8 = 0;
 const FALSE: u8 = 1;
@@ -243,7 +243,7 @@ impl<'a> Reader<'a> {
 mod tests {
     use std::borrow::Cow;
 
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::PackedDocument;
 
@@ -319,19 +319,25 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_a_long_text_without_a_copy() {
+    fn should_move_a_long_text_without_copying_it() {
         // Arrange
         let mut text = String::with_capacity(20_000);
         text.push_str(&"x".repeat(10_000));
-        let roomy = json!({"id": 1, "text": text});
-        let exact = roomy.clone();
+        let value = json!({"id": 1, "text": text});
+        let text_address = value["text"].as_str().expect("text value").as_ptr();
+        let expected = value.clone();
 
         // Act
-        let packed = PackedDocument::pack(&exact).expect("long text");
-        let same = PackedDocument::pack(&roomy).expect("long text with room");
+        let packed = PackedDocument::pack_owned(value).expect("long text");
+        let same = PackedDocument::pack_owned(expected.clone()).expect("second long text");
 
         // Assert
-        assert!(matches!(packed.unpack(), Cow::Borrowed(value) if *value == exact));
+        assert!(matches!(
+            packed.unpack(),
+            Cow::Borrowed(value)
+                if *value == expected
+                    && value["text"].as_str().expect("stored text").as_ptr() == text_address
+        ));
         assert_eq!(packed.unpacking_bytes(), 0);
         assert_eq!(packed.heap_bytes(), packed.unpacked_bytes());
         assert_eq!(packed, same);

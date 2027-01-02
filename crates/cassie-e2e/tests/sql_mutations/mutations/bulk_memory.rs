@@ -355,3 +355,46 @@ fn should_stage_wide_rows_within_a_few_times_their_size() {
         ]]
     );
 }
+
+/// Refs #2766.
+#[test]
+fn should_refuse_compact_copy_decode_when_a_unique_directory_exceeds_the_budget() {
+    // Arrange
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 3 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("compact-copy-unique-decode-memory", &[], config);
+    fixture
+        .execute("CREATE TABLE compact_copy (id INT PRIMARY KEY, payload JSONB)")
+        .expect("create table");
+    fixture.execute("BEGIN").expect("begin transaction");
+    let small_rows = (1..=20)
+        .map(|id| format!("{id},{{}}\n"))
+        .collect::<String>();
+    let object = (0..10_000)
+        .map(|field| format!("\"k{field}\":\"v\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!("{{{object}}}");
+    let csv = format!("{small_rows}21,\"{}\"\n", json.replace('"', "\"\""));
+    let statement = cassie::sql::ast::CopyStatement {
+        table: "compact_copy".to_owned(),
+        columns: Vec::new(),
+        format: cassie::sql::ast::CopyFormat::Csv,
+        header: false,
+    };
+
+    // Act
+    let copied = fixture
+        .cassie
+        .copy_from_csv_stdin(&fixture.session, &statement, csv.as_bytes());
+    fixture.execute("ROLLBACK").expect("rollback transaction");
+    let rows = fixture.rows("SELECT count(*) FROM compact_copy");
+
+    // Assert
+    let error = copied.expect_err("unadmitted compact-row decode must be refused");
+    assert!(
+        error.to_string().contains("query memory budget exceeded"),
+        "{error}"
+    );
+    assert_eq!(rows, vec![vec![cassie::types::Value::Int64(0)]]);
+}

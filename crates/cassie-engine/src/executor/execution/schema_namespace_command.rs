@@ -151,6 +151,7 @@ fn drop_cascaded_objects(
     transactional: bool,
 ) -> Result<(), QueryError> {
     drop_schema_types(cassie, schema)?;
+    cascade::drop_outside_dependents(cassie, schema)?;
     cascade::drop_maintained_objects(cassie, schema)?;
     crate::executor::execution::materialized_projection::drop_materialized_relations_in_schema(
         cassie, schema,

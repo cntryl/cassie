@@ -241,32 +241,28 @@ fn create_retrieval_indexes(
     match case {
         RetrievalCase::VectorHnsw | RetrievalCase::Hybrid => {
             evidence.entered(RetrievalPhase::BuildHnsw);
-            cassie
-                .execute_sql(
-                    session,
-                    &format!(
-                        "CREATE INDEX retrieval_embedding_hnsw ON {COLLECTION} USING vector \
+            crate::support_sql::build_with_default_budget(
+                cassie,
+                session,
+                &format!(
+                    "CREATE INDEX retrieval_embedding_hnsw ON {COLLECTION} USING vector \
                      (embedding) WITH (source_field = body, metric = l2, index_type = hnsw, \
                      m = 8, ef_construction = 64, ef_search = 64)"
-                    ),
-                    vec![],
-                )
-                .expect("create HNSW index");
+                ),
+            );
             evidence.returned(RetrievalPhase::BuildHnsw);
         }
         RetrievalCase::VectorIvfFlat => {
             evidence.entered(RetrievalPhase::BuildIvfFlat);
-            cassie
-                .execute_sql(
-                    session,
-                    &format!(
-                        "CREATE INDEX retrieval_embedding_ivf ON {COLLECTION} USING vector \
+            crate::support_sql::build_with_default_budget(
+                cassie,
+                session,
+                &format!(
+                    "CREATE INDEX retrieval_embedding_ivf ON {COLLECTION} USING vector \
                      (embedding) WITH (source_field = body, metric = l2, index_type = ivfflat, \
                      lists = 4, probes = 4, training_sample_size = 64, training_seed = 7)"
-                    ),
-                    vec![],
-                )
-                .expect("create IVFFlat index");
+                ),
+            );
             evidence.returned(RetrievalPhase::BuildIvfFlat);
         }
         RetrievalCase::Fulltext | RetrievalCase::VectorExact => {}

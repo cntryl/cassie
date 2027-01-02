@@ -438,6 +438,10 @@ impl Cassie {
 mod commit_catalog_wait_tests;
 
 #[cfg(test)]
+#[path = "query_transactions/commit_gate_wait_tests.rs"]
+mod commit_gate_wait_tests;
+
+#[cfg(test)]
 #[path = "query_transactions/output_admission_tests.rs"]
 mod output_admission_tests;
 

@@ -27,7 +27,11 @@ fn open_writer() -> (Cassie, CassieSession) {
 }
 
 /// Commits with a short deadline while this thread keeps `held`.
-fn commit_behind<G>(cassie: &Cassie, writer: &CassieSession, held: G) -> Result<(), CassieError> {
+pub(super) fn commit_behind<G>(
+    cassie: &Cassie,
+    writer: &CassieSession,
+    held: G,
+) -> Result<(), CassieError> {
     let limits = CassieRuntimeLimits {
         query_timeout_ms: 20,
         ..CassieRuntimeLimits::default()

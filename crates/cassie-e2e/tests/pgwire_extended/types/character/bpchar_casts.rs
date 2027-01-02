@@ -132,3 +132,58 @@ fn should_use_character_trailing_blank_semantics_in_simple_and_prepared_selects(
     assert_eq!(wire::data_rows(ordinary), expected);
     assert_eq!(wire::data_rows(executed), expected);
 }
+
+/// Refs #2779.
+#[test]
+fn should_apply_bpchar_semantics_to_declared_prepared_parameters() {
+    // Arrange
+    let statement = "bpchar_typed_parameters";
+    let portal = "bpchar_typed_parameters_portal";
+    let sql = "SELECT nullif('abc '::bpchar, $1) IS NULL AS nullif_matches, \
+        length($2) AS unbounded_length";
+    let steps = vec![
+        Step::ParseFlush(wire::parse_frame_with_types(
+            statement,
+            sql,
+            &[1_042, 1_042],
+        )),
+        Step::ThroughReady(vec![
+            wire::describe_statement_frame(statement),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame(portal, statement, &["abc", "abc  "]),
+            wire::describe_portal_frame(portal),
+            wire::execute_frame(portal),
+            wire::sync_frame(),
+        ]),
+    ];
+
+    // Act
+    let batches = run_script("issue-2779-bpchar-typed-parameters", steps);
+    let described = &batches[1];
+    let executed = &batches[2];
+
+    // Assert
+    assert_eq!(wire::error_code(&batches[0]), None, "Parse must succeed");
+    assert_eq!(wire::error_code(described), None, "Describe must succeed");
+    assert_eq!(
+        wire::error_code(executed),
+        None,
+        "Bind/Execute must succeed"
+    );
+    assert_eq!(
+        wire::parse_parameter_description(
+            &described
+                .iter()
+                .find(|(tag, _)| *tag == b't')
+                .expect("typed bpchar ParameterDescription")
+                .1
+        ),
+        vec![1_042, 1_042]
+    );
+    assert_eq!(
+        wire::data_rows(executed),
+        vec![vec![Some("t".to_owned()), Some("3".to_owned())]]
+    );
+}

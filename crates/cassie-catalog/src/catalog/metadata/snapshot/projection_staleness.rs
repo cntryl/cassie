@@ -7,6 +7,40 @@ use crate::catalog::{
 use cassie_runtime::controls::QueryExecutionControls;
 
 impl Catalog {
+    /// Takes the record of each table from `live` unless the pending change
+    /// stores one. A statement that only loads records again can hold one from
+    /// before the table's hashes were completed (#2794).
+    pub fn keep_live_table_records(&self, live: &Self, stores: impl Fn(&str) -> bool) {
+        // One lock at a time: other catalog writers take them in another order.
+        let live_records = live.state.projections().read();
+        let completed = self
+            .state
+            .projections()
+            .read()
+            .iter()
+            .filter(|(_, record)| record.materialized.is_none())
+            .filter_map(|(name, record)| {
+                let current = live_records.get(name)?;
+                let (before, after) = (&record.hashes.root, &current.hashes.root);
+                let completed = before.state != after.state
+                    || before.digest != after.digest
+                    || before.last_computed_ms != after.last_computed_ms;
+                (completed && current.materialized.is_none() && !stores(name))
+                    .then(|| (name.clone(), current.clone()))
+            })
+            .collect::<Vec<_>>();
+        drop(live_records);
+        for (name, record) in completed {
+            let table = |catalog: &Self| {
+                let collections = catalog.state.collections().read();
+                collections.get(&name).map(|table| table.storage_id)
+            };
+            if table(self).is_some() && table(self) == table(live) {
+                self.state.projections().write().insert(name, record);
+            }
+        }
+    }
+
     pub fn publish_materialized_projection_stale_mark(
         &self,
         collection: &str,

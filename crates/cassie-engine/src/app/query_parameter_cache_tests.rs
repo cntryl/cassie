@@ -298,7 +298,7 @@ fn should_report_parameterless_user_schema_diagnostic_cache_hits() {
         &[],
         ExecutionMode::SimpleQuery,
         session.database.clone(),
-        &path,
+        &cassie.binding_search_path(&session),
     );
     // Assert
     assert_eq!(rows, [vec![Value::String("\\x01".to_owned())]]);

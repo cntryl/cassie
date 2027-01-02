@@ -119,8 +119,8 @@ impl CassieSession {
         Some(tables.schema())
     }
 
-    /// The search path by which statements are cached. It names the temporary
-    /// schema, so that no other session finds a plan over its tables.
+    /// The search path as written, with the temporary schema at its end. A
+    /// cached plan has the resolved path of `Cassie::binding_search_path`.
     pub(crate) fn cached_search_path(&self) -> Vec<String> {
         let mut path = self.search_path();
         path.extend(self.used_temporary_schema().map(str::to_owned));

@@ -122,7 +122,6 @@ impl Cassie {
         sql_fingerprint: u64,
         parameter_type_oids: &[i32],
         database: Option<String>,
-        search_path: &[String],
         session: &CassieSession,
     ) -> Option<PlanCacheKey> {
         if !Self::is_prepared_dml_statement(&parsed.statement)
@@ -142,7 +141,7 @@ impl Cassie {
             parameter_type_oids,
             ExecutionMode::ExtendedQuery,
             database,
-            search_path,
+            &self.binding_search_path(session),
         );
         key.dml = Some(DmlPlanIdentity {
             target,
@@ -192,7 +191,7 @@ impl Cassie {
             && dml.target_revision == revision
             && dml.catalog_epoch == catalog_epoch
             && key.database == session.database
-            && key.search_path == session.search_path()
+            && key.search_path == self.binding_search_path(session)
             && dml.parameter_oids == parameter_type_oids)
     }
 
@@ -213,7 +212,6 @@ impl Cassie {
             sql_fingerprint,
             parameter_types,
             session.database.clone(),
-            &session.search_path(),
             session,
         );
         controls.check_interruption()?;

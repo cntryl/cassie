@@ -180,16 +180,17 @@ fn hnsw_windows(request: &AnnRequest<'_>) -> Result<AnnOutcome, QueryError> {
 fn ivfflat_windows(request: &AnnRequest<'_>) -> Result<AnnOutcome, QueryError> {
     let cap = request.candidate_cap();
     let target = request.target();
-    let Some(snapshot) = request
+    let snapshot = match request
         .cassie
         .midge
         .get_ivfflat_training_manifest_controlled(
             request.collection,
             request.stored_field,
             &request.controls.storage_request(),
-        )?
-    else {
-        return Ok(AnnOutcome::Declined("missing-training".to_string()));
+        ) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return Ok(AnnOutcome::Declined("missing-training".to_string())),
+        Err(error) => return storage_decline(error.into(), "ivfflat fallback:"),
     };
     let (generation, mut training, membership_count, manifest_reads, manifest_memory) =
         snapshot.into_parts();

@@ -1,6 +1,6 @@
 //! Per-row conversion of decoded COPY fields into document payloads.
 
-use super::{copy_value_to_json, CopyColumn, CopyIngestOptions, CopySkippedRow};
+use super::{copy_value_to_json, Cassie, CopyColumn, CopyIngestOptions, CopySkippedRow};
 use crate::types::{enum_type::ENUM_STORAGE_KEY, DataType, EnumInputError, EnumRef, EnumValue};
 use cassie_catalog::FieldMeta;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -143,8 +143,30 @@ fn copy_field(
             )?;
             Ok((member.to_storage_json(), Some(memory)))
         }
-        _ => copy_value_to_json(value, field, controls),
+        _ => {
+            let converted = copy_value_to_json(value, field, controls)?;
+            if diagnostic_memory.is_some() {
+                check_text_of_skippable_row(&converted.0, field, controls)?;
+            }
+            Ok(converted)
+        }
     }
+}
+
+/// The conversion takes any text for these types, and the later check of the
+/// whole document would end a `COPY` that skips bad rows.
+fn check_text_of_skippable_row(
+    value: &serde_json::Value,
+    field: &FieldMeta,
+    controls: &QueryExecutionControls,
+) -> Result<(), CassieError> {
+    let (DataType::Uuid | DataType::Char { .. } | DataType::Varchar { .. }, Some(text)) =
+        (field.data_type.flattened(), value.as_str())
+    else {
+        return Ok(());
+    };
+    let _copy = controls.reserve_query_memory(text.len())?;
+    Cassie::stored_field_value(field, value).map(|_| ())
 }
 
 fn copy_enum_label(

@@ -135,7 +135,7 @@ fn all_manifests_current(
     Ok(true)
 }
 
-fn column_conflict() -> CassieError {
+pub(super) fn column_conflict() -> CassieError {
     CassieError::from(cntryl_midge::MidgeError::WriteConflict(
         "column index maintenance proof changed".to_owned(),
     ))

@@ -229,12 +229,7 @@ impl Midge {
             if writes.0.len() > PROJECTION_OUTPUT_WRITE_BATCH_SIZE {
                 return Ok(None);
             }
-            Self::populate_projection_hash_metadata(
-                &mut metadata,
-                &hashes.rows,
-                &hashes.ranges,
-                &hashes.root,
-            );
+            Self::populate_projection_hash_metadata(&mut metadata, &hashes.root);
         }
         Self::save_projection_metadata_to_tx(&mut writes, &metadata)?;
         let marker = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);

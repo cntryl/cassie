@@ -4,8 +4,8 @@ use std::mem::size_of;
 
 use super::{
     build_root_hash_record, compute_row_hash_record, range_hash_record, require_complete_hashes,
-    row_record, CassieError, IntegrityCounts, Midge, Query, RangeHashRecord, RowHashRecord,
-    StoredHashState, RANGE_SEGMENT_SIZE,
+    row_record, CassieError, IntegrityCounts, Midge, Query, RangeHashRecord, RootHashRecord,
+    RowHashRecord, StoredHashState, RANGE_SEGMENT_SIZE,
 };
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
 
@@ -33,7 +33,7 @@ fn range_hash_bytes(record: &RangeHashRecord) -> usize {
 
 /// Computes the root of row hashes that arrive in the order of their ids. It
 /// keeps the rows of one range and the hashes of the ranges before it.
-struct RootOfRows<'a> {
+pub(super) struct RootOfRows<'a> {
     collection: &'a str,
     schema_epoch: u32,
     row_count: usize,
@@ -44,7 +44,7 @@ struct RootOfRows<'a> {
 }
 
 impl<'a> RootOfRows<'a> {
-    fn new(
+    pub(super) fn new(
         collection: &'a str,
         schema_epoch: u32,
         controls: &StorageRequestContext<'_>,
@@ -60,7 +60,7 @@ impl<'a> RootOfRows<'a> {
         })
     }
 
-    fn push(&mut self, row: RowHashRecord) -> Result<(), CassieError> {
+    pub(super) fn push(&mut self, row: RowHashRecord) -> Result<(), CassieError> {
         self.rows_memory.try_grow(row_hash_bytes(&row))?;
         self.rows.push(row);
         self.row_count += 1;
@@ -88,7 +88,12 @@ impl<'a> RootOfRows<'a> {
         Ok(())
     }
 
-    fn digest(mut self, generation: u64) -> Result<String, CassieError> {
+    fn digest(self, generation: u64) -> Result<String, CassieError> {
+        Ok(self.finish(generation)?.root.digest)
+    }
+
+    /// The root and the hashes of all ranges.
+    pub(super) fn finish(mut self, generation: u64) -> Result<FinishedHashes, CassieError> {
         self.close_range()?;
         let root = build_root_hash_record(
             self.collection,
@@ -98,8 +103,19 @@ impl<'a> RootOfRows<'a> {
             self.row_count,
             &self.ranges,
         );
-        Ok(root.digest)
+        Ok(FinishedHashes {
+            root,
+            ranges: self.ranges,
+            _memory: self.ranges_memory,
+        })
     }
+}
+
+/// The hashes above the rows, with the memory that the ranges take.
+pub(super) struct FinishedHashes {
+    pub(super) root: RootHashRecord,
+    pub(super) ranges: Vec<RangeHashRecord>,
+    _memory: QueryMemoryReservation,
 }
 
 /// The next readable row hash. Keys end in the row id, so the hashes arrive in
@@ -138,18 +154,17 @@ pub(super) fn verify_projection_hash_component(
     let mut stored_root = RootOfRows::new(collection, row_schema.schema_version, &controls)?;
     let mut expected_root = RootOfRows::new(collection, row_schema.schema_version, &controls)?;
 
-    let stored_name = midge.canonical_collection_name(collection);
-    let tx = midge.begin_data_readonly_tx_for(&stored_name)?;
-    require_complete_hashes(&tx, &stored_name)?;
+    let tx = midge.begin_data_readonly_tx_for(collection)?;
+    require_complete_hashes(&tx, collection)?;
     let mut scan = tx
-        .scan(&Query::new().prefix(Midge::row_hash_prefix(&stored_name).into()))
+        .scan(&Query::new().prefix(Midge::row_hash_prefix(collection).into()))
         .map_err(CassieError::from)?;
-    let mut stored = next_stored_hash(&stored_name, &mut scan)?;
+    let mut stored = next_stored_hash(collection, &mut scan)?;
     midge.visit_table_rows(collection, |row| {
         // A hash without a row counts only for the stored root.
         while let Some(orphan) = stored.take_if(|stored| stored.row_id < row.id) {
             stored_root.push(orphan)?;
-            stored = next_stored_hash(&stored_name, &mut scan)?;
+            stored = next_stored_hash(collection, &mut scan)?;
         }
         let expected = compute_row_hash_record(
             collection,
@@ -166,7 +181,7 @@ pub(super) fn verify_projection_hash_component(
                 stats.stale += 1;
             }
             stored_root.push(actual)?;
-            stored = next_stored_hash(&stored_name, &mut scan)?;
+            stored = next_stored_hash(collection, &mut scan)?;
         } else {
             stats.missing += 1;
         }
@@ -174,7 +189,7 @@ pub(super) fn verify_projection_hash_component(
     })?;
     while let Some(orphan) = stored.take() {
         stored_root.push(orphan)?;
-        stored = next_stored_hash(&stored_name, &mut scan)?;
+        stored = next_stored_hash(collection, &mut scan)?;
     }
 
     let root = midge.root_hash(collection)?;

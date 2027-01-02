@@ -21,6 +21,8 @@ mod hash_metadata;
 #[path = "verification/hash_rebuild.rs"]
 mod hash_rebuild;
 pub(super) use hash_rebuild::{BufferedHashFinish, HashDebtCleanup, HashRefreshError};
+#[path = "verification/hash_repair.rs"]
+mod hash_repair;
 #[path = "verification/row_record.rs"]
 mod row_record;
 #[path = "verification/snapshot.rs"]
@@ -353,7 +355,7 @@ impl Midge {
         })?;
         report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
 
-        self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
+        self.update_projection_hash_metadata(&collection, &root)?;
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterHashPublication)?;
         Ok((report, root))
     }
@@ -416,6 +418,8 @@ impl Midge {
         metadata: bool,
     ) -> Result<IntegrityCheckReport, CassieError> {
         let started = std::time::Instant::now();
+        // The stored hashes include the full name of the table.
+        let collection = &self.canonical_collection_name(collection);
         let mut checked_components = Vec::new();
         let mut skipped_components = Vec::new();
         let mut stats = IntegrityCounts::default();

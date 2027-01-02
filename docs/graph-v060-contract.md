@@ -693,6 +693,8 @@ is required and non-negative; `k` is positive; direction is `out`, `in`, or
 `both`. NULL labels mean all edge labels and an empty array selects none;
 NULL elements inside a non-NULL labels array return `22004`. Explicit NULL
 `direction` or `k` returns `22004`; omitting them uses their defaults.
+`weight_property` and `edge_labels` are matched to the exact stored names:
+`Road` and `road` are different labels.
 NULL `max_cost` means no limit; otherwise it is finite, non-negative and
 inclusive. Required NULL arguments return `22004`; invalid bounds or direction
 return `22023`. A well-formed edge reference supplied as source or target

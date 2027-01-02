@@ -134,7 +134,8 @@ RESTORE DATABASE restored FROM STDIN;
 
 These commands use `CopyOut`/streaming `CopyIn`, are administrative operations,
 and are rejected inside explicit transactions and unsupported extended-query
-paths. Whole-server snapshots remain filesystem copies and therefore include
+paths. A cancel request ends either command with `57014`; a canceled restore
+removes its staged database. Whole-server snapshots remain filesystem copies and therefore include
 the dynamic database families together with `cf0` and `cf1`.
 
 ## Admission and logical image consistency
@@ -177,7 +178,9 @@ identifiers retain their case. Restored views select their stored routine
 identities within the target database. Restored index definitions and pending
 publications use the target's catalog keys. Restore retains assigned index OIDs
 and persists any legacy collision reassignment before registering the target.
-Database-local row and sidecar keys retain their physical identifiers. Advancing
+Database-local row and sidecar keys retain their physical identifiers. Restore
+finishes the drops that waited for a reader at the time of the backup, so their
+tables, indexes and views are not in the restored database. Advancing
 the durable allocator past those imported identities prevents their reuse after
 restart.
 Images carrying an earlier pre-release layout require recreation from a 0.1.0

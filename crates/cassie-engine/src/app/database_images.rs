@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::Cassie;
+use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -77,6 +78,7 @@ enum RestorePhase {
 /// separately for rewrite on restore; data-family records are copied raw.
 pub struct DatabaseBackupStream {
     cassie: Cassie,
+    cancellation: QueryCancellationHandle,
     snapshot: Option<Arc<NativeStatementSnapshot>>,
     source_database: String,
     source_physical_family: String,
@@ -103,7 +105,7 @@ impl DatabaseBackupStream {
     ///
     /// # Errors
     ///
-    /// Returns an error if a frame cannot be encoded.
+    /// Returns an error if a frame cannot be encoded or the backup is canceled.
     pub fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, CassieError> {
         if matches!(self.phase, BackupPhase::Failed) {
             return Err(CassieError::Storage(
@@ -118,6 +120,7 @@ impl DatabaseBackupStream {
         }
 
         while self.pending.len() < IMAGE_CHUNK_BYTES {
+            self.check_canceled()?;
             match self.phase {
                 BackupPhase::Header => self.enqueue_header()?,
                 BackupPhase::Catalog => {
@@ -192,8 +195,16 @@ impl DatabaseBackupStream {
         if self.pending.is_empty() {
             return Ok(None);
         }
+        self.check_canceled()?;
         let length = self.pending.len().min(IMAGE_CHUNK_BYTES);
         Ok(Some(self.pending.drain(..length).collect()))
+    }
+
+    fn check_canceled(&self) -> Result<(), CassieError> {
+        if self.cancellation.is_canceled() {
+            return Err(CassieError::QueryCanceled);
+        }
+        Ok(())
     }
 
     fn enqueue_header(&mut self) -> Result<(), CassieError> {
@@ -279,6 +290,7 @@ pub struct DatabaseRestoreSession {
     catalog_entries: Vec<(Vec<u8>, Vec<u8>)>,
     catalog_memory: QueryMemoryReservation,
     controls: QueryExecutionControls,
+    cancellation: QueryCancellationHandle,
     writes: staged_writes::StagedWrites,
     hasher: Sha256,
     catalog_count: u64,
@@ -416,6 +428,7 @@ impl DatabaseRestoreSession {
             &header.source_database,
             &header.storage_layout_version,
             &std::mem::take(&mut self.catalog_entries),
+            &self.cancellation,
         );
         self.catalog_memory.shrink_to(0);
         self.phase = RestorePhase::Closed;
@@ -612,12 +625,29 @@ impl Cassie {
         &self,
         database: &str,
     ) -> Result<DatabaseBackupStream, CassieError> {
+        self.begin_cancelable_database_backup(database, &QueryCancellationHandle::new())
+    }
+
+    /// Begin a backup that ends at its next chunk once `cancellation` fires.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the source database or its family is unavailable, or
+    /// if the backup is canceled.
+    #[doc(hidden)]
+    pub fn begin_cancelable_database_backup(
+        &self,
+        database: &str,
+        cancellation: &QueryCancellationHandle,
+    ) -> Result<DatabaseBackupStream, CassieError> {
         let metadata = self.midge.get_database(database)?.ok_or_else(|| {
             CassieError::NotFound(format!("database '{database}' does not exist"))
         })?;
         let schema_epoch = self.midge.schema_epoch()?;
         let storage_layout_version = self.midge.storage_layout_version()?;
-        let controls = self.runtime.query_controls(std::time::Instant::now());
+        let controls = self
+            .runtime
+            .query_controls_with_cancellation(std::time::Instant::now(), cancellation.clone());
         let snapshot = NativeStatementSnapshot::capture(
             &self.midge,
             database,
@@ -632,6 +662,7 @@ impl Cassie {
             cassie_storage::adapter::graph_catalog_entries::owns_reserved_schema(&raw_entries);
         let mut stream = DatabaseBackupStream {
             cassie: self.clone(),
+            cancellation: cancellation.clone(),
             source_database: metadata.name.clone(),
             source_physical_family: metadata.physical_family,
             schema_epoch,
@@ -668,9 +699,26 @@ impl Cassie {
         &self,
         target_database: &str,
     ) -> Result<DatabaseRestoreSession, CassieError> {
+        self.begin_cancelable_database_restore(target_database, &QueryCancellationHandle::new())
+    }
+
+    /// Begin a restore that fails once `cancellation` fires before publication.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the target name is invalid, the target already exists,
+    /// or staging cannot start.
+    #[doc(hidden)]
+    pub fn begin_cancelable_database_restore(
+        &self,
+        target_database: &str,
+        cancellation: &QueryCancellationHandle,
+    ) -> Result<DatabaseRestoreSession, CassieError> {
         let target_database = crate::sql::binder::normalize_database_name(target_database.trim())?;
         let staged = self.midge.stage_database_family(&target_database)?;
-        let controls = self.runtime.query_controls(std::time::Instant::now());
+        let controls = self
+            .runtime
+            .query_controls_with_cancellation(std::time::Instant::now(), cancellation.clone());
         let catalog_memory = controls.reserve_query_memory(
             std::mem::size_of::<Vec<(Vec<u8>, Vec<u8>)>>()
                 .saturating_add(2 * std::mem::size_of::<usize>()),
@@ -684,6 +732,7 @@ impl Cassie {
             catalog_entries: Vec::new(),
             catalog_memory,
             controls,
+            cancellation: cancellation.clone(),
             writes: staged_writes::StagedWrites::default(),
             hasher: Sha256::new(),
             catalog_count: 0,

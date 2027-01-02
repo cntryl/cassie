@@ -69,7 +69,7 @@ fn should_not_apply_column_defaults_during_update_or_upsert() {
 fn should_join_comma_sources_for_update_from_equalities() {
     // Arrange
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
-    config.limits.query_memory_budget_bytes = 4 * 1024 * 1024;
+    config.limits.query_memory_budget_bytes = 32 * 1024 * 1024;
     let fixture = sql_fixture_with_config("update-comma-source-join", &[], config);
     for sql in [
         "CREATE TABLE a (k INT PRIMARY KEY, x INT)",

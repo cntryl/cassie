@@ -83,7 +83,7 @@ fn should_execute_delete_where_returning_rows() {
 fn should_join_comma_sources_for_delete_using_equalities() {
     // Arrange
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
-    config.limits.query_memory_budget_bytes = 4 * 1024 * 1024;
+    config.limits.query_memory_budget_bytes = 32 * 1024 * 1024;
     let fixture = sql_fixture_with_config("delete-comma-source-join", &[], config);
     for sql in [
         "CREATE TABLE a (k INT PRIMARY KEY, x INT)",

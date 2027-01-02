@@ -346,6 +346,33 @@ pub(crate) fn eval_scalar<R: RowAccess + ?Sized>(
     )
 }
 
+/// Evaluates a constant of a plan under the controls of its statement, so that
+/// what it builds is counted as it is while the statement runs.
+pub(crate) fn eval_constant_scalar(
+    expr: &Expr,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<ScalarValue, QueryError> {
+    let row: Vec<(crate::types::ColumnName, Value)> = Vec::new();
+    let results = result_owner(expr, Some(controls))?;
+    eval_scalar_with_context(
+        &row,
+        expr,
+        EvalContext {
+            params: &[],
+            search_context: None,
+            user_functions,
+            local_args: None,
+            session: None,
+            exists: None,
+            controls: Some(controls),
+            memory: None,
+            deletion_memory: None,
+            results: results.as_ref(),
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

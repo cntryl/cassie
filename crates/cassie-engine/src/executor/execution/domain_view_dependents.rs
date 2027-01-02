@@ -107,10 +107,11 @@ fn selects_from(cassie: &Cassie, view: &ViewMeta, targets: &[ViewMeta]) -> bool 
     else {
         return false;
     };
+    let names = super::view_dependents::DefinitionNames::new(cassie, view);
     crate::sql::binder::select_referenced_relations(&select)
         .iter()
-        .filter_map(|relation| cassie.catalog.get_view(relation))
-        .any(|referenced| targets.iter().any(|target| target.name == referenced.name))
+        .filter_map(|written| names.relation(written))
+        .any(|relation| targets.iter().any(|target| target.name == relation))
 }
 
 /// The views a cascade removes with `domain`: those that cast to it and,

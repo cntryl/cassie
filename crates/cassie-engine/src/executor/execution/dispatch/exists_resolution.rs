@@ -144,6 +144,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
         return resolve_exists_expr(context, expr);
     };
     context.controls.check_interruption()?;
+    let body_context = exists_binding_context(context).for_function_body();
     // A name in a subquery of the body means what it means in one of a query,
     // and after every column the argument of that name.
     let argument = local_args.get(LEGACY_ID_COLUMN);
@@ -151,7 +152,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
     crate::sql::binder::qualify_function_body(
         &mut expr,
         &context.cassie.catalog,
-        &exists_binding_context(context),
+        &body_context,
         argument.is_some(),
     )?;
     let fields = local_args
@@ -202,6 +203,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
     // of the statement that calls it are not among them.
     let no_ctes = CteContext::new();
     let scoped = ExistsResolutionContext {
+        binding_context: context.binding_context.map(|_| &body_context),
         cte_context: &no_ctes,
         outer_row: Some(&row),
         subqueries: None,

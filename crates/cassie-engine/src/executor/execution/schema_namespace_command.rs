@@ -569,7 +569,15 @@ fn prepare_schema_view_renames(
                 schema.clone_from(&next_local);
             }
         }
-        if view.name != current_name
+        let mut moved = false;
+        for relation in &mut view.definition_relations {
+            if object_in_schema(relation, current_schema) {
+                *relation = rewrite_relation_name_for_schema(relation, current_schema, next_schema);
+                moved = true;
+            }
+        }
+        if moved
+            || view.name != current_name
             || view.query != current_query
             || view.function_dependency_search_path != current_function_search_path
         {

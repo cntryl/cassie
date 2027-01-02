@@ -6,8 +6,8 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 2409 |
 | Rust files | 2291 |
-| Rust test declarations | 15507 |
-| Static Rust registration instances | 15519 |
+| Rust test declarations | 15513 |
+| Static Rust registration instances | 15525 |
 | Cargo test targets | 17 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -28,7 +28,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | --- | ---: | ---: |
 | [bench_diagnostics](inventory/bench_diagnostics.md) | 116 | 0 |
 | [cassie_test_support](inventory/cassie_test_support.md) | 8 | 0 |
-| [catalog_security](inventory/catalog_security.md) | 1394 | 0 |
+| [catalog_security](inventory/catalog_security.md) | 1400 | 0 |
 | [compatibility](inventory/compatibility.md) | 587 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 9 | 0 |
 | [everyday_queries](inventory/everyday_queries.md) | 49 | 0 |

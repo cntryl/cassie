@@ -110,7 +110,17 @@ impl BindingContext {
         self
     }
 
+    /// The context for the body of a function that the stored definition calls. Its names
+    /// are the function's own, so the relations of the definition say nothing about them.
+    #[must_use]
+    pub fn for_function_body(mut self) -> Self {
+        self.definition_relations.clear();
+        self
+    }
+
     /// Whether the unqualified `name` can mean `relation` in this context.
+    /// Recorded system relations stay pinned when a user relation of the same
+    /// name appears earlier on the search path.
     #[must_use]
     pub fn admits_relation(&self, name: &str, relation: &str) -> bool {
         let mut known = self

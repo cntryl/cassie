@@ -122,6 +122,11 @@ pub struct ViewMeta {
     pub function_dependency_database: String,
     #[serde(default)]
     pub function_dependency_search_path: Vec<String>,
+    /// The relations that the query read at creation. An unqualified name in it
+    /// means one of them, also when a newer relation of that name comes first
+    /// on the path. Empty in records of an earlier version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definition_relations: Vec<String>,
 }
 
 impl ViewMeta {
@@ -136,6 +141,7 @@ impl ViewMeta {
             function_dependency_ids: Vec::new(),
             function_dependency_database: String::new(),
             function_dependency_search_path: Vec::new(),
+            definition_relations: Vec::new(),
         }
     }
 }

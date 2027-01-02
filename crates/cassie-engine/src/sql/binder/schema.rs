@@ -170,10 +170,16 @@ fn reject_own_name(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let mut waiting = super::select_referenced_relations(query);
+    // Each view that the query reaches names its relations in its own context.
+    let read = |query: &crate::sql::ast::SelectStatement, context: &BindingContext| {
+        super::select_referenced_relations(query)
+            .into_iter()
+            .map(|written| resolve_relation_name(&written, catalog, context).unwrap_or(written))
+            .collect::<Vec<_>>()
+    };
+    let mut waiting = read(query, context);
     let mut seen = HashSet::new();
     while let Some(relation) = waiting.pop() {
-        let relation = resolve_relation_name(&relation, catalog, context).unwrap_or(relation);
         if relation == name {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42P17",
@@ -190,10 +196,11 @@ fn reject_own_name(
         if !seen.insert(relation) {
             continue;
         }
-        let parsed = crate::sql::parse_statement_in_catalog(catalog, context, &view.query)
+        let context = super::stored_definitions::view_context(&view, context.clone());
+        let parsed = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query)
             .map_err(|error| CassieError::InvalidQuery(error.to_string()))?;
         if let QueryStatement::Select(select) = parsed.statement {
-            waiting.extend(super::select_referenced_relations(&select));
+            waiting.extend(read(&select, &context));
         }
     }
     Ok(())

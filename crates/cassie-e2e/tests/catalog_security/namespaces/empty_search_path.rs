@@ -218,6 +218,54 @@ fn should_keep_reading_the_source_that_a_projection_was_created_with() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2790.
+#[test]
+fn should_keep_a_stored_view_on_a_system_relation_after_shadowing() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA system_shadow",
+        "SET search_path TO system_shadow, pg_catalog, public",
+        "CREATE VIEW public.pinned_type AS \
+         SELECT typname FROM pg_type WHERE typname = 'int4'",
+        "CREATE TABLE system_shadow.pg_type (typname TEXT)",
+        "INSERT INTO system_shadow.pg_type VALUES ('shadow')",
+    ]);
+    let script = [
+        sql("SELECT typname FROM pg_type WHERE typname = 'shadow'").returns(&["shadow"]),
+        sql("SELECT typname FROM public.pinned_type").returns(&["int4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2790.
+#[test]
+fn should_not_find_a_system_view_when_dropping_a_shadow_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA system_shadow",
+        "SET search_path TO system_shadow, pg_catalog, public",
+        "CREATE VIEW public.pinned_type AS \
+         SELECT typname FROM pg_type WHERE typname = 'int4'",
+        "CREATE TABLE system_shadow.pg_type (typname TEXT)",
+        "INSERT INTO system_shadow.pg_type VALUES ('shadow')",
+    ]);
+    let script = [
+        sql("ALTER TABLE system_shadow.pg_type DROP COLUMN typname").succeeds(),
+        sql("SELECT typname FROM public.pinned_type").returns(&["int4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2778.
 #[test]
 fn should_rename_only_the_exact_schema_in_a_stored_path() {
@@ -332,6 +380,7 @@ fn should_keep_the_meaning_of_a_stored_query_when_its_table_changes() {
         for (kind, path, newer) in [
             ("VIEW", "public", false),
             ("VIEW", "s1, public", false),
+            ("VIEW", "s1, public", true),
             ("MATERIALIZED VIEW", "public", false),
             ("MATERIALIZED VIEW", "s1, public", false),
             ("MATERIALIZED VIEW", "s1, public", true),
@@ -429,4 +478,161 @@ fn should_tell_two_sources_of_the_same_name_apart_when_a_column_changes() {
 
     // Assert
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Refs #2790.
+#[test]
+fn should_read_the_tables_that_a_view_was_created_with() {
+    // Arrange
+    let queries = [
+        "SELECT a FROM t",
+        "WITH t AS (SELECT a FROM t) SELECT a FROM t",
+        "SELECT x.a FROM u, t x",
+        "SELECT t.a FROM (t CROSS JOIN u)",
+        "SELECT (SELECT a FROM t) AS a",
+        "SELECT 2 AS a FROM u WHERE EXISTS (SELECT 1 FROM t WHERE a = 2)",
+        "SELECT 2 AS a FROM u WHERE 2 IN (SELECT a FROM t)",
+        "SELECT d.a FROM u, LATERAL (SELECT a FROM t WHERE t.id = u.id) d",
+        "SELECT a FROM t UNION SELECT a FROM t",
+        "SELECT a FROM inner_view",
+        "SELECT max(a) AS a FROM t HAVING max(a) = (SELECT max(a) FROM t)",
+    ];
+    let setup = [
+        "CREATE SCHEMA s1",
+        "CREATE TABLE t (id INT PRIMARY KEY, a INT)",
+        "CREATE TABLE u (id INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1, 2)",
+        "INSERT INTO u VALUES (1)",
+    ];
+    let mut differences = String::new();
+
+    // Act
+    let mut database = Database::with(&setup);
+    let mut script = vec![
+        sql("SET search_path TO s1, public").succeeds(),
+        sql("CREATE VIEW public.inner_view AS SELECT a FROM t").succeeds(),
+    ];
+    for (number, query) in queries.iter().enumerate() {
+        script.push(sql(&format!("CREATE VIEW public.v{number} AS {query}")).succeeds());
+    }
+    for newer in [
+        "CREATE TABLE s1.t (id INT PRIMARY KEY, a INT)",
+        "INSERT INTO s1.t VALUES (1, 777), (2, 778)",
+        "CREATE VIEW s1.inner_view AS SELECT 999 AS a",
+    ] {
+        script.push(sql(newer).succeeds());
+    }
+    let all_read = |script: &mut Vec<_>| {
+        for number in 0..queries.len() {
+            script.push(sql(&format!("SELECT a FROM public.v{number}")).returns(&["2"]));
+        }
+    };
+    all_read(&mut script);
+    script.push(sql("SET search_path TO public").succeeds());
+    all_read(&mut script);
+    // A cached result follows the table that the view reads.
+    script.push(sql("UPDATE public.t SET a = 3").succeeds());
+    script.push(sql("SELECT a FROM public.v0").returns(&["3"]));
+    script.push(sql("UPDATE public.t SET a = 2").succeeds());
+    script.push(sql("ALTER SCHEMA s1 RENAME TO s2").succeeds());
+    all_read(&mut script);
+    script.push(sql("DROP TABLE public.t").fails("2BP01"));
+    script.push(sql("DROP TABLE s2.t").succeeds());
+    script.push(sql("DROP VIEW s2.inner_view").succeeds());
+    differences += &database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2790.
+#[test]
+fn should_drop_only_the_views_that_read_a_view_of_the_domain() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE DOMAIN d AS INT",
+        "CREATE TABLE s1.kept AS SELECT 1 AS a",
+        "CREATE VIEW s1.v AS SELECT a FROM s1.kept",
+        "SET search_path TO s1, public",
+        "CREATE VIEW public.reader AS SELECT a FROM v",
+        "CREATE VIEW public.v AS SELECT 1::public.d AS a",
+        "CREATE VIEW public.dependent AS SELECT a FROM public.v",
+    ]);
+    let script = [
+        sql("DROP DOMAIN public.d CASCADE").succeeds(),
+        sql("SELECT a FROM public.reader").returns(&["1"]),
+        sql("SELECT a FROM s1.v").returns(&["1"]),
+        sql("SELECT a FROM public.dependent").fails("42P01"),
+        sql("SELECT a FROM public.v").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2790.
+#[test]
+fn should_refuse_only_a_view_that_would_read_itself() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE TABLE s1.v AS SELECT 1 AS a",
+        "CREATE TABLE public.base AS SELECT 2 AS a",
+        "CREATE VIEW public.v AS SELECT a FROM public.base",
+        "SET search_path TO s1, public",
+        "CREATE VIEW public.w AS SELECT a FROM v",
+        "SET search_path TO public",
+    ]);
+    let script = [
+        sql("CREATE OR REPLACE VIEW public.v AS SELECT a FROM public.w").succeeds(),
+        sql("SELECT a FROM public.v").returns(&["1"]),
+        sql("CREATE OR REPLACE VIEW public.w AS SELECT a FROM public.v").fails("42P17"),
+        sql("SELECT a FROM public.w").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2790. The relations of a view say nothing about the tables that a function of
+/// the view reads, nor about a system relation that the view reads by the same name.
+#[test]
+fn should_resolve_other_names_in_a_stored_query_as_before() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA app",
+        "CREATE TABLE t AS SELECT 10 AS a",
+        "CREATE TABLE app.t AS SELECT 99 AS a",
+        "CREATE TABLE app.conf AS SELECT 5 AS a",
+        "CREATE TABLE app.pg_type AS SELECT 'mine' AS typname",
+        "CREATE FUNCTION f() RETURNS INT LANGUAGE sql AS '(SELECT max(a) FROM t)'",
+        "CREATE FUNCTION g() RETURNS INT LANGUAGE sql AS '(SELECT max(a) FROM cfg)'",
+        "CREATE TABLE cfg AS SELECT 1 AS a",
+        "CREATE VIEW called AS SELECT a, f() AS f FROM app.t",
+        "CREATE VIEW renamed AS SELECT a, g() AS g FROM app.conf",
+        "CREATE VIEW system AS SELECT n.typname, p.typname AS mine \
+         FROM pg_type n, app.pg_type p WHERE n.typname = 'int4'",
+    ]);
+    let script = [
+        sql("SELECT * FROM called").returns(&["99|10"]),
+        sql("SELECT * FROM system").returns(&["int4|mine"]),
+        sql("ALTER TABLE app.conf RENAME TO cfg").succeeds(),
+        sql("SELECT * FROM renamed").returns(&["5|1"]),
+        sql("SET search_path TO app, public").succeeds(),
+        sql("CREATE VIEW public.both AS SELECT a, f() AS f FROM public.t").succeeds(),
+        sql("SELECT * FROM public.both").returns(&["10|99"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
 }

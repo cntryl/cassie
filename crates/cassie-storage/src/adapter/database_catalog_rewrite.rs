@@ -242,6 +242,13 @@ fn rewrite_extension(raw: &[u8], target: &str) -> Result<Vec<u8>, CassieError> {
 }
 
 pub(super) fn rewrite_key_component(key: &[u8], source: &str, target: &str) -> Vec<u8> {
+    // These keys start with the schema, which can have the name of the database.
+    if matches!(
+        key_family(key),
+        Some("maintenance-debt" | "collection-generation")
+    ) {
+        return key.to_vec();
+    }
     let mut rewritten = Vec::with_capacity(key.len() + target.len().saturating_sub(source.len()));
     for (index, component) in key_components(key).enumerate() {
         if index > 0 {
@@ -383,7 +390,7 @@ fn rewrite_schema_cleanup(value: &mut serde_json::Value, source: &str, target: &
         return;
     };
     for action in actions.values_mut() {
-        rewrite_fields(action, &["table", "view"], source, target);
+        rewrite_fields(action, &["table", "index", "view"], source, target);
     }
 }
 

@@ -2,7 +2,6 @@
 
 use super::catalog::{decode_record, read_records, RestoredDatabaseCatalog};
 use crate::adapter::index_publication::PendingIndexPublication;
-use crate::adapter::schema_cleanup::{PendingSchemaCleanup, PendingSchemaCleanupAction};
 use crate::adapter::{key_encoding, AdapterTransaction, CassieError, RowSchema};
 use crate::catalog::{CollectionMeta, ExtensionMeta, IndexMeta, ViewMeta};
 use cassie_core::catalog::object_identity::normal_oid;
@@ -31,13 +30,6 @@ impl RestoredDatabaseCatalog {
                 decode_record::<PendingIndexPublication>(key, raw)
                     .map(|pending| index_frontier(&pending.index))
             })?;
-        let cleanups = read_records(tx, key_encoding::schema_cleanup_prefix(), |key, raw| {
-            decode_record::<PendingSchemaCleanup>(key, raw).map(|pending| match pending.action {
-                PendingSchemaCleanupAction::Table { relation_id, .. } => relation_id,
-                PendingSchemaCleanupAction::Index { .. }
-                | PendingSchemaCleanupAction::View { .. } => 0,
-            })
-        })?;
         let retired_projection_sources = self
             .projections
             .iter()
@@ -49,7 +41,6 @@ impl RestoredDatabaseCatalog {
             .into_iter()
             .chain(collections)
             .chain(pending_indexes)
-            .chain(cleanups)
             .chain(retired_projection_sources)
             .chain(self.indexes.iter().map(index_frontier))
             .chain(self.namespaces.iter().map(|entry| entry.object_id))

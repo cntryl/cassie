@@ -505693,7 +505693,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 265,
-      "sha256": "2acca40d23a3c40319589e51e1214af3a70b174e9c2a7af358cc9e2923f53ebb",
+      "sha256": "dc0a7b3ac7cc30c71f8d9502664e2c3ddee6c8e9cbfb8bb49a99228f11fd5231",
       "test_declarations": 5,
       "registered_suites": [
         "sql_mutations"

@@ -117,6 +117,7 @@ fn context<'a>(
         controls,
         memory: owner,
         deletion_memory: owner,
+        results: None,
     }
 }
 

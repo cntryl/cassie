@@ -38,6 +38,7 @@ fn should_match_compact_json_value_spelling_with_hold_its_owner() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act / Assert
     for json in values {
@@ -69,6 +70,7 @@ fn should_keep_general_owner_with_ownerless_fallbacks_unchanged() {
         controls: Some(&controls),
         memory: Some(&general),
         deletion_memory: Some(&deletion),
+        results: None,
     };
     // Act / Assert
     for context in [
@@ -109,6 +111,7 @@ fn should_retain_compact_json_text_with_a_shared_general_with_deletion_owner() {
         controls: Some(&controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
     let values = [
         serde_json::json!({"z":"é\n", "a":[1,true,null]}),
@@ -165,6 +168,7 @@ fn should_release_shared_owner_after_actual_compact_copy_cancellation() {
         controls: Some(&controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
     super::cancel_copy_once(cancel.clone(), 3);
 
@@ -197,6 +201,7 @@ fn should_admit_shared_leaf_output_while_general_scratch_is_retained() {
         controls: Some(&baseline),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
     let output = from_value(&value, context).expect("baseline");
     let peak = baseline.peak_query_memory_bytes();
@@ -218,6 +223,7 @@ fn should_admit_shared_leaf_output_while_general_scratch_is_retained() {
             controls: Some(&controls),
             memory: Some(&owner),
             deletion_memory: Some(&owner),
+            results: None,
         };
         let result = from_value(&value, context);
         let matches = result.is_ok() == succeeds;
@@ -253,6 +259,7 @@ fn should_release_partial_leaf_after_actual_copy_cancellation() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     super::cancel_copy_once(cancel, 3);
     // Act
@@ -281,6 +288,7 @@ fn should_reject_foreign_tracker_with_admit_measured_leaf_peak() {
         controls: Some(&baseline),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Assert
     assert!(from_value(
@@ -311,6 +319,7 @@ fn should_reject_foreign_tracker_with_admit_measured_leaf_peak() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: Some(&owner),
+            results: None,
         };
         let actual = from_value(&value, context);
         assert_eq!(actual.is_ok(), succeeds);
@@ -345,6 +354,7 @@ fn should_retain_column_with_parameter_serializations_through_extraction() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: Some(&owner),
+            results: None,
         };
         let expression = crate::sql::parser::parse_expression(sql).expect("expression");
         let result =
@@ -382,6 +392,7 @@ fn should_retain_source_lease_until_owner_drops_after_sibling_error() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let expression = crate::sql::parser::parse_expression("a || b").expect("expression");
     // Act

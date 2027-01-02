@@ -256,6 +256,7 @@ mod review_tests {
                 controls: Some(&below),
                 memory: None,
                 deletion_memory: None,
+                results: None,
             },
         );
         let constant = super::super::constants::value(
@@ -276,6 +277,7 @@ mod review_tests {
                 controls: Some(&below),
                 memory: None,
                 deletion_memory: None,
+                results: None,
             },
         );
         // Assert

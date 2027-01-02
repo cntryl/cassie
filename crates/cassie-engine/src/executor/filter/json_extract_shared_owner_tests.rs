@@ -38,6 +38,7 @@ fn should_preserve_all_path_function_results_with_a_shared_owner() {
         controls: Some(&controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
 
     // Act / Assert
@@ -97,6 +98,7 @@ fn should_cancel_during_the_selected_shared_owner_function_scan() {
         controls: Some(&controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
     super::json_delete::cancel_function_path_scan_once(cancel.clone());
 
@@ -144,6 +146,7 @@ fn should_reach_the_controlled_scan_for_each_shared_owner_path_variant() {
             controls: Some(&controls),
             memory: Some(&owner),
             deletion_memory: Some(&owner),
+            results: None,
         };
         super::json_delete::cancel_function_path_scan_once(cancel.clone());
 
@@ -189,6 +192,7 @@ fn should_release_shared_owner_after_actual_function_output_copy_cancellation() 
         controls: Some(&controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
     super::json_delete::cancel_function_path_copy_once(cancel.clone());
 
@@ -229,6 +233,7 @@ fn should_reject_a_foreign_owner_with_release_both_query_trackers() {
         controls: Some(&run_controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
 
     // Act
@@ -259,6 +264,7 @@ fn should_preserve_null_before_invalid_document_with_release_failed_work() {
         controls: Some(&controls),
         memory: Some(&owner),
         deletion_memory: Some(&owner),
+        results: None,
     };
     let null_path = crate::sql::parser::parse_expression("json_extract_path_text(doc, NULL)")
         .expect("NULL path");
@@ -300,6 +306,7 @@ fn should_enforce_measured_shared_owner_extraction_overlap() {
             controls: Some(controls),
             memory: Some(&owner),
             deletion_memory: Some(&owner),
+            results: None,
         };
         let result = evaluate_expr_value_with_context(&row, &expression, context);
         let succeeded = result.is_ok();

@@ -17,7 +17,7 @@ fn input_error(error: TypeInputError) -> QueryError {
 
 fn map_error<E>(
     error: cassie_expressions::math::Error<E>,
-    numeric_power_error: impl FnOnce(E) -> QueryError,
+    caller_error: impl FnOnce(E) -> QueryError,
 ) -> QueryError {
     use cassie_expressions::math::Error as MathError;
 
@@ -29,7 +29,7 @@ fn map_error<E>(
         MathError::TypeInput(error) => input_error(error),
         MathError::FloatPowerOverflow => QueryError::FloatPowerOverflow,
         MathError::FloatPowerUnderflow => QueryError::FloatPowerUnderflow,
-        MathError::NumericPower(error) => numeric_power_error(error),
+        MathError::Caller(error) => caller_error(error),
     }
 }
 
@@ -40,9 +40,17 @@ pub(super) fn evaluate(
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     memory: Option<&super::super::EvaluationMemory>,
 ) -> Option<Result<Value, QueryError>> {
-    cassie_expressions::math::evaluate(name, args, |base, exponent| {
-        numeric_power(base, exponent, controls, memory)
-    })
+    cassie_expressions::math::evaluate(
+        name,
+        args,
+        |base, exponent| numeric_power(base, exponent, controls, memory),
+        || {
+            if let Some(controls) = controls {
+                controls.check_interruption()?;
+            }
+            Ok(())
+        },
+    )
     .map(|result| result.map_err(|error| map_error(error, std::convert::identity)))
 }
 

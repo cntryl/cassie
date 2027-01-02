@@ -169,6 +169,7 @@ fn should_leave_general_owner_with_ownerless_calls_on_legacy_construction() {
         controls: Some(&controls),
         memory: Some(&general),
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let general_result =

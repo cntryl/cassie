@@ -172,7 +172,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 .or_else(|| text_transform::evaluate(local, args, controls))
                 .or_else(|| text_scalar::evaluate(local, args))
                 .or_else(|| text_format::evaluate(local, args, controls))
-                .or_else(|| evaluate_text_function(local, args))
+                .or_else(|| evaluate_text_function(local, args, controls))
             })
             .or_else(|| {
                 super::search_functions::evaluate(name, function, args, search_context, controls)
@@ -553,7 +553,11 @@ fn parse_set_config_local(value: Option<&Value>) -> Result<bool, QueryError> {
     }
 }
 
-fn evaluate_text_function(name: &str, args: &[Value]) -> Option<Result<Value, QueryError>> {
+fn evaluate_text_function(
+    name: &str,
+    args: &[Value],
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Option<Result<Value, QueryError>> {
     match name {
         "lower" => Some(unary_nullable_text(name, args, |text| {
             Value::String(text.to_lowercase())
@@ -561,7 +565,7 @@ fn evaluate_text_function(name: &str, args: &[Value]) -> Option<Result<Value, Qu
         "upper" => Some(unary_nullable_text(name, args, |text| {
             Value::String(text.to_uppercase())
         })),
-        "concat" => Some(evaluate_concat(name, args)),
+        "concat" => Some(evaluate_concat(name, args, controls)),
         "abs" => Some(evaluate_abs(name, args)),
         _ => None,
     }
@@ -843,17 +847,33 @@ fn format_type_oid_in_session(oid: i64, typmod: i64, session: Option<&CassieSess
     identifiers::format_user_type_oid(oid, session).unwrap_or_else(|| format_type_oid(oid, typmod))
 }
 
-fn evaluate_concat(name: &str, args: &[Value]) -> Result<Value, QueryError> {
+fn evaluate_concat(
+    name: &str,
+    args: &[Value],
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     if args.is_empty() {
         return Err(QueryError::General(format!(
             "{name} requires at least 1 arg"
         )));
     }
-    let mut out = String::new();
-    for arg in args {
-        if !matches!(arg, Value::Null) {
-            out.push_str(&to_text(arg));
-        }
+    let texts = args
+        .iter()
+        .filter_map(|arg| match arg {
+            Value::Null => None,
+            Value::String(text) => Some(std::borrow::Cow::Borrowed(text.as_str())),
+            other => Some(std::borrow::Cow::Owned(to_text(other))),
+        })
+        .collect::<Vec<_>>();
+    let bytes = texts.iter().try_fold(0, |bytes, text| {
+        cassie_runtime::memory::retained::add(bytes, text.len())
+    })?;
+    let _output = controls
+        .map(|controls| controls.reserve_query_memory(bytes))
+        .transpose()?;
+    let mut out = String::with_capacity(bytes);
+    for text in &texts {
+        out.push_str(text);
     }
     Ok(Value::String(out))
 }

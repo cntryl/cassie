@@ -35,6 +35,7 @@ fn should_retain_workspace_for_selected_json_builder_variants() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let text_array = DataType::Array(Box::new(DataType::Text));
     let array_expr = Expr::Cast {
@@ -119,6 +120,7 @@ fn should_grow_an_undersized_retained_lease_or_release_on_failure() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: Some(&owner),
+            results: None,
         };
         let mut text = String::with_capacity(1_024);
         text.push('x');
@@ -164,6 +166,7 @@ fn should_release_completed_builder_output_after_cancellation_before_transfer() 
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let function = FunctionCall {
         name: "json_build_array".into(),
@@ -197,6 +200,7 @@ fn should_leave_general_with_ownerless_paths_unchanged_with_reject_foreign_owner
         controls: Some(&owner_controls),
         memory: Some(&general),
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act / Assert
     for context in [
@@ -256,6 +260,7 @@ fn should_preserve_builder_null_with_error_cleanup() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let null_function = FunctionCall {
         name: "to_json".into(),

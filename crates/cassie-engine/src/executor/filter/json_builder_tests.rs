@@ -23,6 +23,7 @@ fn call(
         controls: Some(controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     evaluate(function, &row, args, context).expect("selected JSON constructor")
 }

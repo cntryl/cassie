@@ -1,7 +1,11 @@
 //! `array_remove` and `array_replace`.
-use super::{held_value, invalid_call, same_element, QueryError, Value};
+use super::{
+    check_interruption, held_value, invalid_call, same_element, QueryError, Value, CHECKED_ELEMENTS,
+};
 use crate::types::char_text::canonical_char_text;
 use crate::types::SqlArray;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::memory::retained::{mul, value_clone_bytes};
 
 /// Whether an element is the one searched for. Elements of `CHAR` compare
 /// without their trailing blanks, and a NULL finds a NULL.
@@ -53,7 +57,13 @@ pub(super) fn remove(args: &[Value], chars: bool) -> Result<Value, QueryError> {
     array(dimensions, elements)
 }
 
-pub(super) fn replace(args: &[Value], chars: bool) -> Result<Value, QueryError> {
+/// Every element can become a copy of the replacement, so each one is reserved
+/// before it is copied.
+pub(super) fn replace(
+    args: &[Value],
+    chars: bool,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     let source = match args {
         [Value::Null, _, _] => return Ok(Value::Null),
         [Value::Array(source), _, _] => source,
@@ -61,16 +71,25 @@ pub(super) fn replace(args: &[Value], chars: bool) -> Result<Value, QueryError> 
     };
     let search = held_value(source, &args[1])?;
     let replacement = held_value(source, &args[2])?;
-    let elements = source
-        .elements()
-        .iter()
-        .map(|element| {
-            if matches(element, &search, chars) {
-                replacement.as_ref().clone()
-            } else {
-                element.clone()
-            }
-        })
-        .collect();
+    let slots = mul(source.len(), std::mem::size_of::<Value>())?;
+    let mut output = controls
+        .map(|controls| controls.reserve_query_memory(slots))
+        .transpose()?;
+    let mut elements = Vec::with_capacity(source.len());
+    for (index, element) in source.elements().iter().enumerate() {
+        if index % CHECKED_ELEMENTS == 0 {
+            check_interruption(controls)?;
+        }
+        let element = if matches(element, &search, chars) {
+            replacement.as_ref()
+        } else {
+            element
+        };
+        let bytes = value_clone_bytes(element)?;
+        if let Some(output) = output.as_mut().filter(|_| bytes > 0) {
+            output.try_grow(bytes)?;
+        }
+        elements.push(element.clone());
+    }
     array(source.dimensions().to_vec(), elements)
 }

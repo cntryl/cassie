@@ -26,6 +26,7 @@ fn context<'a>(
         controls: Some(controls),
         memory: None,
         deletion_memory: owner,
+        results: None,
     }
 }
 

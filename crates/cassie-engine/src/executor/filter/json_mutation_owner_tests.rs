@@ -218,6 +218,7 @@ fn should_preserve_ownerless_with_general_owner_routes_with_reject_foreign_track
         controls: Some(&owner_controls),
         memory: Some(&general),
         deletion_memory: Some(&owner),
+        results: None,
     };
     let expression = crate::sql::parser::parse_expression("jsonb_pretty('{\"a\":1}'::JSONB)")
         .expect("expression");

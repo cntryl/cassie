@@ -149,6 +149,7 @@ fn should_propagate_comparison_cancellation_through_binary_with_between() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: None,
+            results: None,
         };
         // Act
         let result = evaluate_expr_value_with_context(&row, &expression, context);
@@ -211,6 +212,7 @@ fn should_borrow_evaluated_jsonb_arrays_for_binary_with_between() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: None,
+            results: None,
         };
         crate::executor::filter::take_array_value_clone_count();
         // Act
@@ -261,6 +263,7 @@ fn should_preserve_parameter_null_with_non_json_array_fallback() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     let parameter = crate::sql::parser::parse_expression("a = $1").expect("parameter");
     let null = crate::sql::parser::parse_expression("a = n").expect("null");
@@ -317,6 +320,7 @@ fn should_borrow_qualified_jsonb_columns_with_preserve_ownerless_path() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     // Act / Assert
     crate::executor::filter::take_array_value_clone_count();
@@ -373,6 +377,7 @@ fn should_evaluate_between_high_operand_before_admitting_low_comparison() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     // Act
     let error = evaluate_expr_value_with_context(&row, &expression, context)
@@ -432,6 +437,7 @@ fn should_admit_document_record_keys_before_comparison_predicates() {
                 controls: Some(controls),
                 memory: None,
                 deletion_memory: None,
+                results: None,
             },
         )
     };

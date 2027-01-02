@@ -141,6 +141,7 @@ mod tests {
                 controls: None,
                 memory: None,
                 deletion_memory: None,
+                results: None,
             },
         )
         .expect_err("record signature remains rejected");
@@ -197,6 +198,7 @@ mod tests {
                         controls: Some(&controls),
                         memory: None,
                         deletion_memory: deletion_only.then_some(&memory),
+                        results: None,
                     },
                 );
 

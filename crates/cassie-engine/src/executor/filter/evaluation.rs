@@ -1,7 +1,7 @@
 //! Scalar entry points and private ownership for generated-source arguments.
 use super::{
-    evaluate_expr_value_with_context, CassieSession, EvalContext, Expr, FunctionMeta, HashMap,
-    QueryError, RowAccess, SearchContext, Value,
+    eval_scalar_with_context, evaluate_expr_value_with_context, CassieSession, EvalContext, Expr,
+    FunctionMeta, HashMap, QueryError, RowAccess, ScalarValue, SearchContext, Value,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -91,6 +91,39 @@ impl Drop for EvaluationMemoryScope<'_> {
     }
 }
 
+/// Whether evaluating `expr` can build the result of a function.
+pub(super) fn calls_function(expr: &Expr) -> bool {
+    expr.any_descendant_or_self(&mut |expr| matches!(expr, Expr::Function(_)))
+}
+
+/// An owner for the function results of `expr`, when it can have any and the
+/// statement has a budget.
+pub(super) fn result_owner(
+    expr: &Expr,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Option<EvaluationMemory>, QueryError> {
+    controls
+        .filter(|_| calls_function(expr))
+        .map(EvaluationMemory::new)
+        .transpose()
+}
+
+/// Gives back what the operands of an expression held beyond `held` bytes, once
+/// its own result is a value of fixed size.
+pub(super) fn release_operands(
+    results: Option<&EvaluationMemory>,
+    held: usize,
+    result: &Result<ScalarValue, QueryError>,
+) {
+    if let (
+        Some(results),
+        Ok(ScalarValue::Null | ScalarValue::Bool(_) | ScalarValue::Int(_) | ScalarValue::Float(_)),
+    ) = (results, result)
+    {
+        results.shrink_to(held);
+    }
+}
+
 /// Admit copied scalar leaves before allocation. The owner spans the complete
 /// expression, including nested function arguments and enclosing pattern work.
 pub(super) fn admit_leaf<R: RowAccess + ?Sized>(
@@ -145,6 +178,11 @@ pub(crate) fn evaluate_projection_value_with_owners<R: RowAccess + ?Sized>(
     } else {
         controls.check_interruption()?;
     }
+    let results = if memory.is_none() {
+        result_owner(expression, Some(controls))?
+    } else {
+        None
+    };
     evaluate_expr_value_with_context(
         row,
         expression,
@@ -158,6 +196,7 @@ pub(crate) fn evaluate_projection_value_with_owners<R: RowAccess + ?Sized>(
             controls: Some(controls),
             memory,
             deletion_memory,
+            results: results.as_ref(),
         },
     )
 }
@@ -185,6 +224,7 @@ pub(crate) fn evaluate_source_argument<R: RowAccess + ?Sized>(
             controls: Some(controls),
             memory: Some(memory),
             deletion_memory: Some(memory),
+            results: None,
         },
     )
 }
@@ -210,6 +250,7 @@ pub(crate) fn evaluate_source_argument_resolving<R: RowAccess + ?Sized>(
             controls: Some(controls),
             memory: Some(memory),
             deletion_memory: Some(memory),
+            results: None,
         },
     )
 }
@@ -223,6 +264,10 @@ pub(crate) fn evaluate_expr_value<R: RowAccess + ?Sized>(
     session: Option<&CassieSession>,
     local_args: Option<&HashMap<String, Value>>,
 ) -> Result<Value, QueryError> {
+    let results = result_owner(
+        expr,
+        session.and_then(CassieSession::statement_execution_controls),
+    )?;
     evaluate_expr_value_with_context(
         row,
         expr,
@@ -236,6 +281,38 @@ pub(crate) fn evaluate_expr_value<R: RowAccess + ?Sized>(
             controls: None,
             memory: None,
             deletion_memory: None,
+            results: results.as_ref(),
+        },
+    )
+}
+
+pub(crate) fn eval_scalar<R: RowAccess + ?Sized>(
+    row: &R,
+    expr: &Expr,
+    params: &[Value],
+    search_context: Option<&SearchContext>,
+    user_functions: &HashMap<String, FunctionMeta>,
+    local_args: Option<&HashMap<String, Value>>,
+    session: Option<&CassieSession>,
+) -> Result<ScalarValue, QueryError> {
+    let results = result_owner(
+        expr,
+        session.and_then(CassieSession::statement_execution_controls),
+    )?;
+    eval_scalar_with_context(
+        row,
+        expr,
+        EvalContext {
+            params,
+            search_context,
+            user_functions,
+            local_args,
+            session,
+            exists: None,
+            controls: None,
+            memory: None,
+            deletion_memory: None,
+            results: results.as_ref(),
         },
     )
 }

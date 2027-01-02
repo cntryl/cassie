@@ -77,6 +77,7 @@ fn should_retain_typed_extraction_result_after_moving_source() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context).expect("extraction");

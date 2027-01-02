@@ -48,6 +48,8 @@ impl Cassie {
         }
         match result {
             Ok(result) => {
+                #[cfg(test)]
+                authority_test_hooks::before_implicit_ddl_commit(self, session);
                 self.commit_transaction_with_controls(session, controls)?;
                 Ok(result)
             }

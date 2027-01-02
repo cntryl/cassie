@@ -3,6 +3,8 @@
 use crate::app::{Cassie, CassieSession, ProjectionHashRepairOwner};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
+use std::sync::mpsc;
+use std::time::Duration;
 
 struct LocalDataDir(std::path::PathBuf);
 
@@ -194,6 +196,49 @@ fn change_beside_repair(change: &str, name: Option<&str>) -> Result<(), String> 
         return Err(format!("rows {rows:?}"));
     }
     Ok(())
+}
+
+/// Refs #2794
+#[test]
+fn should_commit_autocommit_column_rename_when_hash_repair_ends_before_implicit_commit() {
+    // Arrange
+    let mut fixture = Fixture::new(SETUP).expect("local hash-repair fixture");
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (resume_tx, resume_rx) = mpsc::sync_channel(1);
+    let cassie = &fixture.cassie;
+    let session = &fixture.session;
+    let _hook =
+        crate::app::query_lifecycle::authority_test_hooks::install_before_implicit_ddl_commit(
+            cassie, session, entered_tx, resume_rx,
+        );
+    let repair = &mut fixture.repair;
+
+    // Act
+    std::thread::scope(|scope| {
+        let helper = scope.spawn(move || {
+            entered_rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("autocommit DDL reached its implicit commit");
+            let finished = finish(repair);
+            resume_tx.send(()).expect("resume implicit DDL commit");
+            finished.expect("finish table hash repair while DDL is staged");
+        });
+        run(cassie, session, "ALTER TABLE t RENAME COLUMN x TO z")
+            .expect("autocommit column rename");
+        helper.join().expect("hash-repair helper");
+    });
+
+    // Assert
+    assert_eq!(fixture.session.transaction_status(), "idle");
+    assert_eq!(
+        fixture
+            .run("SELECT z FROM t WHERE id = 1")
+            .expect("read renamed column"),
+        [[Value::Int64(10)]]
+    );
+    fixture
+        .check_hashes("t", 300)
+        .expect("renamed table retains complete hashes");
 }
 
 /// Refs #2794

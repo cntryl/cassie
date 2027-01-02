@@ -76,3 +76,59 @@ fn should_bind_bpchar_casts_using_native_type_metadata() {
         vec![vec![Some("x".to_owned()), Some("y  ".to_owned())]]
     );
 }
+
+/// Refs #2779.
+#[test]
+fn should_use_character_trailing_blank_semantics_in_simple_and_prepared_selects() {
+    // Arrange
+    let statement = "bpchar_prepared_semantics";
+    let portal = "bpchar_semantics_portal";
+    let sql = "SELECT length('abc  '::bpchar) AS unbounded_length, \
+        nullif('abc '::bpchar, 'abc') AS unbounded_nullif, \
+        nullif('abc  '::bpchar, 'ab') AS unbounded_value, \
+        length('abc  '::char(5)) AS bounded_length, \
+        nullif('abc '::char(4), 'abc') AS bounded_nullif";
+    let steps = vec![
+        Step::ThroughReady(vec![wire::simple_query_frame(sql)]),
+        Step::ParseFlush(wire::parse_frame_with_types(statement, sql, &[])),
+        Step::ThroughReady(vec![
+            wire::describe_statement_frame(statement),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame(portal, statement, &[]),
+            wire::describe_portal_frame(portal),
+            wire::execute_frame(portal),
+            wire::sync_frame(),
+        ]),
+    ];
+
+    // Act
+    let batches = run_script("issue-2779-bpchar-semantics", steps);
+    let ordinary = &batches[0];
+    let described = &batches[2];
+    let executed = &batches[3];
+
+    // Assert
+    assert_eq!(
+        wire::error_code(ordinary),
+        None,
+        "Simple Query must succeed"
+    );
+    assert_eq!(wire::error_code(&batches[1]), None, "Parse must succeed");
+    assert_eq!(wire::error_code(described), None, "Describe must succeed");
+    assert_eq!(
+        wire::error_code(executed),
+        None,
+        "Bind/Execute must succeed"
+    );
+    let expected = vec![vec![
+        Some("3".to_owned()),
+        None,
+        Some("abc  ".to_owned()),
+        Some("3".to_owned()),
+        None,
+    ]];
+    assert_eq!(wire::data_rows(ordinary), expected);
+    assert_eq!(wire::data_rows(executed), expected);
+}

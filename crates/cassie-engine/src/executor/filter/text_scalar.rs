@@ -4,7 +4,11 @@ use super::text_selection::text;
 use super::{require_arg_count_range, signed_integer_arg, QueryError, Value};
 use cassie_runtime::CassieError;
 
-pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, QueryError>> {
+pub(super) fn evaluate(
+    name: &str,
+    args: &[Value],
+    bpchar_argument: bool,
+) -> Option<Result<Value, QueryError>> {
     let range = match name {
         "length" | "len" | "char_length" | "character_length" | "octet_length" | "bit_length"
         | "ascii" | "chr" => 1..=1,
@@ -32,6 +36,13 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
             return character(args);
         }
         let source = text(name, &args[0])?;
+        let source = if bpchar_argument
+            && matches!(name, "length" | "len" | "char_length" | "character_length")
+        {
+            source.trim_end_matches(' ')
+        } else {
+            source
+        };
         match name {
             "left" | "right" => signed_slice(name, source, args),
             "starts_with" => Ok(Value::Bool(source.starts_with(text(name, &args[1])?))),

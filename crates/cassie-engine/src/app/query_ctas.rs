@@ -286,11 +286,19 @@ impl Cassie {
             .map(|(index, (column, name))| {
                 let data_type = match domains.get(index).cloned().flatten() {
                     Some(domain) => crate::types::DataType::Domain(domain),
-                    None => crate::sql::binder::stored_type(
-                        self.parse_data_type_for_session(Some(session), &column.data_type)
-                            .map_err(CassieError::Parse)?,
-                        column.atttypmod,
-                    ),
+                    None => {
+                        let data_type = self
+                            .parse_data_type_for_session(Some(session), &column.data_type)
+                            .map_err(CassieError::Parse)?;
+                        let unbounded_bpchar =
+                            matches!(&data_type, crate::types::DataType::Char { length: None })
+                                && column.atttypmod == -1;
+                        if unbounded_bpchar {
+                            data_type
+                        } else {
+                            crate::sql::binder::stored_type(data_type, column.atttypmod)
+                        }
+                    }
                 };
                 Ok(FieldDefinition {
                     name,

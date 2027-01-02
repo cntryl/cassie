@@ -37,6 +37,14 @@ struct ChangedRow<'a> {
     _memory: Option<QueryMemoryReservation>,
 }
 
+/// What an action stores in a referencing column.
+pub(super) enum NewValue {
+    /// The same value in every row. `None` is SQL NULL.
+    Stored(Option<serde_json::Value>),
+    /// The default of the column, which a sequence makes another for each row.
+    Default,
+}
+
 /// New values for the referencing columns of `rows`.
 struct ChildChange {
     table: String,
@@ -46,8 +54,7 @@ struct ChildChange {
 
 struct ColumnChange {
     field: String,
-    /// `None` is SQL NULL.
-    value: Option<serde_json::Value>,
+    value: NewValue,
     /// A JSON column holds `null` as a value, so SQL NULL is its absence.
     absent_when_null: bool,
 }
@@ -57,7 +64,7 @@ impl ChildChange {
         scope: &ReferentialScope<'_>,
         table: &str,
         rows: Vec<DocumentRef>,
-        updates: Vec<(&str, Option<serde_json::Value>)>,
+        updates: Vec<(&str, NewValue)>,
     ) -> Self {
         let schema = scope.cassie.catalog.get_schema(table);
         let is_json = |name: &str| {
@@ -98,10 +105,18 @@ impl ChildChange {
                 QueryError::General("stored row payload must be object".to_string())
             })?;
         for column in &self.columns {
-            if column.value.is_none() && column.absent_when_null {
+            let value = match &column.value {
+                NewValue::Stored(value) => value.clone(),
+                NewValue::Default => {
+                    scope
+                        .cassie
+                        .column_default_json(table, &column.field, scope.session)?
+                }
+            };
+            if value.is_none() && column.absent_when_null {
                 payload.remove(&column.field);
             } else {
-                let value = column.value.clone().unwrap_or(serde_json::Value::Null);
+                let value = value.unwrap_or(serde_json::Value::Null);
                 payload.insert(column.field.clone(), value);
             }
         }
@@ -177,7 +192,7 @@ impl ChangedRow<'_> {
                 super::cascaded_values(scope, (child_table, constraint), &self.table, after)?
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                super::stored_by_action(scope, child_table, constraint, action)
+                super::stored_by_action(constraint, action)
             }
             ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => return Ok(None),
         };
@@ -209,12 +224,11 @@ pub(super) fn apply_referenced_update_actions(
 }
 
 /// Gives the columns of `updates` new values in every one of `child_rows`.
-/// `None` is SQL NULL.
 pub(super) fn set_child_reference_values(
     scope: &ReferentialScope<'_>,
     child_table: &str,
     child_rows: Vec<DocumentRef>,
-    updates: Vec<(&str, Option<serde_json::Value>)>,
+    updates: Vec<(&str, NewValue)>,
 ) -> Result<(), QueryError> {
     let change = ChildChange::new(scope, child_table, child_rows, updates);
     run(scope, KnownKeys::default(), Pending::Children(change))

@@ -51,6 +51,9 @@ impl ReferentialScope<'_> {
     }
 }
 
+/// Deletes one document as an autocommit `DELETE` does: the row and what its
+/// referential actions change are published together, and a NO ACTION key is
+/// checked against the rows that are left.
 pub(super) fn delete_document_with_referential_actions(
     cassie: &Cassie,
     table: &str,
@@ -63,18 +66,26 @@ pub(super) fn delete_document_with_referential_actions(
         std::time::Instant::now(),
         cancellation,
     );
+    // The batch of a session writes to the database of that session only.
+    let database = crate::catalog::relation_database_name(table);
+    let owner = CassieSession::new("root".to_owned(), database);
+    let mut batch = cassie.new_statement_batch(Some(&owner))?;
+    batch.defer_foreign_keys();
+    let working = cassie.with_statement_metadata_writer(batch.session())?;
     let scope = ReferentialScope {
-        cassie,
-        session: None,
+        cassie: &working,
+        session: Some(batch.session()),
         controls: &controls,
         children: &ChildRows::default(),
     };
-    match delete_existing_row(&scope, table, row_id, payload)
+    let deleted = match delete_existing_row(&scope, table, row_id, payload)
         .map_err(cassie_runtime::CassieError::from)?
     {
-        DeleteOutcome::Deleted(deleted) => Ok(deleted),
-        DeleteOutcome::Restricted(error) => Err(error.into()),
-    }
+        DeleteOutcome::Deleted(deleted) => deleted,
+        DeleteOutcome::Restricted(error) => return Err(error.into()),
+    };
+    cassie.publish_statement_batch(Some(&owner), batch, &controls)?;
+    Ok(deleted)
 }
 
 pub(super) enum DeleteOutcome {

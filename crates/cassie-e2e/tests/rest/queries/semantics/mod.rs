@@ -17,6 +17,9 @@ use support::*;
 #[path = "semantics.rs"]
 mod semantics_cases;
 
+#[path = "delete_actions.rs"]
+mod delete_action_cases;
+
 #[path = "errors.rs"]
 mod errors_cases;
 

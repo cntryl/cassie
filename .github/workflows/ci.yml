@@ -3,7 +3,9 @@ name: CI
 on:
   schedule:
     - cron: "47 5 * * *"
+  # Marking a draft as ready starts the complete run.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -85,12 +87,14 @@ jobs:
       - name: Test crates and doctests
         run: cargo test --locked --all-features --no-fail-fast ${{ matrix.packages }}
 
-  # The suites take about the same time, and all run at once.
+  # The suites take about the same time, and all run at once. A draft runs them
+  # on x86_64 only, because all repositories share a small number of runners.
+  # `backend-crates (platform)` covers ARM64 for drafts.
   backend-e2e:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
         suite: [pgwire, sql, storage]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60

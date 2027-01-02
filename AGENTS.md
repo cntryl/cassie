@@ -79,7 +79,7 @@ cntryl-tools validate-tests -f <path>
 
 **Local check**, in this order: `cargo build` → the affected tests, new ones first without the fix and then with it → `cargo test --locked -p cassie-e2e --test everyday_queries` → `cargo clippy --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic` → `cargo fmt --all -- --check` → `cntryl-tools validate-tests -f <path>`
 
-**Full test run**: GitHub runs every test suite except `everyday_queries` on every pull request, and that run on the final head decides. A full local `cargo test --locked` is optional. `everyday_queries` stays in the local check because `ci.yml` does not run it.
+**Full test run**: GitHub runs every test suite except `everyday_queries` on every pull request, and that run on the final head decides. A draft skips the ARM64 end-to-end suites; marking it ready starts the complete run, and only that run counts for the merge. A full local `cargo test --locked` is optional. `everyday_queries` stays in the local check because `ci.yml` does not run it.
 
 ## Configuration
 

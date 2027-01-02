@@ -681,6 +681,15 @@ impl Catalog {
         }
     }
 
+    /// Takes CONNECT on `database` from every role.
+    pub fn revoke_database_connect_grants(&self, database: &str) {
+        let mut roles = self.state.objects().roles.write();
+        for role in roles.values_mut() {
+            role.revoke_database(database);
+        }
+        self.bump_version();
+    }
+
     pub fn unregister_role_object_grants_for_target(&self, target: &RoleGrantTarget) {
         let mut grants = self.state.objects().role_object_grants.write();
         let previous_len = grants.len();

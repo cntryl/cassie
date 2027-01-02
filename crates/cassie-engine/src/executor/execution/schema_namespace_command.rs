@@ -377,6 +377,7 @@ fn unregister_retired_database(cassie: &Cassie, database: &crate::catalog::Datab
     cassie
         .catalog
         .unregister_role_object_grants_for_database(&database.physical_family);
+    cassie.catalog.revoke_database_connect_grants(name);
     cassie.catalog.unregister_namespace(&public_schema);
     cassie
         .catalog

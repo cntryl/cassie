@@ -278,6 +278,7 @@ impl Cassie {
         if_not_exists: bool,
     ) -> Result<(), CassieError> {
         let created = self.midge.with_role_publication(|| {
+            self.ensure_database_exists(database)?;
             if self.midge.get_role(&role.name)?.is_some() {
                 if if_not_exists {
                     return Ok(false);

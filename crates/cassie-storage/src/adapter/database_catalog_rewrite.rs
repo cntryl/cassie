@@ -242,6 +242,13 @@ fn rewrite_extension(raw: &[u8], target: &str) -> Result<Vec<u8>, CassieError> {
 }
 
 pub(super) fn rewrite_key_component(key: &[u8], source: &str, target: &str) -> Vec<u8> {
+    // These keys start with the schema, which can have the name of the database.
+    if matches!(
+        key_family(key),
+        Some("maintenance-debt" | "collection-generation")
+    ) {
+        return key.to_vec();
+    }
     let mut rewritten = Vec::with_capacity(key.len() + target.len().saturating_sub(source.len()));
     for (index, component) in key_components(key).enumerate() {
         if index > 0 {
@@ -383,7 +390,7 @@ fn rewrite_schema_cleanup(value: &mut serde_json::Value, source: &str, target: &
         return;
     };
     for action in actions.values_mut() {
-        rewrite_fields(action, &["table", "view"], source, target);
+        rewrite_fields(action, &["table", "index", "view"], source, target);
     }
 }
 
@@ -958,5 +965,24 @@ mod tests {
         ));
         assert_eq!(rewritten_key, key);
         assert_eq!(rewritten["collection"], "restored.public.items");
+    }
+
+    /// Refs #2949
+    #[test]
+    fn should_keep_the_schema_of_a_marker_that_has_the_name_of_its_database() {
+        // Arrange
+        let keys = |table: &str| {
+            [
+                key_encoding::maintenance_debt_key(table, "projection"),
+                key_encoding::collection_generation_key(table),
+                key_encoding::collection_schema_key(table),
+            ]
+        };
+
+        // Act
+        let rewritten = keys("app.app.t").map(|key| rewrite_key_component(&key, "app", "app2"));
+
+        // Assert
+        assert_eq!(rewritten, keys("app2.app.t"));
     }
 }

@@ -1,6 +1,6 @@
 use super::{
     io, str, AsyncRead, AsyncReadExt, DescribeTarget, FrontendMessage, HandshakeError,
-    PgwireReader, SocketReader, StartupFrame, StartupPacket, MAX_FRONTEND_MESSAGE_BYTES,
+    SocketReader, StartupFrame, StartupPacket, MAX_FRONTEND_MESSAGE_BYTES,
     MAX_STARTUP_MESSAGE_BYTES, MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG,
 };
 use crate::pgwire::connection::{CANCEL_REQUEST_CODE, PROTOCOL_MAJOR_3};
@@ -187,13 +187,6 @@ pub(super) async fn discard_bytes(
         remaining -= chunk;
     }
     Ok(())
-}
-
-pub(super) async fn read_frontend_message(
-    reader: &mut PgwireReader,
-) -> Result<FrontendMessage, HandshakeError> {
-    let tag = read_frontend_tag(reader).await?;
-    read_frontend_message_after_tag(reader, tag).await
 }
 
 /// Reads one frontend tag with the cancel-safe `read` operation.

@@ -3,10 +3,10 @@ use super::frontend_input::DispatchAdmission;
 use super::state::SessionState;
 use super::writers::write_command_complete;
 use super::{
-    cassie_pg_error, read_frontend_message, run_pgwire_blocking, write_copy_data, write_copy_done,
-    write_copy_in_response, write_copy_out_response, write_error_response, write_notice_response,
-    write_ready_for_query, Arc, AsyncWrite, Cassie, CassieSession, FrontendMessage, HandshakeError,
-    PgWireError, PgWireSeverity, PgwireReader, MAX_FRONTEND_MESSAGE_BYTES,
+    cassie_pg_error, run_pgwire_blocking, write_copy_data, write_copy_done, write_copy_in_response,
+    write_copy_out_response, write_error_response, write_notice_response, write_ready_for_query,
+    Arc, AsyncWrite, Cassie, CassieSession, FrontendMessage, HandshakeError, PgWireError,
+    PgWireSeverity, PgwireReader, MAX_FRONTEND_MESSAGE_BYTES,
 };
 use crate::sql::ast::CopyStatement;
 use cassie_catalog::object_identity::quote_identifier;
@@ -86,7 +86,7 @@ mod input_text_tests;
 mod output_tests;
 
 use binding::CopyFromBinding;
-use input_read::{read_admitted_copy_message, CopyReadOutcome};
+use input_read::{read_admitted_copy_message, read_restore_message, CopyReadOutcome};
 #[cfg(test)]
 use input_read::{read_copy_frontend_message, select_copy_read};
 use to_stdout::{handle_simple_copy_to_stdout, CopySource};
@@ -183,8 +183,15 @@ pub(super) async fn try_handle_simple_copy_query(
         }
     }
     if let Some(command) = parse_database_copy_command(sql) {
-        return handle_database_copy(cassie, session, command, (reader, admission), write_half)
-            .await;
+        return handle_database_copy(
+            cassie,
+            session,
+            command,
+            cancellation,
+            (reader, admission),
+            write_half,
+        )
+        .await;
     }
     let bound = match bind_copy_request(cassie.clone(), session.clone(), sql, cancellation.cloned())
         .await
@@ -424,6 +431,7 @@ async fn handle_database_copy(
     cassie: Arc<Cassie>,
     session: CassieSession,
     command: DatabaseCopyCommand,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
     (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
@@ -447,12 +455,21 @@ async fn handle_database_copy(
         return write_copy_error(write_half, &session, &error).await;
     }
 
+    let cancellation = cancellation.cloned().unwrap_or_default();
     match command {
         DatabaseCopyCommand::Backup { source } => {
-            handle_database_backup(cassie, session, source, write_half).await
+            handle_database_backup(cassie, session, source, &cancellation, write_half).await
         }
         DatabaseCopyCommand::Restore { target } => {
-            handle_database_restore(cassie, session, target, (reader, admission), write_half).await
+            handle_database_restore(
+                cassie,
+                session,
+                target,
+                &cancellation,
+                (reader, admission),
+                write_half,
+            )
+            .await
         }
     }
 }
@@ -487,12 +504,14 @@ async fn handle_database_backup(
     cassie: Arc<Cassie>,
     session: CassieSession,
     source: String,
+    cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
+    let cancellation = cancellation.clone();
     let stream = run_pgwire_blocking(
         cassie.clone(),
         "pgwire_database_backup_begin",
-        move |cassie| cassie.begin_database_backup(&source),
+        move |cassie| cassie.begin_cancelable_database_backup(&source, &cancellation),
     )
     .await;
     let mut stream = match stream {
@@ -539,13 +558,15 @@ async fn handle_database_restore(
     cassie: Arc<Cassie>,
     session: CassieSession,
     target: String,
+    cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
+    let restore_cancellation = cancellation.clone();
     let restore = run_pgwire_blocking(
         cassie.clone(),
         "pgwire_database_restore_begin",
-        move |cassie| cassie.begin_database_restore(&target),
+        move |cassie| cassie.begin_cancelable_database_restore(&target, &restore_cancellation),
     )
     .await;
     let restore = match restore {
@@ -558,19 +579,39 @@ async fn handle_database_restore(
         return SimpleCopyOutcome::ConnectionClosed;
     }
 
-    consume_database_restore(cassie, session, restore, (reader, admission), write_half).await
+    consume_database_restore(
+        cassie,
+        session,
+        restore,
+        cancellation,
+        (reader, admission),
+        write_half,
+    )
+    .await
 }
 
 async fn consume_database_restore(
     cassie: Arc<Cassie>,
     session: CassieSession,
     mut restore: crate::app::DatabaseRestoreSession,
+    cancellation: &cassie_runtime::controls::QueryCancellationHandle,
     (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     loop {
-        let message = admission.read_more(read_frontend_message(reader)).await;
-        let message = message.unwrap_or(Err(HandshakeError::Closed));
+        let read = read_restore_message(Some(cancellation), reader);
+        let Some(message) = admission
+            .read_more(read)
+            .await
+            .unwrap_or(Some(Err(HandshakeError::Closed)))
+        else {
+            let _ = abort_database_restore(cassie, restore).await;
+            if admission.refused() {
+                return SimpleCopyOutcome::ConnectionClosed;
+            }
+            let error = cassie_pg_error(&CassieError::QueryCanceled);
+            return write_copy_error(write_half, &session, &error).await;
+        };
         let error = match message {
             Ok(FrontendMessage::CopyData(chunk)) => {
                 if admission.refused() {

@@ -1,15 +1,18 @@
 //! Prepare the restored database's catalog against its unpublished native family.
 
+use super::staged_scope::with_staged_database;
 use super::{DatabaseMeta, Midge, StagedDatabaseFamily};
 use crate::adapter::database_catalog_rewrite::{
     key_family, rewrite_catalog_value, rewrite_index_catalog_entry, rewrite_key_component,
     rewrite_string_list, validate_database_catalog_entry,
 };
+use crate::adapter::schema_cleanup::decode_pending_schema_cleanup;
 use crate::adapter::{key_encoding, CassieError, IndexMeta, RawStorageEntry, TransactionMode};
 use crate::catalog::graph_schema::graph_schema_namespace;
 
 mod catalog;
 mod object_ids;
+use catalog::read_records;
 pub use catalog::{RestoredCollection, RestoredDatabaseCatalog};
 
 impl Midge {
@@ -25,6 +28,7 @@ impl Midge {
         entries: &[RawStorageEntry],
     ) -> Result<RestoredDatabaseCatalog, CassieError> {
         self.retry_database_write(|| self.write_restored_catalog(staged, source, entries))?;
+        self.finish_restored_drops(staged)?;
         let tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadOnly)?;
         let mut catalog = Self::load_restored_catalog(&tx, &staged.metadata)?;
         catalog.imported_frontier = catalog.object_id_frontier(&tx)?;
@@ -37,6 +41,21 @@ impl Midge {
             catalog.graph_namespace_to_stage = Some(graph_schema);
         }
         Ok(catalog)
+    }
+
+    /// Finishes the drops that were committed before the backup and waited for
+    /// readers of the source. The staged database has no readers to wait for.
+    fn finish_restored_drops(&self, staged: &StagedDatabaseFamily) -> Result<(), CassieError> {
+        let tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadOnly)?;
+        let cleanups = read_records(&tx, key_encoding::schema_cleanup_prefix(), |_, raw| {
+            decode_pending_schema_cleanup(raw)
+        })?;
+        drop(tx);
+        with_staged_database(staged, || {
+            cleanups.iter().try_for_each(|cleanup| {
+                self.retry_database_write(|| self.complete_pending_schema_cleanup(cleanup))
+            })
+        })
     }
 
     fn write_restored_catalog(

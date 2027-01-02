@@ -11,7 +11,7 @@ use crate::types::Value;
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
-const RESTORED: &str = "restored";
+pub(super) const RESTORED: &str = "restored";
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,7 +64,7 @@ fn with_paused_hydration<T>(
     })
 }
 
-fn memory() -> Cassie {
+pub(super) fn memory() -> Cassie {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     cassie.startup().expect("start fixture");
@@ -86,7 +86,7 @@ impl Drop for LocalDirectory {
     }
 }
 
-fn sql(cassie: &Cassie, session: &CassieSession, statement: &str) -> QueryResult {
+pub(super) fn sql(cassie: &Cassie, session: &CassieSession, statement: &str) -> QueryResult {
     cassie
         .execute_sql(session, statement, vec![])
         .unwrap_or_else(|error| panic!("{statement}: {error}"))
@@ -96,7 +96,7 @@ fn image(cassie: &Cassie) -> Vec<u8> {
     image_of(cassie, "postgres")
 }
 
-fn image_of(cassie: &Cassie, database: &str) -> Vec<u8> {
+pub(super) fn image_of(cassie: &Cassie, database: &str) -> Vec<u8> {
     let mut backup = cassie
         .begin_database_backup(database)
         .expect("begin source image");
@@ -107,7 +107,7 @@ fn image_of(cassie: &Cassie, database: &str) -> Vec<u8> {
     bytes
 }
 
-fn stage_restore(cassie: &Cassie, bytes: &[u8]) -> DatabaseRestoreSession {
+pub(super) fn stage_restore(cassie: &Cassie, bytes: &[u8]) -> DatabaseRestoreSession {
     let mut restore = cassie
         .begin_database_restore(RESTORED)
         .expect("stage restore");

@@ -101,10 +101,8 @@ mod frontend_input;
 use blocking::run_pgwire_blocking;
 use errors::{cassie_pg_error, PgWireError, PgWireSeverity};
 use frontend_input::{DispatchAdmission, PgwireReader};
-#[cfg(test)]
-use readers::read_frontend_message_after_tag;
 use readers::{
-    read_accounted_frontend_message, read_frontend_message, read_frontend_tag,
+    read_accounted_frontend_message, read_frontend_message_after_tag, read_frontend_tag,
     read_password_message, read_startup_frame, FrontendReadError,
 };
 use startup_params::{

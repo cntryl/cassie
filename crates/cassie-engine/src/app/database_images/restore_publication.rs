@@ -5,7 +5,7 @@ use crate::app::query_implicit_ddl::lock_publication;
 use crate::catalog::{Catalog, DatabaseMeta, IndexMeta, MaintenanceDebtMeta};
 use crate::midge::adapter::PublicationControlScope;
 use cassie_core::catalog::object_identity::available_legacy_index_oid;
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{
     QueryStorageRequest, RestoredDatabaseCatalog, StagedDatabaseFamily, UnrepairedIndex,
@@ -19,12 +19,14 @@ impl Cassie {
         source: &str,
         image_layout: &str,
         entries: &[(Vec<u8>, Vec<u8>)],
+        cancellation: &QueryCancellationHandle,
     ) -> Result<(), CassieError> {
         let (feedback, unrepaired) = match self.prepare_and_publish_database_restore(
             staged,
             source,
             image_layout,
             entries,
+            cancellation,
         ) {
             Ok(published) => published,
             Err(error) => {
@@ -61,11 +63,16 @@ impl Cassie {
         source: &str,
         image_layout: &str,
         entries: &[(Vec<u8>, Vec<u8>)],
+        cancellation: &QueryCancellationHandle,
     ) -> Result<(parking_lot::MutexGuard<'_, ()>, Vec<UnrepairedIndex>), CassieError> {
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::BeforeLoading);
         let controls = PublicationControlScope::current_query_controls().unwrap_or_else(|| {
-            QueryExecutionControls::from_limits(&self.runtime.limits(), Instant::now())
+            QueryExecutionControls::with_cancellation(
+                &self.runtime.limits(),
+                Instant::now(),
+                cancellation.clone(),
+            )
         });
         let mut catalog = self
             .midge

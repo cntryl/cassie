@@ -945,3 +945,6 @@ pub(super) mod read_dispatch;
 
 #[path = "wire_lifecycle_tests/prepared_dispatch.rs"]
 mod prepared_dispatch;
+
+#[path = "wire_lifecycle_tests/database_copy.rs"]
+mod database_copy;

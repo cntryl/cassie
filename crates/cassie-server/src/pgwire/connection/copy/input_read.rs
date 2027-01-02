@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-#[cfg(test)]
-use super::super::read_frontend_message_after_tag;
-use super::super::{read_frontend_tag, FrontendMessage, HandshakeError};
+use super::super::{
+    read_frontend_message_after_tag, read_frontend_tag, FrontendMessage, HandshakeError,
+};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -91,6 +91,27 @@ pub(super) async fn select_copy_read(
         () = cancellation.wait_canceled() => CopyReadOutcome::Canceled,
         message = message => CopyReadOutcome::Message(message),
     }
+}
+
+/// Reads the next message of a restore, or `None` once it is canceled.
+pub(super) async fn read_restore_message(
+    cancellation: Option<&QueryCancellationHandle>,
+    reader: &mut (impl AsyncRead + Unpin),
+) -> Option<Result<FrontendMessage, HandshakeError>> {
+    let tag = tokio::select! {
+        biased;
+        () = canceled(cancellation) => return None,
+        tag = read_frontend_tag(reader) => tag,
+    };
+    // The tag commits the reader to the frame, so cancellation waits for it.
+    let message = match tag {
+        Ok(tag) => read_frontend_message_after_tag(reader, tag).await,
+        Err(error) => Err(error),
+    };
+    if message.is_ok() && cancellation.is_some_and(QueryCancellationHandle::is_canceled) {
+        return None;
+    }
+    Some(message)
 }
 
 pub(super) async fn read_admitted_copy_message(

@@ -354,7 +354,7 @@ fn road_costs(property: &str, label: &str) -> Result<Vec<Value>, String> {
 
 /// Refs #2927.
 #[test]
-fn should_select_only_the_exact_label_and_weight_property() {
+fn should_select_only_the_exact_edge_names() {
     // Arrange
     let cost =
         |text: &str| -> Result<Vec<Value>, String> { Ok(vec![Value::String(text.to_owned())]) };

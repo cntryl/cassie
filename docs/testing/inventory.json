@@ -74,8 +74,8 @@
     ],
     "files": 2409,
     "rust_files": 2291,
-    "rust_test_declarations": 15500,
-    "registered_rust_instances": 15512,
+    "rust_test_declarations": 15504,
+    "registered_rust_instances": 15516,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -341390,6 +341390,99 @@
       }
     },
     {
+      "id": "tests/sql_mutations/mutations/bulk_memory.rs::should_stage_wide_rows_within_a_few_times_their_size",
+      "name": "should_stage_wide_rows_within_a_few_times_their_size",
+      "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
+      "line": 305,
+      "end_line": 357,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "bulk_memory::should_stage_wide_rows_within_a_few_times_their_size"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/bulk_memory.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/bulk_memory.rs::should_reserve_staged_owner_decode_before_duplicate_key_copy",
+      "name": "should_reserve_staged_owner_decode_before_duplicate_key_copy",
+      "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
+      "line": 361,
+      "end_line": 427,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "bulk_memory::should_reserve_staged_owner_decode_before_duplicate_key_copy"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/bulk_memory.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/bulk_memory.rs::should_reserve_expanded_staged_unique_key_derivation_before_copy",
+      "name": "should_reserve_expanded_staged_unique_key_derivation_before_copy",
+      "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
+      "line": 431,
+      "end_line": 499,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "bulk_memory::should_reserve_expanded_staged_unique_key_derivation_before_copy"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/bulk_memory.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/mutations/constant_planning.rs::should_reject_constant_returning_errors_before_changing_rows",
       "name": "should_reject_constant_returning_errors_before_changing_rows",
       "current_file": "tests/sql_mutations/mutations/constant_planning.rs",
@@ -469310,11 +469403,42 @@
       }
     },
     {
+      "id": "tests/types/issues/text_functions.rs::should_keep_the_results_of_text_functions_whose_memory_is_counted",
+      "name": "should_keep_the_results_of_text_functions_whose_memory_is_counted",
+      "current_file": "tests/types/issues/text_functions.rs",
+      "line": 43,
+      "end_line": 60,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "types",
+          "name": "issues_text_functions::should_keep_the_results_of_text_functions_whose_memory_is_counted"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "types",
+        "category": "issues",
+        "directory": "tests/types/issues",
+        "file": "tests/types/issues/text_functions.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/types/issues/text_functions.rs::should_format_a_number_column_with_to_char",
       "name": "should_format_a_number_column_with_to_char",
       "current_file": "tests/types/issues/text_functions.rs",
-      "line": 43,
-      "end_line": 56,
+      "line": 64,
+      "end_line": 77,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -469344,8 +469468,8 @@
       "id": "tests/types/issues/text_functions.rs::should_quote_a_value_with_quote_literal",
       "name": "should_quote_a_value_with_quote_literal",
       "current_file": "tests/types/issues/text_functions.rs",
-      "line": 60,
-      "end_line": 75,
+      "line": 81,
+      "end_line": 96,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -469375,8 +469499,8 @@
       "id": "tests/types/issues/text_functions.rs::should_split_text_into_rows_with_string_to_table",
       "name": "should_split_text_into_rows_with_string_to_table",
       "current_file": "tests/types/issues/text_functions.rs",
-      "line": 79,
-      "end_line": 97,
+      "line": 100,
+      "end_line": 118,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -469406,8 +469530,8 @@
       "id": "tests/types/issues/text_functions.rs::should_fold_the_case_as_well_as_decode_the_escapes_of_a_text",
       "name": "should_fold_the_case_as_well_as_decode_the_escapes_of_a_text",
       "current_file": "tests/types/issues/text_functions.rs",
-      "line": 101,
-      "end_line": 114,
+      "line": 122,
+      "end_line": 135,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -469437,8 +469561,8 @@
       "id": "tests/types/issues/text_functions.rs::should_write_an_array_as_json_with_array_to_json",
       "name": "should_write_an_array_as_json_with_array_to_json",
       "current_file": "tests/types/issues/text_functions.rs",
-      "line": 118,
-      "end_line": 133,
+      "line": 139,
+      "end_line": 154,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -469468,8 +469592,8 @@
       "id": "tests/types/issues/text_functions.rs::should_refuse_what_the_text_functions_cannot_read",
       "name": "should_refuse_what_the_text_functions_cannot_read",
       "current_file": "tests/types/issues/text_functions.rs",
-      "line": 137,
-      "end_line": 161,
+      "line": 158,
+      "end_line": 182,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -506723,9 +506847,9 @@
       "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 301,
-      "sha256": "d3567b83fc469f12dd5c066f42853baddf4723e1dd7e69110f67f564451e5c7e",
-      "test_declarations": 13,
+      "lines": 499,
+      "sha256": "298946d540de56a2735de300ea4f94386e874ba6f21d4d99bf10ecccd9a2a8f2",
+      "test_declarations": 16,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -515914,9 +516038,9 @@
       "current_file": "tests/types/issues/text_functions.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 161,
-      "sha256": "fc3e1c14b8a4f4ebfab75deeeab9ca7b00dbc00a759abf1da2bf2220cc61bb7e",
-      "test_declarations": 7,
+      "lines": 182,
+      "sha256": "e545230397eeee3678f76fa64fc2550d2f7e8a670fa8a8beb2192ca623c9c9f6",
+      "test_declarations": 8,
       "registered_suites": [
         "types"
       ],

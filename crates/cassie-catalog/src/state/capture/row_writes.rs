@@ -143,6 +143,9 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
             ExactMetadataEq::exact_eq,
             controls,
             |key, _| {
+                if self.is_hash_repair(live, key, controls)? {
+                    return Ok(true);
+                }
                 if self.is_refresh_beside_stale_marks(live, staged, key, controls)? {
                     written.refreshed_sources = true;
                     return Ok(true);
@@ -151,6 +154,25 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
                 self.projection_maintenance(live, key, controls)
             },
         )?)
+    }
+
+    /// Whether the record of the table moved only in its hashes. The commit
+    /// carries them over to a staged record, and compares the rows that the
+    /// change read with the stored ones itself.
+    fn is_hash_repair<C>(&self, live: &Self, key: &str, controls: &C) -> Result<bool, C::Error>
+    where
+        C: SnapshotControls<ExpressionAttachment = A>,
+    {
+        let (Some(before), Some(after)) = (self.projections.get(key), live.projections.get(key))
+        else {
+            return Ok(false);
+        };
+        if before.materialized.is_some() {
+            return Ok(false);
+        }
+        let mut repaired = before.clone();
+        repaired.hashes = after.hashes.clone();
+        repaired.exact_eq(after, controls)
     }
 
     /// Whether the pending change refreshes a materialized view whose live

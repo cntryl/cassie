@@ -10,6 +10,9 @@ use super::Cassie;
 #[cfg(all(test, feature = "replay-benchmark-observation"))]
 mod tests;
 
+#[cfg(test)]
+mod schema_change_tests;
+
 const DEBT_PAGE_SIZE: usize = 4;
 
 #[derive(Default)]

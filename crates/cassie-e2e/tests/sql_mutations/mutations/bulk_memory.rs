@@ -365,7 +365,6 @@ fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
         &[
             "CREATE TABLE copy_owner (id INT PRIMARY KEY, payload JSONB)",
             "INSERT INTO copy_owner VALUES (1, '{\"before\":true}'::jsonb)",
-            "BEGIN",
         ],
         cassie::config::CassieRuntimeConfig::default(),
     );
@@ -374,43 +373,50 @@ fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
         .collect::<Vec<_>>()
         .join(",");
     let large_payload = format!("{{{fields}}}");
-    fixture
-        .execute(&format!(
-            "UPDATE copy_owner SET payload = '{large_payload}'::jsonb WHERE id = 1"
-        ))
-        .expect("stage an unrelated update to the stored unique-key row");
-    let limits = cassie::config::CassieRuntimeLimits {
-        query_memory_budget_bytes: 8 * 1024 * 1024,
-        ..cassie::config::CassieRuntimeLimits::default()
-    };
-    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
-        &limits,
-        std::time::Instant::now(),
-    );
-    let _scope = cassie::midge::adapter::PublicationControlScope::enter(Some(&controls));
+    let update = format!("UPDATE copy_owner SET payload = '{large_payload}'::jsonb WHERE id = 1");
     let statement = cassie::sql::ast::CopyStatement {
         table: "copy_owner".to_owned(),
         columns: vec!["id".to_owned()],
         format: cassie::sql::ast::CopyFormat::Csv,
         header: false,
     };
+    let copy_within = |budget: usize| {
+        fixture.execute("BEGIN").expect("begin transaction");
+        fixture
+            .execute(&update)
+            .expect("stage an unrelated update to the stored unique-key row");
+        let limits = cassie::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: budget,
+            ..cassie::config::CassieRuntimeLimits::default()
+        };
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+            &limits,
+            std::time::Instant::now(),
+        );
+        let scope = cassie::midge::adapter::PublicationControlScope::enter(Some(&controls));
+        let copied = fixture
+            .cassie
+            .copy_from_csv_stdin(&fixture.session, &statement, b"1\n");
+        drop(scope);
+        fixture
+            .execute("ROLLBACK")
+            .expect("rollback failed COPY transaction");
+        copied
+            .expect_err("the staged row still owns the key")
+            .to_string()
+    };
 
     // Act
-    let copied = fixture
-        .cassie
-        .copy_from_csv_stdin(&fixture.session, &statement, b"1\n");
-    drop(_scope);
-    fixture
-        .execute("ROLLBACK")
-        .expect("rollback failed COPY transaction");
-    let rows = fixture.rows("SELECT count(*), payload->>'before' FROM copy_owner WHERE id = 1");
+    let refused = copy_within(6 * 1024 * 1024);
+    let compared = copy_within(8 * 1024 * 1024);
+    let rows = fixture.rows("SELECT id, payload->>'before' FROM copy_owner");
 
     // Assert
-    let error = copied.expect_err("staged owner decode must be admitted first");
     assert!(
-        error.to_string().contains("query memory budget exceeded"),
-        "{error}"
+        refused.contains("query memory budget exceeded"),
+        "{refused}"
     );
+    assert!(compared.contains("copy_owner_pkey"), "{compared}");
     assert_eq!(
         rows,
         vec![vec![
@@ -424,16 +430,19 @@ fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
 #[test]
 fn should_reserve_expanded_staged_unique_key_derivation_before_copy() {
     // Arrange
-    let mut config = cassie::config::CassieRuntimeConfig::default();
-    config.limits.query_memory_budget_bytes = 16 * 1024 * 1024;
-    let fixture = sql_fixture_with_config("copy_expanded_unique_owner_memory", &[], config);
+    let fixture = sql_fixture_with_config(
+        "copy_expanded_unique_owner_memory",
+        &[],
+        cassie::config::CassieRuntimeConfig::default(),
+    );
     fixture
         .execute("CREATE TABLE copy_expr_owner (id INT PRIMARY KEY, body TEXT, marker TEXT)")
         .expect("create expression-index owner table");
-    let body = "x".repeat(1_048_576);
+    let body = "x".repeat(786_432);
     fixture
         .execute(&format!(
-            "INSERT INTO copy_expr_owner VALUES (1, '{body}', 'before')"
+            "INSERT INTO copy_expr_owner VALUES (1, repeat('x', {}), 'before')",
+            body.len()
         ))
         .expect("insert stored owner");
     fixture
@@ -471,8 +480,8 @@ fn should_reserve_expanded_staged_unique_key_derivation_before_copy() {
     fixture
         .execute("ROLLBACK")
         .expect("rollback failed COPY transaction");
-    let after_rollback = fixture
-        .rows("SELECT body = repeat('x', 1048576), marker FROM copy_expr_owner WHERE id = 1");
+    let after_rollback =
+        fixture.rows("SELECT body = repeat('x', 786432), marker FROM copy_expr_owner WHERE id = 1");
 
     // Assert
     let error = copied.expect_err("expanded staged key derivation must be admitted first");

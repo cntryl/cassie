@@ -195,22 +195,24 @@ fn should_reserve_what_each_version_can_keep_alive() {
         .key_of(&json!({"code": 7}))
         .expect("derive key")
         .expect("key of a value");
+    let key_bytes = controls.current_query_memory_bytes();
 
     // Act
     let mut rows = staged(300, Some(&controls));
-    let staged_bytes = controls.current_query_memory_bytes();
+    let staged_bytes = controls.current_query_memory_bytes() - key_bytes;
     let retained_bytes = rows.retained_bytes().expect("size of the rows");
     let found = rows.row_with_key(&key, &wanted, None).expect("find row");
-    let ordered_bytes = controls.current_query_memory_bytes();
+    let ordered_bytes = controls.current_query_memory_bytes() - key_bytes;
     let before = Arc::clone(&rows);
     CollectionChanges::make_mut(&mut rows, Some(&controls))
         .expect("own version")
         .remove("row-0001")
         .expect("unstage row");
-    let shared_bytes = controls.current_query_memory_bytes();
+    let shared_bytes = controls.current_query_memory_bytes() - key_bytes;
     drop(before);
-    let final_bytes = controls.current_query_memory_bytes();
+    let final_bytes = controls.current_query_memory_bytes() - key_bytes;
     drop(rows);
+    drop(wanted);
 
     // Assert
     assert_eq!(found.as_deref(), Some("row-0007"));

@@ -628,12 +628,13 @@ impl Context<'_> {
                 field,
                 data_type.flattened(),
             )?;
-            let mut keys = std::collections::HashSet::new();
+            let mut keys = std::collections::HashMap::new();
             for payload in &rows {
                 let Some(key) = definition.key_of(payload)? else {
                     continue;
                 };
-                if !keys.insert(key) {
+                let (encoded, memory) = key.into_encoded();
+                if keys.insert(encoded, memory).is_some() {
                     let details = index.unique_violation_details(table);
                     return Err(CassieError::UniqueViolation {
                         detail: cassie_runtime::row_key_text(&details.column, payload)

@@ -7,10 +7,11 @@
 
 use std::sync::Arc;
 
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::CassieError;
 use cassie_sql::catalog_declarations::UniqueViolationDetails;
 use cassie_storage::adapter::{
-    QueryStorageRequest, scalar_index_canonical_payload, unique_constraint_key_value,
+    scalar_index_canonical_payload, unique_constraint_key_value, QueryStorageRequest,
 };
 use cassie_storage::row_blob::RowSchema;
 
@@ -19,6 +20,7 @@ use super::{
     TransactionRowChange,
 };
 use crate::catalog::{CatalogQueryIndexes, IndexKind, IndexMeta, UniqueNullPolicy};
+use crate::executor::filter::EvaluationMemory;
 use crate::midge::adapter::PublicationControlScope;
 use crate::midge::scalar_expression;
 use crate::sql::binder::{unique_index_without_keys, unique_keys_of_another_form};
@@ -58,6 +60,7 @@ impl KeySource {
 pub(crate) struct UniqueKey {
     values: Vec<serde_json::Value>,
     encoded: Vec<u8>,
+    held_memory: Option<Arc<QueryMemoryReservation>>,
 }
 
 /// The key as claims compare it: its value, or a list of them.
@@ -83,20 +86,60 @@ impl PartialEq for UniqueKey {
 
 impl Eq for UniqueKey {}
 
-impl std::hash::Hash for UniqueKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.encoded.hash(state);
-    }
-}
-
 impl UniqueKey {
-    fn new(values: Vec<serde_json::Value>) -> Result<Self, CassieError> {
+    fn new(
+        values: Vec<serde_json::Value>,
+        memory: Option<&EvaluationMemory>,
+    ) -> Result<Self, CassieError> {
+        let encoded_bytes = encoded_key_work_bytes(&values)?;
+        if let Some(memory) = memory {
+            memory.grow(encoded_bytes)?;
+        }
         let mut encoded = Vec::new();
+        encoded.try_reserve_exact(encoded_bytes).map_err(|error| {
+            CassieError::ResourceLimit(format!("unable to allocate unique key encoding: {error}"))
+        })?;
         for value in &values {
             cassie_storage::key_codec::append_scalar_value(&mut encoded, value)
                 .map_err(cassie_storage::StorageError::from)?;
         }
-        Ok(Self { values, encoded })
+        Ok(Self {
+            values,
+            encoded,
+            held_memory: None,
+        })
+    }
+
+    /// Keeps the part of `memory` that the key itself needs.
+    fn holding(self, memory: EvaluationMemory) -> Result<Self, CassieError> {
+        let bytes = self
+            .values
+            .iter()
+            .try_fold(self.encoded.capacity(), |total, value| {
+                cassie_runtime::memory::retained::add(
+                    total,
+                    cassie_runtime::accounted::json::retained_bytes(value)?,
+                )
+            })?;
+        let mut memory = memory.into_reservation();
+        if let Some(missing) = bytes.checked_sub(memory.bytes()) {
+            memory.try_grow(missing)?;
+        }
+        memory.shrink_to(bytes);
+        Ok(Self {
+            held_memory: Some(Arc::new(memory)),
+            ..self
+        })
+    }
+
+    /// The encoded form and the memory that it is counted in.
+    pub(crate) fn into_encoded(self) -> (Vec<u8>, Option<Arc<QueryMemoryReservation>>) {
+        (self.encoded, self.held_memory)
+    }
+
+    /// The heap bytes of the key's encoded form.
+    pub(crate) fn encoded_bytes(&self) -> usize {
+        self.encoded.capacity()
     }
 
     /// The key as an index entry of row `id` stores it.
@@ -108,11 +151,20 @@ impl UniqueKey {
 
     /// What the index entry of every row with this key starts with, and the
     /// entries of no other row.
-    pub(crate) fn index_entry_prefix(&self) -> Vec<u8> {
+    pub(crate) fn index_entry_prefix(
+        &self,
+        memory: Option<&EvaluationMemory>,
+    ) -> Result<Vec<u8>, CassieError> {
+        if let Some(memory) = memory {
+            memory.grow(cassie_runtime::memory::retained::add(
+                self.encoded.capacity(),
+                16,
+            )?)?;
+        }
         let mut prefix = self.encoded.clone();
         cassie_storage::key_codec::append_index_entry_id(&mut prefix, "");
         prefix.pop();
-        prefix
+        Ok(prefix)
     }
 }
 
@@ -131,6 +183,22 @@ impl KeyDefinition {
         &self,
         payload: &serde_json::Value,
     ) -> Result<Option<UniqueKey>, CassieError> {
+        let controls = PublicationControlScope::current_query_controls();
+        let controls = controls.as_ref();
+        let memory = controls.map(EvaluationMemory::new).transpose()?;
+        let key = self.key_of_with_memory(payload, controls, memory.as_ref())?;
+        hold(key, memory)
+    }
+
+    fn key_of_with_memory(
+        &self,
+        payload: &serde_json::Value,
+        controls: Option<&QueryExecutionControls>,
+        memory: Option<&EvaluationMemory>,
+    ) -> Result<Option<UniqueKey>, CassieError> {
+        if let Some(memory) = memory {
+            memory.grow(cassie_runtime::accounted::json::retained_bytes(payload)?)?;
+        }
         let values = match &self.source {
             KeySource::Column {
                 field,
@@ -138,22 +206,51 @@ impl KeyDefinition {
             } => unique_constraint_key_value(field, *nulls_are_equal, &self.row_schema, payload)
                 .map(|value| vec![value]),
             KeySource::Index(index) => {
+                if let Some(memory) = memory {
+                    memory.grow(cassie_runtime::accounted::json::retained_bytes(payload)?)?;
+                }
                 let payload = scalar_index_canonical_payload(&self.row_schema, payload);
-                if !scalar_expression::matches_predicate(index, &payload, &self.row_schema)? {
+                if !scalar_expression::matches_predicate(
+                    index,
+                    &payload,
+                    &self.row_schema,
+                    controls,
+                    memory,
+                )? {
                     return Ok(None);
                 }
-                scalar_expression::key_values(index, &payload, &self.row_schema)?
+                scalar_expression::key_values(index, &payload, &self.row_schema, controls, memory)?
             }
         };
-        values.map(UniqueKey::new).transpose()
+        values
+            .map(|values| UniqueKey::new(values, memory))
+            .transpose()
     }
 
-    pub(crate) fn key_of_change(
+    pub(crate) fn key_of_change_with_controls(
         &self,
         change: &TransactionRowChange,
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<Option<UniqueKey>, CassieError> {
+        let memory = controls.map(EvaluationMemory::new).transpose()?;
+        let key = self.key_of_change_with_memory(change, controls, memory.as_ref())?;
+        hold(key, memory)
+    }
+
+    pub(crate) fn key_of_change_with_memory(
+        &self,
+        change: &TransactionRowChange,
+        controls: Option<&QueryExecutionControls>,
+        memory: Option<&EvaluationMemory>,
     ) -> Result<Option<UniqueKey>, CassieError> {
         match change {
-            TransactionRowChange::Upsert(payload) => self.key_of(&payload.unpack()),
+            TransactionRowChange::Upsert(payload) => {
+                if let Some(memory) = memory {
+                    memory.grow(payload.unpacking_bytes())?;
+                }
+                let unpacked = payload.unpack();
+                self.key_of_with_memory(&unpacked, controls, memory)
+            }
             TransactionRowChange::Delete => Ok(None),
         }
     }
@@ -568,12 +665,10 @@ impl Cassie {
                                     .and_then(CassieSession::statement_execution_controls)
                                     .cloned()
                             });
-                        let _derivation_memory = controls
-                            .map(|controls| {
-                                controls.reserve_query_memory(key_change_derivation_bytes(change)?)
-                            })
-                            .transpose()?;
-                        rule.definition.key_of_change(change)?.as_ref() == Some(key)
+                        rule.definition
+                            .key_of_change_with_controls(change, controls.as_ref())?
+                            .as_ref()
+                            == Some(key)
                     }
                     None => true,
                 };
@@ -734,13 +829,38 @@ fn nulls_are_equal(constraint: &FieldConstraint) -> bool {
     constraint.unique_null_policy == UniqueNullPolicy::NotDistinct
 }
 
-/// Bounds decoding and deriving the key from a staged change before `unpack` allocates.
-fn key_change_derivation_bytes(change: &TransactionRowChange) -> Result<usize, CassieError> {
-    let TransactionRowChange::Upsert(payload) = change else {
-        return Ok(0);
-    };
-    let values_and_encoding = cassie_runtime::memory::retained::mul(payload.unpacked_bytes(), 2)?;
-    cassie_runtime::memory::retained::add(payload.unpacking_bytes(), values_and_encoding)
+fn hold(
+    key: Option<UniqueKey>,
+    memory: Option<EvaluationMemory>,
+) -> Result<Option<UniqueKey>, CassieError> {
+    match (key, memory) {
+        (Some(key), Some(memory)) => key.holding(memory).map(Some),
+        (key, _) => Ok(key),
+    }
+}
+
+/// The bytes that encoding `values` needs at most, with its temporary copies.
+fn encoded_key_work_bytes(values: &[serde_json::Value]) -> Result<usize, CassieError> {
+    values.iter().try_fold(0, |total, value| {
+        let bytes = match value {
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+                32
+            }
+            serde_json::Value::String(value) => cassie_runtime::memory::retained::add(
+                cassie_runtime::memory::retained::mul(value.len(), 2)?,
+                8,
+            )?,
+            serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
+                let retained = cassie_runtime::accounted::json::retained_bytes(value)?;
+                let serialized = cassie_runtime::memory::retained::serialized_json_bytes(value)?;
+                cassie_runtime::memory::retained::add(
+                    cassie_runtime::memory::retained::mul(retained, 2)?,
+                    cassie_runtime::memory::retained::mul(serialized, 3)?,
+                )?
+            }
+        };
+        cassie_runtime::memory::retained::add(total, bytes)
+    })
 }
 
 /// The only column of an index that has neither expressions nor a predicate.

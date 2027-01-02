@@ -7,10 +7,10 @@ use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
 use crate::sql::ast::CopyStatement;
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
-use cassie_runtime::CassieError;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
@@ -19,7 +19,7 @@ mod memory;
 mod pressure_tests;
 #[path = "bulk_ingest/row.rs"]
 mod row;
-use row::{CopyInputRow, CopyRowOutcome, convert_copy_row};
+use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};
 #[path = "bulk_ingest/row_claims.rs"]
 mod row_claims;
 #[path = "bulk_ingest/target.rs"]

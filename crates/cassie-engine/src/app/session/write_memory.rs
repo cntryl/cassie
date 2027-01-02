@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use super::{CassieSession, CollectionChanges, SharedTransactionWrites, TransactionRowChange};
 use crate::midge::adapter::PublicationControlScope;
-use cassie_runtime::CassieError;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 
 #[derive(Debug)]
 pub(crate) struct WriteMap<V> {
@@ -350,7 +350,7 @@ pub(super) fn reserve_default_clone(
     field: &str,
     default_value: &serde_json::Value,
 ) -> Result<QueryMemoryReservation, CassieError> {
-    use cassie_runtime::accounted::json::{JSON_MAP_ENTRY_BYTES, retained_bytes};
+    use cassie_runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
     let payload_bytes = retained_bytes(payload)?;
     let default_bytes = retained_bytes(default_value)?;
     let bytes = payload_bytes

@@ -9,9 +9,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use cassie_core::types::packed_document::PackedDocument;
-use cassie_runtime::CassieError;
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::CassieError;
 
 use super::shared_list::{Position, SharedList};
 use super::staged_keys::{KeyedRow, StagedKeys};

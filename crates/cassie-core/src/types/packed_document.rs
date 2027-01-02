@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Number, Value};
 
-use crate::request::accounted::{AccountingError, json::retained_bytes};
+use crate::request::accounted::{json::retained_bytes, AccountingError};
 
 const NULL: u8 = 0;
 const FALSE: u8 = 1;
@@ -288,7 +288,7 @@ impl<'a> Reader<'a> {
 mod tests {
     use std::borrow::Cow;
 
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     use super::PackedDocument;
 

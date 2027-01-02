@@ -380,7 +380,7 @@ fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
         ))
         .expect("stage an unrelated update to the stored unique-key row");
     let limits = cassie::config::CassieRuntimeLimits {
-        query_memory_budget_bytes: 2 * 1024 * 1024,
+        query_memory_budget_bytes: 8 * 1024 * 1024,
         ..cassie::config::CassieRuntimeLimits::default()
     };
     let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(

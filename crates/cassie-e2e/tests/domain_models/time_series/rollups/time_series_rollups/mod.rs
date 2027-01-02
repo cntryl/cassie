@@ -114,6 +114,9 @@ mod semantics_cases;
 #[path = "restart.rs"]
 mod restart_cases;
 
+#[path = "schema_drop.rs"]
+mod schema_drop;
+
 #[path = "errors.rs"]
 mod errors_cases;
 

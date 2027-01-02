@@ -343,3 +343,43 @@ fn should_accept_a_time_zone_written_as_an_offset() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2963.
+#[test]
+fn should_keep_infinity_when_a_timestamp_is_subtracted_outside_utc() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let instant = "'2026-01-01 00:00:00+00'::timestamptz";
+    let mut script = Vec::new();
+    for (zone, finite) in [
+        ("Asia/Tokyo", "03:00:00|-03:00:00"),
+        ("America/New_York", "17:00:00|-17:00:00"),
+        ("UTC", "12:00:00|-12:00:00"),
+    ] {
+        script.extend([
+            sql(&format!("SET TIME ZONE '{zone}'")).completes("SET"),
+            sql(&format!(
+                "SELECT 'infinity'::timestamp - {instant}, '-infinity'::timestamp - {instant}, \
+                 'infinity'::date - {instant}, '-infinity'::date - {instant}"
+            ))
+            .returns(&["infinity|-infinity|infinity|-infinity"]),
+            sql(&format!(
+                "SELECT {instant} - 'infinity'::timestamp, {instant} - '-infinity'::timestamp, \
+                 {instant} - 'infinity'::date, {instant} - '-infinity'::date"
+            ))
+            .returns(&["-infinity|infinity|-infinity|infinity"]),
+            sql("SELECT 'infinity'::timestamp - 'infinity'::timestamptz").fails("22008"),
+            sql(&format!(
+                "SELECT '2026-01-01 12:00:00'::timestamp - {instant}, \
+                 {instant} - '2026-01-01 12:00:00'::timestamp"
+            ))
+            .returns(&[finite]),
+        ]);
+    }
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

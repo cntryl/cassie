@@ -454,7 +454,85 @@ fn unsupported(op: &BinaryOp) -> QueryError {
 
 #[cfg(test)]
 mod tests {
-    use super::{concatenate_operand, ScalarValue, SqlArray, Value};
+    use super::super::binary::binary_scalar_with_controls;
+    use super::{
+        concatenate_operand, BinaryOp, QueryError, ScalarValue, SqlArray, TypedOperator, Value,
+    };
+    use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
+    use cassie_runtime::CassieError;
+    use std::time::Instant;
+
+    const ARRAY_SEARCHES: [TypedOperator; 3] = [
+        TypedOperator::ContainsOrEqual,
+        TypedOperator::ContainedOrEqual,
+        TypedOperator::Overlap,
+    ];
+
+    fn numbers(values: std::ops::Range<i64>) -> ScalarValue {
+        ScalarValue::Array(
+            SqlArray::from_elements(values.map(Value::Int64).collect()).expect("array of numbers"),
+        )
+    }
+
+    fn search(
+        operator: TypedOperator,
+        left: &ScalarValue,
+        right: &ScalarValue,
+        controls: &QueryExecutionControls,
+    ) -> Result<ScalarValue, QueryError> {
+        binary_scalar_with_controls(left, &BinaryOp::Typed { operator }, right, Some(controls))
+    }
+
+    /// Refs #2968
+    #[test]
+    fn should_stop_an_array_overlap_when_canceled() {
+        // Arrange
+        let cancellation = QueryCancellationHandle::new();
+        let controls = QueryExecutionControls::with_cancellation(
+            &crate::config::CassieRuntimeLimits::default(),
+            Instant::now(),
+            cancellation.clone(),
+        );
+        cancellation.cancel();
+        let (left, right) = (numbers(0..3), numbers(3..6));
+
+        // Act
+        let results = ARRAY_SEARCHES.map(|operator| search(operator, &left, &right, &controls));
+
+        // Assert
+        for result in results {
+            assert!(
+                matches!(result, Err(QueryError::Cassie(CassieError::QueryCanceled))),
+                "{result:?}"
+            );
+        }
+    }
+
+    /// Refs #2968
+    #[test]
+    fn should_stop_an_array_overlap_after_its_deadline() {
+        // Arrange
+        let mut controls = QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits::default(),
+            Instant::now(),
+        );
+        controls.deadline = Some(Instant::now());
+        let (left, right) = (numbers(0..300), numbers(300..600));
+
+        // Act
+        let results = ARRAY_SEARCHES.map(|operator| search(operator, &left, &right, &controls));
+
+        // Assert
+        for result in results {
+            assert!(
+                matches!(
+                    result,
+                    Err(QueryError::Cassie(CassieError::DeadlineExceeded))
+                ),
+                "{result:?}"
+            );
+        }
+    }
 
     #[test]
     fn should_preserve_typed_null_positions_during_array_concatenation() {

@@ -258,14 +258,14 @@ fn logged_insert_commits<'a>(
             return Err("foreign or duplicate INSERT commit identity".to_owned());
         }
         // Midge instruments even read-only commits. Only successful nonempty
-        // strict transactions contribute one WAL record to this fixture.
+        // buffered transactions contribute one WAL record to this fixture.
         let Some(operations) = integer_attribute(commit, "midge.batch.operations") else {
             return Err("INSERT commit lacks its numeric operation count".to_owned());
         };
         if operations == 0 || failed(commit) {
             continue;
         }
-        if text_attribute(commit, "midge.durability") != Some("strict")
+        if text_attribute(commit, "midge.durability") != Some("buffered")
             || commit.end_time_unix_nano > seal.acknowledged_at
         {
             return Err(
@@ -409,7 +409,7 @@ fn should_require_the_complete_insert_commit_link_set() {
             ),
             attribute(
                 "midge.durability",
-                AttributeValue::StringValue("strict".to_owned()),
+                AttributeValue::StringValue("buffered".to_owned()),
             ),
         ],
         ..Span::default()

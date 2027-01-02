@@ -8,7 +8,6 @@ use crate::adapter::StorageFamily;
 fn should_reject_nonbuffered_adapter_commit_options_before_publication() {
     for options in [
         cntryl_midge::WriteOptions::strict(),
-        cntryl_midge::WriteOptions::strict(),
         cntryl_midge::WriteOptions::best_effort(),
     ] {
         // Arrange
@@ -227,8 +226,7 @@ fn should_report_native_commit_attempts_by_selected_policy() {
         for options in [
             WriteOptions::strict(),
             WriteOptions::buffered(),
-            WriteOptions::strict(),
-            WriteOptions::strict(),
+            WriteOptions::buffered(),
             WriteOptions::best_effort(),
         ] {
             observe_native_commit(options, None, || Ok(1)).unwrap();
@@ -236,13 +234,11 @@ fn should_report_native_commit_attempts_by_selected_policy() {
     });
 
     // Assert
-    assert_eq!(observation.first_policy, Some("local_sync"));
-    assert_eq!(observation.attempted, 5);
-    assert_eq!(observation.succeeded, 5);
+    assert_eq!(observation.first_policy, Some("strict"));
+    assert_eq!(observation.attempted, 4);
+    assert_eq!(observation.succeeded, 4);
     assert_eq!(observation.strict_attempts, 1);
-    assert_eq!(observation.buffered_attempts, 1);
-    assert_eq!(observation.strict_attempts, 1);
-    assert_eq!(observation.strict_attempts, 1);
+    assert_eq!(observation.buffered_attempts, 2);
     assert_eq!(observation.best_effort_attempts, 1);
 }
 

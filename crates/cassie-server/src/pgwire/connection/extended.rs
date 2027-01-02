@@ -168,9 +168,9 @@ async fn dispatch_message(
         }
         FrontendMessage::Execute { portal, max_rows } => {
             runtime.record_pgwire_message("execute");
-            handle_execute(
+            Box::pin(handle_execute(
                 cassie, runtime, write_half, state, session, portal, max_rows,
-            )
+            ))
             .await?;
         }
         FrontendMessage::Close { target, name } => {

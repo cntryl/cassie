@@ -4,10 +4,10 @@
 
 Cassie-owned Midge transactions request WAL-backed buffered writes. This
 policy covers ordinary and explicit SQL, COPY, catalog, indexes, maintenance,
-repair and debt without requiring a per-transaction declaration. Local and
-memory writes request Midge `buffered()`. Cloud writes request `strict()` and
-wait for the upload of their log. Acknowledged local writes can be lost on power
-loss or before a later sync. When an
+repair and debt without requiring a per-transaction declaration. Local,
+memory and cloud writes request Midge `buffered()`. Acknowledged writes can be
+lost in a crash before a later sync, and on cloud storage also with the local
+cache before their upload. When an
 application retains source events and a checkpoint it can recover by replaying
 from the recovered checkpoint; callers without retained input cannot necessarily
 reconstruct lost writes. A single native transaction still publishes its rows,
@@ -459,7 +459,7 @@ Evidence and remaining boundaries:
 - **Cloud policy evidence.** Against simulated cloud storage
   (`src/app/projection_sql_durability_tests.rs`, built with the
   `replay-benchmark-observation` feature), a declared replayable transaction's
-  first native commit uses `strict()`, and so does the first commit of a mixed
+  first native commit uses `buffered()`, and so does the first commit of a mixed
   transaction. This is the policy selected for the commit, not an upload or
   cloud-loss test.
 - **Performance evidence.** #1271 records a historical single-machine comparison

@@ -53,8 +53,8 @@ Every issue and test must serve one of these five product areas:
    `DELETE`; the selected replay contract commits each event batch's row and
    derived-index mutations, duplicate ledger and checkpoint in one transaction
    in the owning database family. Retry the same deterministic batch after an
-   uncertain outcome. Cassie-owned writes use Midge `buffered()` for local and
-   memory storage and `strict()` for cloud storage. Requests for synchronous durability
+   uncertain outcome. Cassie-owned writes use Midge `buffered()` on local,
+   memory and cloud storage. Requests for synchronous durability
    are rejected. [#1270](https://github.com/cntryl/cassie/issues/1270) records the
    earlier strict-profile atomic publication and bounded local recovery evidence.
    PostgreSQL projector mode and broader buffered and cloud recovery qualification

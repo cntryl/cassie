@@ -754,7 +754,7 @@ fn should_use_lazy_cloud_upload_for_declared_sql_projection_on_background_cloud(
     let policy = first_cloud_policy(false, mixed);
 
     // Assert
-    assert_eq!(policy, Some("strict"));
+    assert_eq!(policy, Some("buffered"));
 }
 
 #[test]
@@ -771,7 +771,7 @@ fn should_reject_strict_cloud_configuration_before_open() {
 }
 
 #[test]
-fn should_commit_a_mixed_sql_projection_strictly_on_cloud() {
+fn should_keep_mixed_sql_projection_buffered_on_cloud() {
     // Arrange
     let mixed = true;
 
@@ -779,7 +779,7 @@ fn should_commit_a_mixed_sql_projection_strictly_on_cloud() {
     let policy = first_cloud_policy(false, mixed);
 
     // Assert
-    assert_eq!(policy, Some("strict"));
+    assert_eq!(policy, Some("buffered"));
 }
 
 /// Runs a declared transaction whose deferred `ON CONFLICT DO UPDATE` loses to

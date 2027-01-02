@@ -608,7 +608,7 @@ impl Midge {
 
     /// Whether reads that miss the local caches download from cloud storage.
     pub(super) fn is_remote(&self) -> bool {
-        self.write_options_buffered() == cntryl_midge::WriteOptions::strict()
+        self.write_policy == super::storage_config::WritePolicy::CloudBackground
     }
 
     #[doc(hidden)]

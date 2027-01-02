@@ -65,12 +65,12 @@ impl super::AdapterTransaction {
 pub(super) fn require_buffered_policy(
     options: WriteOptions,
 ) -> Result<(), super::AdapterCommitError> {
-    if options == WriteOptions::best_effort() {
-        Err(super::AdapterCommitError::Cassie(
-            super::CassieError::Unsupported("Cassie writes require a logged write".to_owned()),
-        ))
-    } else {
+    if options == WriteOptions::buffered() {
         Ok(())
+    } else {
+        Err(super::AdapterCommitError::Cassie(
+            super::CassieError::Unsupported("Cassie writes require buffered durability".to_owned()),
+        ))
     }
 }
 

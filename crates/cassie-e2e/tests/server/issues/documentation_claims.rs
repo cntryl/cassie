@@ -38,7 +38,7 @@ fn should_name_the_midge_version_of_the_workspace_or_none_in_the_readme() {
 
 /// Refs #2066.
 #[test]
-fn should_name_the_two_commit_policies_that_cassie_uses() {
+fn should_name_the_commit_policy_that_cassie_uses() {
     // Arrange
     let record = RECOVERY
         .lines()
@@ -49,6 +49,6 @@ fn should_name_the_two_commit_policies_that_cassie_uses() {
     let named = ["`buffered()`", "`strict()`", "CloudAsync"].map(|policy| record.contains(policy));
 
     // Assert
-    assert_eq!(named, [true, true, false], "{record}");
+    assert_eq!(named, [true, false, false], "{record}");
     assert!(record.contains("crash"), "what a crash can lose: {record}");
 }

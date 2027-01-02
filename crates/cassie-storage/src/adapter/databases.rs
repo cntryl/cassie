@@ -743,7 +743,7 @@ impl Midge {
         tx: super::AdapterTransaction,
     ) -> Result<Option<u64>, CassieError> {
         let options = self.write_options_buffered();
-        if options == cntryl_midge::WriteOptions::strict() {
+        if self.is_remote() {
             return tx
                 .commit_with_native_sequence(options)
                 .map(Some)

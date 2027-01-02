@@ -392,7 +392,7 @@ fn should_use_wal_backed_buffered_options_for_compatibility_anchors() {
         (WritePolicy::Local, cntryl_midge::WriteOptions::buffered()),
         (
             WritePolicy::CloudBackground,
-            cntryl_midge::WriteOptions::strict(),
+            cntryl_midge::WriteOptions::buffered(),
         ),
     ];
     // Act

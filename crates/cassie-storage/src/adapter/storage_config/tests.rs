@@ -466,7 +466,7 @@ fn should_reject_a_provider_name_in_storage_mode() {
 }
 
 #[test]
-fn should_map_background_cloud_durability_to_strict_writes() {
+fn should_map_background_cloud_durability_to_buffered_writes() {
     // Arrange
     let values = HashMap::from([
         ("CASSIE_STORAGE_MODE", "cloud"),
@@ -480,7 +480,7 @@ fn should_map_background_cloud_durability_to_strict_writes() {
     let config = open_config_from(Path::new("./unused"), &reader(values)).expect("cloud config");
 
     // Assert
-    assert_eq!(config.write_policy.buffered(), WriteOptions::strict());
+    assert_eq!(config.write_policy.buffered(), WriteOptions::buffered());
 }
 
 #[test]
@@ -525,7 +525,7 @@ fn should_select_wal_backed_buffered_policies() {
     // Arrange
     let cases = [
         (WritePolicy::Local, WriteOptions::buffered()),
-        (WritePolicy::CloudBackground, WriteOptions::strict()),
+        (WritePolicy::CloudBackground, WriteOptions::buffered()),
     ];
 
     // Act
@@ -543,7 +543,7 @@ fn should_use_buffered_policy_for_compatibility_publication() {
     // Arrange
     let cases = [
         (WritePolicy::Local, WriteOptions::buffered()),
-        (WritePolicy::CloudBackground, WriteOptions::strict()),
+        (WritePolicy::CloudBackground, WriteOptions::buffered()),
     ];
 
     // Act

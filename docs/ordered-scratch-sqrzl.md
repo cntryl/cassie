@@ -35,7 +35,7 @@ lines. After the probe exits, stop the disposable emulator with
 `docker stop cassie-scratch-sqrzl`. The isolated emulator owns the test
 bucket for its lifetime.
 
-The probe acknowledges a row under strict durability, waits for its
+The probe acknowledges a row under buffered durability, waits for its
 cloud WAL frontier, drains uploads, closes the writer and reopens the store.
 The Midge HTTP observation target records only method, status, body byte
 counts and transport outcome. Setup, inventory reads, native scratch work,

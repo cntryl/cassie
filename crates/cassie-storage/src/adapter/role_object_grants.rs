@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{collect_scan, key_encoding, AdapterTransaction, CassieError, Midge, Query};
-use crate::catalog::{RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege};
+use crate::catalog::{RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege};
 
 impl Midge {
     /// Add or remove selected direct privileges for a stable database object.
@@ -172,6 +172,38 @@ impl Midge {
         }
         removed.sort_by_key(RoleObjectGrantMeta::catalog_key);
         Ok(removed)
+    }
+
+    /// Takes CONNECT on `database` from every role. A role record names the
+    /// database, so a grant that outlives it would open a later database with
+    /// the same name. A record that cannot be read grants nothing and stays.
+    pub(super) fn revoke_database_connect_grants_to_tx(
+        tx: &mut AdapterTransaction,
+        database: &str,
+    ) -> Result<(), CassieError> {
+        let entries = collect_scan(
+            tx.scan(&Query::new().prefix(Self::role_prefix().into()))
+                .map_err(CassieError::from)?,
+        )?;
+        for (key, value) in entries {
+            let Ok(mut role) = serde_json::from_slice::<RoleMeta>(&value) else {
+                continue;
+            };
+            let granted = role
+                .database_grants
+                .iter()
+                .flatten()
+                .chain(&role.explicit_database_grants)
+                .any(|grant| grant.eq_ignore_ascii_case(database));
+            if !granted {
+                continue;
+            }
+            role.revoke_database(database);
+            let value =
+                serde_json::to_vec(&role).map_err(|error| CassieError::Parse(error.to_string()))?;
+            tx.put(key, value, None).map_err(CassieError::from)?;
+        }
+        Ok(())
     }
 }
 

@@ -156,6 +156,147 @@ fn should_revoke_live_database_access_given_a_connect_grant_removal() {
     assert!(restored.is_ok());
 }
 
+fn connect_as_reader(cassie: &Cassie, database: &str) -> Result<CassieSession, CassieError> {
+    cassie.authenticate_role("reader", Some("reader-secret"), Some(database.to_owned()))
+}
+
+fn run_as_admin(cassie: &Cassie, admin: &CassieSession, statements: &[&str]) {
+    for sql in statements {
+        cassie
+            .execute_sql(admin, sql, Vec::new())
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+}
+
+/// Refs #2844
+#[test]
+fn should_forget_connect_grants_with_their_database() {
+    // Arrange
+    let cassie = cassie("dropped-database-grant");
+    let admin = setup_reader(&cassie);
+    run_as_admin(
+        &cassie,
+        &admin,
+        &[
+            "CREATE DATABASE reporting",
+            "GRANT CONNECT ON DATABASE analytics TO reader",
+            "GRANT CONNECT ON DATABASE reporting TO reader",
+        ],
+    );
+    let before = connect_as_reader(&cassie, "analytics");
+
+    // Act
+    run_as_admin(
+        &cassie,
+        &admin,
+        &["DROP DATABASE analytics", "CREATE DATABASE analytics"],
+    );
+    let recreated = connect_as_reader(&cassie, "analytics");
+    let other = connect_as_reader(&cassie, "reporting");
+    let stored = cassie
+        .midge
+        .get_role("reader")
+        .expect("read role")
+        .expect("stored role");
+
+    // Assert
+    assert!(before.is_ok());
+    assert!(matches!(recreated, Err(CassieError::InsufficientPrivilege)));
+    assert!(other.is_ok());
+    assert!(!stored.can_access_database("analytics"));
+    assert_eq!(
+        stored.explicit_database_grants,
+        ["reporting".to_owned()].into()
+    );
+}
+
+/// Refs #2844
+#[test]
+fn should_forget_a_creation_time_connect_right_with_its_database() {
+    // Arrange
+    let cassie = cassie("dropped-creation-database");
+    let admin = setup_reader(&cassie);
+    let analytics_admin = cassie
+        .authenticate_role(
+            "root",
+            Some(crate::support_sql::test_root_password()),
+            Some("analytics".to_owned()),
+        )
+        .expect("analytics admin");
+    run_as_admin(
+        &cassie,
+        &analytics_admin,
+        &["CREATE ROLE writer LOGIN PASSWORD 'writer-secret'"],
+    );
+
+    // Act
+    run_as_admin(
+        &cassie,
+        &admin,
+        &["DROP DATABASE analytics", "CREATE DATABASE analytics"],
+    );
+    let recreated = cassie.authenticate_role(
+        "writer",
+        Some("writer-secret"),
+        Some("analytics".to_owned()),
+    );
+
+    // Assert
+    assert!(matches!(recreated, Err(CassieError::InsufficientPrivilege)));
+}
+
+/// An older version kept the grant of a dropped database in the role record.
+///
+/// Refs #2844
+#[test]
+fn should_forget_a_stale_connect_grant_at_startup() {
+    // Arrange
+    let directory = crate::support_sql::data_dir("stale-connect-grant");
+    {
+        let cassie = crate::support_sql::new_local_cassie(&directory).expect("open store");
+        cassie.startup().expect("startup");
+        let admin = setup_reader(&cassie);
+        run_as_admin(
+            &cassie,
+            &admin,
+            &["GRANT CONNECT ON DATABASE analytics TO reader"],
+        );
+        let mut role = cassie
+            .midge
+            .get_role("reader")
+            .expect("read role")
+            .expect("stored role");
+        cassie
+            .midge
+            .create_database("Reports", None)
+            .expect("database with a capital");
+        role.grant_database_explicitly("Reports");
+        role.grant_database_explicitly("gone");
+        cassie.midge.put_role(&role).expect("store a stale grant");
+    }
+
+    // Act
+    let cassie = crate::support_sql::new_local_cassie(&directory).expect("reopen store");
+    cassie.startup().expect("restart");
+    let admin = cassie
+        .authenticate_role("root", Some(crate::support_sql::test_root_password()), None)
+        .expect("admin");
+    run_as_admin(&cassie, &admin, &["CREATE DATABASE gone"]);
+    let stale = connect_as_reader(&cassie, "gone");
+    let kept = connect_as_reader(&cassie, "analytics");
+    let stored = cassie
+        .midge
+        .get_role("reader")
+        .expect("read role")
+        .expect("stored role");
+
+    // Assert
+    assert!(matches!(stale, Err(CassieError::InsufficientPrivilege)));
+    assert!(kept.is_ok());
+    assert!(stored.can_access_database("Reports"));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
 struct PgShdependGrantFixture {
     cassie: Cassie,
     admin: CassieSession,

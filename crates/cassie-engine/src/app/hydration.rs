@@ -32,9 +32,9 @@ impl Cassie {
         self.hydrate_programmable_metadata()?;
         let _healed = self.catalog.reconcile_embedded_composites();
         let _healed_enums = self.catalog.reconcile_embedded_enums();
-        self.hydrate_time_series_metadata()?;
+        self.hydrate_time_series_metadata(changed_database.is_none())?;
         self.hydrate_maintenance_debt()?;
-        self.hydrate_roles()?;
+        self.hydrate_roles(changed_database.is_none())?;
         self.hydrate_role_object_grants()?;
         self.hydrate_object_comments()?;
         self.runtime.record_catalog_hydration(started_at.elapsed());
@@ -276,8 +276,12 @@ impl Cassie {
             // Only startup may write: an open schema change holds its database.
             if startup {
                 sequence = self.repair_sequence_name(sequence)?;
+                sequence = self.repair_restored_sequence_owner(sequence)?;
             }
             self.catalog.register_sequence(sequence);
+        }
+        if startup {
+            self.repair_restored_constraints()?;
         }
         Ok(())
     }
@@ -361,14 +365,22 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_time_series_metadata(&self) -> Result<(), CassieError> {
+    fn hydrate_time_series_metadata(&self, startup: bool) -> Result<(), CassieError> {
         let rollups = self.midge.list_rollups().map_err(|error| {
             self.runtime.record_storage_access("schema", false, false);
             CassieError::Storage(format!("list rollups: {error}"))
         })?;
         self.runtime.record_storage_access("schema", false, true);
         for metadata in rollups {
-            self.catalog.register_rollup(metadata);
+            // Only startup may write: an open schema change holds its database.
+            let current = if startup {
+                self.repair_stale_rollup(metadata)?
+            } else {
+                Some(metadata)
+            };
+            if let Some(metadata) = current {
+                self.catalog.register_rollup(metadata);
+            }
         }
 
         let retention_policies = self.midge.list_retention_policies().map_err(|error| {
@@ -425,7 +437,7 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_roles(&self) -> Result<(), CassieError> {
+    fn hydrate_roles(&self, startup: bool) -> Result<(), CassieError> {
         let mut roles = self.midge.list_roles().map_err(|error| {
             self.runtime.record_storage_access("schema", false, false);
             CassieError::Storage(format!("list roles: {error}"))
@@ -448,6 +460,11 @@ impl Cassie {
             roles.push(role);
         }
         for role in roles.iter_mut().filter(|role| !role.is_admin) {
+            // Only startup may write: later, another session can change the
+            // same role between this read and the write.
+            if startup && self.revoke_grants_on_missing_databases(role) {
+                self.persist_migrated_role(role)?;
+            }
             if role.database_grants.is_none() {
                 role.grant_database(&self.default_database);
                 self.persist_migrated_role(role)?;
@@ -571,6 +588,29 @@ impl Cassie {
                 Some((crate::catalog::relation_database_name(&name)?, target))
             })
             .collect()
+    }
+
+    /// Drops the CONNECT grants that an older version kept after `DROP
+    /// DATABASE`. They would open the next database with the same name. A grant
+    /// holds the name in lower case and the database keeps its own spelling.
+    fn revoke_grants_on_missing_databases(&self, role: &mut RoleMeta) -> bool {
+        let databases = self.catalog.list_databases();
+        let missing = role
+            .database_grants
+            .iter()
+            .flatten()
+            .chain(&role.explicit_database_grants)
+            .filter(|grant| {
+                !databases
+                    .iter()
+                    .any(|database| database.name.eq_ignore_ascii_case(grant))
+            })
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for database in &missing {
+            role.revoke_database(database);
+        }
+        !missing.is_empty()
     }
 
     fn persist_migrated_role(&self, role: &RoleMeta) -> Result<(), CassieError> {

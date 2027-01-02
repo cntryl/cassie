@@ -179,6 +179,7 @@ fn drop_table_target(
         collection.storage_id,
     )?;
     schema_sequence_rename::drop_owned_table_sequences(cassie, table)?;
+    let rollup_outputs = rollup_outputs(cassie, &collection.name);
     if let Some(session) = session {
         // Rows staged for the dropped relation must not reach a successor
         // relation created under the same name later in this transaction.
@@ -191,7 +192,50 @@ fn drop_table_target(
         .catalog
         .unregister_collection(table)
         .map_err(|error| QueryError::General(error.to_string()))?;
+    drop_rollup_outputs(
+        cassie,
+        session.is_some_and(CassieSession::is_transaction_active),
+        rollup_outputs,
+    )
+}
 
+/// The tables that hold the output of the rollups of `source`.
+pub(super) fn rollup_outputs(cassie: &Cassie, source: &str) -> Vec<String> {
+    cassie
+        .rollups_for_source(source)
+        .into_iter()
+        .map(|rollup| rollup.output_collection)
+        .collect()
+}
+
+/// Drops the output tables of rollups that left with their source. Each one can
+/// be the source of further rollups.
+pub(super) fn drop_rollup_outputs(
+    cassie: &Cassie,
+    transactional: bool,
+    mut outputs: Vec<String>,
+) -> Result<(), QueryError> {
+    while let Some(output) = outputs.pop() {
+        let Some(collection) = cassie.catalog.get_collection(&output) else {
+            continue;
+        };
+        cassie
+            .midge
+            .defer_drop_collection(&collection.name, cassie.runtime.schema_epoch())
+            .map_err(|error| QueryError::General(error.to_string()))?;
+        cleanup_relation_comments(cassie, &collection.name, collection.storage_id)?;
+        schema_namespace_command::cleanup_table_role_grants_after_drop(
+            cassie,
+            transactional,
+            &collection.name,
+            collection.storage_id,
+        )?;
+        outputs.extend(rollup_outputs(cassie, &collection.name));
+        cassie
+            .catalog
+            .unregister_collection(&collection.name)
+            .map_err(|error| QueryError::General(error.to_string()))?;
+    }
     Ok(())
 }
 

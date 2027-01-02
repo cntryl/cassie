@@ -1,6 +1,6 @@
 use super::{
     collect_scan, CassieError, FieldConstraint, IndexKind, IndexMeta, Midge, ProjectionMeta, Query,
-    RetentionPolicyMeta,
+    RetentionPolicyMeta, RollupMeta,
 };
 use cassie_core::catalog::scope::{canonical_relation_name, local_name, RelationId};
 use cassie_sql::column_identifier::ColumnIdentifierPath;
@@ -723,6 +723,38 @@ pub(super) fn rename_collection_retention_policies(
             serde_json::to_vec(&policy).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(Midge::retention_key(&policy.name), value, None)
             .map_err(CassieError::from)?;
+    }
+    Ok(())
+}
+
+/// The stored rollups of the table `source`, with their keys.
+pub(super) fn collection_rollups(
+    tx: &crate::adapter::AdapterTransaction,
+    source: &str,
+) -> Result<Vec<(Vec<u8>, RollupMeta)>, CassieError> {
+    let entries = collect_scan(
+        tx.scan(&Query::new().prefix(Midge::rollup_prefix().into()))
+            .map_err(CassieError::from)?,
+    )?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let rollup = serde_json::from_slice::<RollupMeta>(&value).ok()?;
+            (rollup.source_collection == source).then_some((key, rollup))
+        })
+        .collect())
+}
+
+pub(super) fn rename_collection_rollups(
+    tx: &mut crate::adapter::AdapterTransaction,
+    current_name: &str,
+    next_name: &str,
+) -> Result<(), CassieError> {
+    for (key, mut rollup) in collection_rollups(tx, current_name)? {
+        next_name.clone_into(&mut rollup.source_collection);
+        let value =
+            serde_json::to_vec(&rollup).map_err(|error| CassieError::Parse(error.to_string()))?;
+        tx.put(key, value, None).map_err(CassieError::from)?;
     }
     Ok(())
 }

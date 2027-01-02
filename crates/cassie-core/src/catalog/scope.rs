@@ -282,6 +282,19 @@ pub fn relation_database_name(raw: &str) -> Option<String> {
     RelationId::parse_canonical(raw).map(|relation| relation.database)
 }
 
+/// The relation that `raw` names, in `database`: whatever database `raw` names is
+/// replaced, and a bare name is in the default schema. `None` for a text that is
+/// not a relation name.
+#[must_use]
+pub fn relation_name_in_database(raw: &str, database: &str) -> Option<String> {
+    let (schema, name) = match parse_name(raw).ok()? {
+        ParsedName::Unqualified(name) => (DEFAULT_SCHEMA.to_owned(), name),
+        ParsedName::SchemaQualified { schema, name }
+        | ParsedName::DatabaseQualified { schema, name, .. } => (schema, name),
+    };
+    Some(canonical_relation_name(database, &schema, &name))
+}
+
 #[must_use]
 pub fn relation_schema_name(raw: &str) -> String {
     RelationId::parse_canonical(raw)
@@ -490,8 +503,33 @@ mod fast_path_tests;
 mod tests {
     use super::{
         canonical_relation_name, derive_scoped_name, name_matches, parent_schema, parse_name,
-        qualifier_variants, split_identifier_path, ParsedName, RelationId, SchemaId,
+        qualifier_variants, relation_name_in_database, split_identifier_path, ParsedName,
+        RelationId, SchemaId,
     };
+
+    /// Refs #2947
+    #[test]
+    fn should_place_every_spelling_of_a_relation_in_the_database() {
+        // Arrange
+        let names = [
+            "t_id_seq",
+            "sales.t_id_seq",
+            "postgres.sales.\"T_id_seq\"",
+            "\"Tab\"_id_seq",
+        ];
+
+        // Act
+        let placed = names.map(|name| relation_name_in_database(name, "copy"));
+
+        // Assert
+        let expected = [
+            Some("copy.public.t_id_seq"),
+            Some("copy.sales.t_id_seq"),
+            Some("copy.sales.\"T_id_seq\""),
+            None,
+        ];
+        assert_eq!(placed, expected.map(|name| name.map(str::to_owned)));
+    }
 
     #[test]
     fn should_match_catalog_path_suffixes() {

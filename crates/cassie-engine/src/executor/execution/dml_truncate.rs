@@ -234,8 +234,7 @@ fn restart_owned_sequences(
     let transactional = session.is_some_and(CassieSession::is_transaction_active);
     for sequence in owned_sequences(cassie, tables) {
         let private = cassie
-            .catalog
-            .get_sequence(&sequence)
+            .default_sequence(&sequence)
             .map(|metadata| cassie.midge.is_private_sequence(&metadata))
             .transpose()
             .map_err(QueryError::from)?

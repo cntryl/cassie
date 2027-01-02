@@ -3,8 +3,8 @@
 use crate::adapter::schema_cleanup::{PendingSchemaCleanup, PendingSchemaCleanupAction};
 
 use super::{
-    check_collection_drop_failure_point, collect_scan, key_encoding, CassieError, Midge, Query,
-    RetentionPolicyMeta,
+    check_collection_drop_failure_point, collect_scan, key_encoding, schema_ops_helpers,
+    CassieError, Midge, Query, RetentionPolicyMeta,
 };
 
 /// Keys that one commit of a cleanup deletes at most.
@@ -158,6 +158,11 @@ impl Midge {
             }
         }
         for key in retention_keys {
+            schema_tx.delete(key).map_err(CassieError::from)?;
+        }
+        // A rollup cannot outlive its source: a later table with the name would
+        // answer queries from it.
+        for (key, _) in schema_ops_helpers::collection_rollups(&schema_tx, name)? {
             schema_tx.delete(key).map_err(CassieError::from)?;
         }
         Self::delete_collection_metadata_to_tx(&mut schema_tx, name)?;

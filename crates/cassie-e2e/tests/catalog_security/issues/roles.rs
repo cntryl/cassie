@@ -221,3 +221,36 @@ fn should_take_the_right_on_a_view_away_on_revoke_as_well_as_drop() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2845.
+#[test]
+fn should_refuse_an_open_session_of_a_replaced_role() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE secret (id INT)",
+        "INSERT INTO secret VALUES (1)",
+    ]);
+    database.add_login("alice");
+    let first = [
+        on("old", "SELECT 1").logged_in_as("alice").returns(&["1"]),
+        sql("DROP ROLE alice").completes("DROP ROLE"),
+        on("old", "SELECT id FROM secret").fails("42501"),
+    ];
+    let before = database.differences(&first);
+    database.add_login("alice");
+    let script = [
+        sql("GRANT USAGE ON SCHEMA public TO alice").completes("GRANT"),
+        sql("GRANT SELECT ON secret TO alice").completes("GRANT"),
+        on("old", "SELECT id FROM secret").fails("42501"),
+        on("new", "SELECT id FROM secret")
+            .logged_in_as("alice")
+            .returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(before.is_empty(), "{before}");
+    assert!(differences.is_empty(), "{differences}");
+}

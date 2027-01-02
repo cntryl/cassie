@@ -15,6 +15,8 @@ use cassie_ddl::lifecycle::schema_qualifier_rewrite::mentions_schema_qualifier;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
+#[path = "schema_namespace_command/cascade.rs"]
+mod cascade;
 #[cfg(test)]
 #[path = "schema_namespace_command/database_retirement_tests.rs"]
 mod database_retirement_tests;
@@ -140,13 +142,17 @@ fn drop_schema_types(cassie: &Cassie, schema: &str) -> Result<(), QueryError> {
     crate::executor::execution::domain_schema_scope::drop_schema_domains(cassie, schema)
 }
 
-/// Drops every type, view, table and sequence a `CASCADE` schema drop owns.
+/// Drops everything that a `CASCADE` schema drop owns, and what reads it from
+/// another schema.
 fn drop_cascaded_objects(
     cassie: &Cassie,
+    session: Option<&CassieSession>,
     schema: &str,
     transactional: bool,
 ) -> Result<(), QueryError> {
     drop_schema_types(cassie, schema)?;
+    cascade::drop_outside_dependents(cassie, schema)?;
+    cascade::drop_maintained_objects(cassie, schema)?;
     crate::executor::execution::materialized_projection::drop_materialized_relations_in_schema(
         cassie, schema,
     )?;
@@ -184,6 +190,10 @@ fn drop_cascaded_objects(
             collection.storage_id,
         )?;
         schema_sequence_rename::drop_owned_table_sequences(cassie, &collection.name)?;
+        if let Some(session) = session {
+            // As for DROP TABLE: a later table of this name starts empty.
+            session.discard_staged_writes_for_relation(&collection.name)?;
+        }
         let rollup_outputs = super::rollup_outputs(cassie, &collection.name);
         cassie
             .catalog
@@ -247,7 +257,7 @@ pub(crate) fn drop_schema(
     }
     let output = empty_command("DROP SCHEMA", controls)?;
     if statement.cascade {
-        drop_cascaded_objects(cassie, &statement.schema, transactional)?;
+        drop_cascaded_objects(cassie, session, &statement.schema, transactional)?;
     }
     cassie
         .midge

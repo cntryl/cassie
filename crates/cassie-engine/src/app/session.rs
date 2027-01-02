@@ -5,6 +5,7 @@ mod catalog_overlay;
 mod copy_owner;
 mod projection_write;
 mod publication_fence;
+use access::SessionAccess;
 pub(crate) use copy_owner::CopyBindingContext;
 #[doc(hidden)]
 pub use copy_owner::CopyCommandOwner;
@@ -15,6 +16,7 @@ mod command_catalog;
 mod conflict_intents;
 pub(crate) use command_catalog::CommandCatalogScope;
 pub(crate) use conflict_intents::{ConflictIntents, OwnedConflictIntent, SharedConflictSource};
+mod access;
 mod failure_authority;
 #[cfg(test)]
 mod local_search_path_tests;
@@ -99,6 +101,8 @@ pub struct CassieSession {
     #[serde(skip)]
     access: SessionAccess,
     #[serde(skip)]
+    login_role_id: Option<u64>,
+    #[serde(skip)]
     pub(super) aws_iam_authority: Option<Arc<super::iam_roles::AwsIamAuthority>>,
     #[serde(skip)]
     pub(super) external_role: Option<Arc<super::ExternalRoleAuthority>>,
@@ -149,13 +153,6 @@ pub struct CassieSession {
     /// The transaction generation and its `transaction_timestamp()`.
     #[serde(skip)]
     transaction_clock: Arc<Mutex<Option<(u64, i64)>>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SessionAccess {
-    TrustedEmbedded,
-    AuthenticatedAdmin,
-    AuthenticatedReadOnly,
 }
 
 #[derive(Debug, Clone)]
@@ -376,6 +373,7 @@ impl CassieSession {
             user: normalize_role_name(user),
             database,
             access,
+            login_role_id: None,
             aws_iam_authority: None,
             external_role: None,
             schema_context: Arc::new(super::session_schema::OwnedSessionSchemaContext::empty()),

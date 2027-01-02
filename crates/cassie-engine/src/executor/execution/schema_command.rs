@@ -208,6 +208,25 @@ pub(super) fn rollup_outputs(cassie: &Cassie, source: &str) -> Vec<String> {
         .collect()
 }
 
+/// Removes the output table of a dropped rollup from the catalog, with the
+/// comments and grants on it.
+pub(super) fn forget_rollup_output(
+    cassie: &Cassie,
+    output: &crate::catalog::CollectionMeta,
+) -> Result<(), QueryError> {
+    let _ = cassie.catalog.unregister_collection(&output.name);
+    if output.storage_id == 0 {
+        return Ok(());
+    }
+    cleanup_relation_comments(cassie, &output.name, output.storage_id)?;
+    schema_namespace_command::cleanup_table_role_grants_after_drop(
+        cassie,
+        cassie.midge.has_active_transactional_ddl_scope(),
+        &output.name,
+        output.storage_id,
+    )
+}
+
 /// Drops the output tables of rollups that left with their source. Each one can
 /// be the source of further rollups.
 pub(super) fn drop_rollup_outputs(

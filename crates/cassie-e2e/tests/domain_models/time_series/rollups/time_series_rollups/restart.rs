@@ -1,4 +1,6 @@
 use super::*;
+use cassie_storage::adapter::{set_collection_drop_failure_point, StorageFamily};
+
 #[test]
 fn should_recover_expression_rollup_after_restart() {
     // Arrange
@@ -148,4 +150,101 @@ fn should_cleanup_rollup_after_restart_drop() {
 
         let _ = std::fs::remove_dir_all(path);
     });
+}
+
+/// A server of an earlier version could stop when `DROP ROLLUP` had dropped the
+/// output table and not yet the record of the rollup.
+///
+/// Refs #2818
+#[test]
+fn should_answer_from_the_table_after_an_interrupted_rollup_drop() {
+    // Arrange
+    use_local_storage();
+    let _rollup_guard = ROLLUP_FAILPOINT_GUARD.lock().unwrap();
+    let path = data_dir("rollup_drop_record_left");
+    let query = hourly_query("record_left_events");
+    let cassie = Cassie::new_with_data_dir(&path).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    seed_events(&cassie, &session, "record_left_events");
+    create_hourly_rollup(&cassie, &session, "record_left_events");
+    let expected = cassie.execute_sql(&session, &query, vec![]).unwrap();
+    let rollup = cassie
+        .catalog
+        .get_rollup(&canonical_name("record_left_events_hourly"))
+        .expect("rollup metadata");
+    cassie
+        .midge
+        .drop_collection(&rollup.output_collection)
+        .expect("drop the output and keep the record");
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let restarted = Cassie::new_with_data_dir(&path).unwrap();
+    restarted.startup().unwrap();
+    let session = restarted.create_session("tester", None);
+    let read = restarted.execute_sql(&session, &query, vec![]);
+    let dropped = restarted.execute_sql(&session, "DROP ROLLUP record_left_events_hourly", vec![]);
+
+    // Assert
+    assert_eq!(read.expect("totals of the table").rows(), expected.rows());
+    assert!(dropped.is_ok(), "{dropped:?}");
+
+    drop(session);
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Refs #2818
+#[test]
+fn should_leave_nothing_of_a_rollup_whose_drop_was_interrupted() {
+    // Arrange
+    use_local_storage();
+    let _rollup_guard = ROLLUP_FAILPOINT_GUARD.lock().unwrap();
+    let path = data_dir("rollup_drop_rows_left");
+    let query = hourly_query("rows_left_events");
+    let name = canonical_name("rows_left_events_hourly");
+    let output = output_collection_name(&name);
+    let cassie = Cassie::new_with_data_dir(&path).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    seed_events(&cassie, &session, "rows_left_events");
+    create_hourly_rollup(&cassie, &session, "rows_left_events");
+    let expected = cassie.execute_sql(&session, &query, vec![]).unwrap();
+    let prefixes = cassie
+        .midge
+        .row_store_prefixes_for_diagnostics(&output)
+        .expect("prefixes of the output rows");
+    let stored_rows = |cassie: &Cassie| {
+        let rows = prefixes.iter().map(|prefix| {
+            let found = cassie.midge.raw_scan_prefix(StorageFamily::Data, prefix);
+            found.expect("raw scan").len()
+        });
+        rows.sum::<usize>()
+    };
+    let before = stored_rows(&cassie);
+
+    // Act
+    set_collection_drop_failure_point(true);
+    let dropped = cassie.execute_sql(&session, "DROP ROLLUP rows_left_events_hourly", vec![]);
+    set_collection_drop_failure_point(false);
+    drop(session);
+    drop(cassie);
+    let restarted = Cassie::new_with_data_dir(&path).unwrap();
+    restarted.startup().unwrap();
+    let session = restarted.create_session("tester", None);
+    let read = restarted.execute_sql(&session, &query, vec![]).unwrap();
+
+    // Assert
+    assert_eq!(before, 2);
+    assert!(dropped.is_ok(), "{dropped:?}");
+    assert!(restarted.catalog.get_rollup(&name).is_none());
+    assert!(restarted.catalog.get_collection(&output).is_none());
+    assert_eq!(stored_rows(&restarted), 0);
+    assert_eq!(read.rows(), expected.rows());
+
+    drop(session);
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(path);
 }

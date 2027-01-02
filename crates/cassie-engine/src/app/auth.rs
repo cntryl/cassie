@@ -244,7 +244,8 @@ impl Cassie {
                 return Err(CassieError::InsufficientPrivilege);
             }
             let session =
-                CassieSession::authenticated(role.name.clone(), Some(database), role.is_admin);
+                CassieSession::authenticated(role.name.clone(), Some(database), role.is_admin)
+                    .bound_to_role(&role);
             return Ok(AuthenticatedPrincipal { session, role });
         }
 

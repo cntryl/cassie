@@ -217,7 +217,8 @@ pub fn authenticate(cassie: &Cassie, token: &str) -> Result<NetworkPrincipal, Ca
         }
         Err(error) => return Err(error),
     };
-    let session = CassieSession::authenticated(role.name.clone(), None, role.is_admin);
+    let session =
+        CassieSession::authenticated(role.name.clone(), None, role.is_admin).bound_to_role(&role);
     Ok(NetworkPrincipal::from(AuthenticatedPrincipal {
         session,
         role,
@@ -512,6 +513,31 @@ mod tests {
             )
             .expect("session lookup")
             .is_none());
+    }
+
+    /// Refs #2845
+    #[test]
+    fn should_refuse_a_session_token_of_a_replaced_role() {
+        // Arrange
+        let cassie = cassie("role-replacement");
+        let log_in = || {
+            cassie
+                .create_role("replaced", true, Some("password".to_string()), false)
+                .expect("create role");
+            let principal = cassie.authenticate_principal("replaced", Some("password"), None);
+            issue(&cassie, &principal.expect("login").role).expect("issue session")
+        };
+        let old_token = log_in();
+        cassie.drop_role("replaced", false).expect("drop role");
+        let new_token = log_in();
+
+        // Act
+        let old = authenticate(&cassie, &old_token);
+        let new = authenticate(&cassie, &new_token);
+
+        // Assert
+        assert!(matches!(old, Err(CassieError::Unauthorized)), "{old:?}");
+        assert!(new.is_ok(), "{new:?}");
     }
 
     #[test]

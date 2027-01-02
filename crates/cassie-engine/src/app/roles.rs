@@ -47,7 +47,8 @@ impl Cassie {
             session.user.clone(),
             Some(database.to_string()),
             role.is_some_and(NetworkRole::is_admin),
-        ))
+        )
+        .with_login_of(session))
     }
 
     #[must_use]
@@ -136,7 +137,8 @@ impl Cassie {
                 .check_aws_iam_authority(authority, &session.user)
                 .map(Some);
         }
-        Ok(self.lookup_role(&session.user)?.or_else(|| {
+        let role = self.lookup_role(&session.user)?;
+        Ok(role.filter(|role| session.is_login_role(role)).or_else(|| {
             (normalize_role_name(&session.user) == normalize_role_name(&self.auth_user))
                 .then(|| RoleMeta::bootstrap_admin(&self.auth_user, None))
         }))

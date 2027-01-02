@@ -8,6 +8,7 @@
 //!
 //! A `SERIAL` column also owns its sequence, until `ALTER SEQUENCE ... OWNED BY`
 //! gives that to the record of the sequence alone (#2174).
+use super::schema_command::schema_namespace_command::object_in_schema;
 use super::{Cassie, QueryError};
 use crate::catalog::{name_matches, DefaultSequenceOwnership};
 use crate::sql::ColumnIdentifierPath;
@@ -179,6 +180,21 @@ pub(super) fn resolve_for_table(
         let display_name = table.rsplit('.').next().unwrap_or(table);
         return Err(dependent_error("table", display_name, &found));
     }
+    drop_defaults(cassie, &found)
+}
+
+/// Removes the defaults of tables outside `schema` that draw from one of its
+/// sequences, which a cascaded drop of the schema takes along.
+pub(super) fn drop_outside_schema(cassie: &Cassie, schema: &str) -> Result<(), QueryError> {
+    let sequences = cassie
+        .catalog
+        .list_sequences()
+        .into_iter()
+        .map(|sequence| sequence.name)
+        .filter(|name| object_in_schema(name, schema))
+        .collect::<Vec<_>>();
+    let mut found = dependents(cassie, &sequences, &[]);
+    found.retain(|dependent| !object_in_schema(&dependent.table, schema));
     drop_defaults(cassie, &found)
 }
 

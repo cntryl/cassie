@@ -146,3 +146,44 @@ fn should_keep_a_dropped_schema_after_rollback_as_well_as_reuse_its_names() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2933.
+#[test]
+fn should_drop_outside_dependents_with_a_cascaded_schema() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA s1",
+        "CREATE TABLE s1.t (a INT)",
+        "INSERT INTO s1.t VALUES (1)",
+        "CREATE VIEW s1.inner_view AS SELECT a FROM s1.t",
+        "CREATE SEQUENCE s1.q",
+        "CREATE VIEW public.v AS SELECT a FROM s1.t",
+        "CREATE VIEW public.over_view AS SELECT a FROM public.v",
+        "CREATE VIEW public.over_inner AS SELECT a FROM s1.inner_view",
+        "CREATE MATERIALIZED VIEW public.m AS SELECT a FROM s1.t",
+        "CREATE TABLE public.kept (id INT, n INT DEFAULT nextval('s1.q'))",
+        "CREATE VIEW public.kept_view AS SELECT id, n FROM public.kept",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("DROP SCHEMA s1 CASCADE").completes("DROP SCHEMA"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT a FROM over_view").returns(&["1"]),
+        sql("SELECT a FROM over_inner").returns(&["1"]),
+        sql("SELECT a FROM m").returns(&["1"]),
+        sql("INSERT INTO kept (id) VALUES (1)").completes("INSERT 0 1"),
+        sql("DROP SCHEMA s1 CASCADE").completes("DROP SCHEMA"),
+        sql("SELECT a FROM v").fails("42P01"),
+        sql("SELECT a FROM over_view").fails("42P01"),
+        sql("SELECT a FROM over_inner").fails("42P01"),
+        sql("SELECT a FROM m").fails("42P01"),
+        sql("INSERT INTO kept (id) VALUES (2)").completes("INSERT 0 1"),
+        sql("SELECT id, n IS NULL FROM kept_view ORDER BY id").returns(&["1|f", "2|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -39,7 +39,7 @@ impl CassieSession {
             .get_database(&database)
             .map(|database| database.physical_family);
         (
-            catalog.get_role(&self.user).map(|role| role.object_id),
+            self.catalog_role(catalog).map(|role| role.object_id),
             database,
             family,
         )

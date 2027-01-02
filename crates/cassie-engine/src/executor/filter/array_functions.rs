@@ -49,7 +49,7 @@ pub(super) fn evaluate(
         "array_append" => Some(array_append(args)),
         "array_prepend" => Some(array_prepend(args)),
         "array_fill" => Some(array_fill(args, controls)),
-        "array_to_string" => Some(array_to_string(args)),
+        "array_to_string" => Some(array_to_string(args, controls)),
         "string_to_array" => Some(string_to_array(args)),
         "_cassie_subscripts" => Some(catalog_arrays::subscripts(args)),
         "_cassie_expand_array" => Some(catalog_arrays::expand(args)),
@@ -61,8 +61,8 @@ pub(super) fn evaluate(
         "array_positions" => Some(array_positions(args)),
         "array_remove" => Some(edits::remove(args, false)),
         "_cassie_char_array_remove" => Some(edits::remove(args, true)),
-        "array_replace" => Some(edits::replace(args, false)),
-        "_cassie_char_array_replace" => Some(edits::replace(args, true)),
+        "array_replace" => Some(edits::replace(args, false, controls)),
+        "_cassie_char_array_replace" => Some(edits::replace(args, true, controls)),
         "array_ndims" => Some(array_ndims(args)),
         "array_reverse" => Some(array_reverse(args)),
         "array_sort" => Some(array_sort(args)),
@@ -306,7 +306,12 @@ fn array_fill(
         .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
-fn array_to_string(args: &[Value]) -> Result<Value, QueryError> {
+/// Every element can add a whole delimiter, so the length is counted and
+/// reserved before the text is made.
+fn array_to_string(
+    args: &[Value],
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     let [array, delimiter, null_string @ ..] = args else {
         return Err(invalid_call("array_to_string"));
     };
@@ -323,24 +328,51 @@ fn array_to_string(args: &[Value]) -> Result<Value, QueryError> {
         [Value::String(value)] => Some(value.as_str()),
         _ => return Err(invalid_call("array_to_string")),
     };
+    let mut bytes = 0;
+    join_elements(array, delimiter, null_string, controls, |text| {
+        bytes = cassie_runtime::memory::retained::add(bytes, text.len())?;
+        Ok(())
+    })?;
+    let _output = controls
+        .map(|controls| controls.reserve_query_memory(bytes))
+        .transpose()?;
     let mut output = String::new();
+    output
+        .try_reserve_exact(bytes)
+        .map_err(|error| cassie_runtime::memory::owned::allocation_error(&error))?;
+    join_elements(array, delimiter, null_string, controls, |text| {
+        output.push_str(text);
+        Ok(())
+    })?;
+    Ok(Value::String(output))
+}
+
+/// Gives `emit` the texts of the elements with `delimiter` between them.
+fn join_elements(
+    array: &crate::types::SqlArray,
+    delimiter: &str,
+    null_string: Option<&str>,
+    controls: Option<&QueryExecutionControls>,
+    mut emit: impl FnMut(&str) -> Result<(), QueryError>,
+) -> Result<(), QueryError> {
     let mut emitted = false;
-    for value in array.elements() {
-        let text = if value.is_null() {
-            let Some(null_string) = null_string else {
-                continue;
-            };
-            null_string.to_owned()
-        } else {
-            value_text(value).ok_or_else(|| invalid_call("array_to_string"))?
+    for (index, value) in array.elements().iter().enumerate() {
+        if index % CHECKED_ELEMENTS == 0 {
+            check_interruption(controls)?;
+        }
+        let text = match (value, null_string) {
+            (Value::Null, None) => continue,
+            (Value::Null, Some(null_string)) => Cow::Borrowed(null_string),
+            (Value::String(text), _) => Cow::Borrowed(text.as_str()),
+            _ => Cow::Owned(value_text(value).ok_or_else(|| invalid_call("array_to_string"))?),
         };
         if emitted {
-            output.push_str(delimiter);
+            emit(delimiter)?;
         }
         emitted = true;
-        output.push_str(&text);
+        emit(&text)?;
     }
-    Ok(Value::String(output))
+    Ok(())
 }
 
 fn string_to_array(args: &[Value]) -> Result<Value, QueryError> {

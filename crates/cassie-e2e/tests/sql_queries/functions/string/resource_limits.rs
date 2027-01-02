@@ -148,3 +148,26 @@ fn should_give_back_the_arguments_of_a_finished_call() {
     // Assert
     assert_eq!(rows, vec![vec![Value::Int64(1_200_000)]]);
 }
+
+/// Refs #2849
+#[test]
+fn should_refuse_array_to_string_and_array_replace_over_the_query_budget() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE lists (id BIGINT PRIMARY KEY, n INTEGER, c TEXT, wide INTEGER)",
+        "INSERT INTO lists VALUES (1, 1000, 'x', 100000)",
+    ];
+
+    // Act
+    let statements = [
+        "SELECT length(array_to_string(array_fill(1, ARRAY[1000]), repeat('x', 100000)))",
+        "SELECT array_length(array_replace(array_fill('a'::text, ARRAY[1000]), 'a', \
+         repeat('x', 100000)), 1)",
+        "SELECT length(array_to_string(array_fill(1, ARRAY[n]), repeat(c, wide))) FROM lists",
+        "SELECT id FROM lists WHERE array_length(array_replace(array_fill('a'::text, ARRAY[n]), \
+         'a', repeat(c, wide)), 1) > 0",
+    ];
+
+    // Assert
+    assert_refused("array-text-budget", 4 * 1024 * 1024, &setup, &statements);
+}

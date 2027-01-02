@@ -333,3 +333,231 @@ fn should_not_answer_from_a_rollup_older_than_its_table_after_a_restart() {
     assert_eq!(state, [[text("stale")]]);
     assert_eq!(totals, [[text("a"), Value::Int64(100)]]);
 }
+
+/// A rollup of `ev` and a rollup of its output.
+const ROLLUP_CHAIN: [&str; 4] = [
+    CREATE_EVENTS,
+    "INSERT INTO ev VALUES (1, 'a', 10, '2026-01-01 01:00+00')",
+    "CREATE ROLLUP a ON ev USING time_bucket('1 day', at) GROUP BY g AGGREGATES SUM(n) AS total, \
+     MAX(at) AS latest",
+    "CREATE ROLLUP b ON __cassie_rollup_a USING time_bucket('1 day', latest) GROUP BY g \
+     AGGREGATES MAX(total) AS most",
+];
+const CHAIN_QUERY: &str = "SELECT g, MAX(total) AS most FROM __cassie_rollup_a \
+     GROUP BY time_bucket('1 day', latest), g ORDER BY g";
+const ROLLUP_STATES: &str =
+    "SELECT rollup_name, state FROM pg_catalog.pg_rollups ORDER BY rollup_name";
+
+fn rollup_states(server: &Server) -> Vec<(String, String)> {
+    let local = |value: &Value| {
+        let name = value.as_str().expect("text");
+        name.rsplit('.').next().unwrap_or(name).to_owned()
+    };
+    server
+        .rows(ROLLUP_STATES)
+        .iter()
+        .map(|row| (local(&row[0]), local(&row[1])))
+        .collect()
+}
+
+fn states(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(name, state)| ((*name).to_owned(), (*state).to_owned()))
+        .collect()
+}
+
+/// Refs #2816
+#[test]
+fn should_keep_a_rollup_of_an_output_that_a_refresh_replaces() {
+    // Arrange
+    let directory = stored("rollup-chain-refresh", &ROLLUP_CHAIN);
+    let server = Server::open(&directory);
+    server.rows("UPDATE ev SET n = 20 WHERE id = 1");
+
+    // Act
+    server.rows("REFRESH ROLLUP a");
+    let after_source = rollup_states(&server);
+    let read_from_source = server.rows(CHAIN_QUERY);
+    server.rows("REFRESH ROLLUP b");
+    let after_both = rollup_states(&server);
+    drop(server);
+    let server = Server::open(&directory);
+    let after_restart = rollup_states(&server);
+    let read_after_restart = server.rows(CHAIN_QUERY);
+
+    // Assert
+    assert_eq!(after_source, states(&[("a", "ready"), ("b", "stale")]));
+    assert_eq!(read_from_source, [[text("a"), Value::Int64(20)]]);
+    assert_eq!(after_both, states(&[("a", "ready"), ("b", "ready")]));
+    assert_eq!(after_restart, after_both);
+    assert_eq!(read_after_restart, read_from_source);
+}
+
+/// A server can stop when a refresh dropped the output and did not make it anew.
+///
+/// Refs #2816
+#[test]
+fn should_keep_a_rollup_whose_source_output_is_missing_at_startup() {
+    // Arrange
+    let directory = stored("rollup-chain-stop", &ROLLUP_CHAIN);
+    {
+        let server = Server::open(&directory);
+        server
+            .cassie
+            .midge
+            .drop_replaced_collection("__cassie_rollup_a")
+            .expect("drop the output as a refresh does");
+    }
+
+    // Act
+    let server = Server::open(&directory);
+    let after_restart = rollup_states(&server);
+    server.rows("REFRESH ROLLUP a");
+    server.rows("REFRESH ROLLUP b");
+    let read = server.rows(CHAIN_QUERY);
+
+    // Assert
+    assert_eq!(after_restart.len(), 2, "{after_restart:?}");
+    assert_eq!(after_restart[1], ("b".to_owned(), "stale".to_owned()));
+    assert_eq!(
+        rollup_states(&server),
+        states(&[("a", "ready"), ("b", "ready")])
+    );
+    assert_eq!(read, [[text("a"), Value::Int64(10)]]);
+}
+
+/// Refs #2816
+#[test]
+fn should_drop_every_rollup_built_on_a_dropped_table_or_rollup() {
+    for drop_source in ["DROP TABLE ev", "DROP ROLLUP a"] {
+        // Arrange
+        let directory = stored("rollup-chain-drop", &ROLLUP_CHAIN);
+        let server = Server::open(&directory);
+
+        // Act
+        server.rows(drop_source);
+        let live = rollup_states(&server);
+        let outputs = ["__cassie_rollup_a", "__cassie_rollup_b"]
+            .map(|output| server.cassie.catalog.get_collection(output).is_some());
+        drop(server);
+        let restarted = rollup_states(&Server::open(&directory));
+
+        // Assert
+        assert!(live.is_empty(), "{drop_source}: {live:?}");
+        assert_eq!(outputs, [false, false], "{drop_source}");
+        assert!(restarted.is_empty(), "{drop_source}: {restarted:?}");
+    }
+}
+
+/// Refs #2816
+#[test]
+fn should_restore_a_rollup_when_the_drop_of_its_table_is_rolled_back() {
+    // Arrange
+    let directory = stored("rollup-drop-rollback", &ROLLUP_CHAIN);
+    let server = Server::open(&directory);
+    // A refresh in this process replaces the output.
+    server.rows("REFRESH ROLLUP a");
+    server.rows("REFRESH ROLLUP b");
+
+    // Act
+    server.rows("BEGIN");
+    server.rows("DROP TABLE ev");
+    let dropped = rollup_states(&server);
+    server.rows("ROLLBACK");
+    let rolled_back = rollup_states(&server);
+    let output = server.rows("SELECT g, total FROM __cassie_rollup_a");
+    server.rows("BEGIN");
+    server.rows("DROP TABLE ev");
+    server.rows("COMMIT");
+    let committed = rollup_states(&server);
+    drop(server);
+    let server = Server::open(&directory);
+    let restarted = rollup_states(&server);
+    let outputs = ["ev", "__cassie_rollup_a", "__cassie_rollup_b"]
+        .map(|output| server.cassie.catalog.get_collection(output).is_some());
+
+    // Assert
+    assert!(dropped.is_empty(), "{dropped:?}");
+    assert_eq!(rolled_back, states(&[("a", "ready"), ("b", "ready")]));
+    assert_eq!(output, [[text("a"), Value::Int64(10)]]);
+    assert!(committed.is_empty(), "{committed:?}");
+    assert!(restarted.is_empty(), "{restarted:?}");
+    assert_eq!(outputs, [false; 3]);
+}
+
+/// Refs #2816
+#[test]
+fn should_keep_a_rollup_of_a_projection_output_until_the_projection_is_dropped() {
+    // Arrange
+    let directory = stored(
+        "rollup-projection-output",
+        &[
+            CREATE_EVENTS,
+            "INSERT INTO ev VALUES (1, 'a', 10, '2026-01-01 01:00+00')",
+            "CREATE MATERIALIZED PROJECTION mv AS SELECT id, g, n, at FROM ev",
+        ],
+    );
+    let server = Server::open(&directory);
+    let projection = server.cassie.catalog.get_materialized_projection("mv");
+    let output = projection
+        .and_then(|meta| meta.active_output_collection().map(str::to_owned))
+        .expect("output of the projection");
+    let output = output.rsplit('.').next().expect("local name");
+    server.rows(&format!(
+        "CREATE ROLLUP r ON {output} USING time_bucket('1 day', at) GROUP BY g AGGREGATES SUM(n) \
+         AS total"
+    ));
+    server.rows("UPDATE ev SET n = 20 WHERE id = 1");
+
+    // Act
+    server.rows("REFRESH MATERIALIZED PROJECTION mv");
+    let live = rollup_states(&server);
+    let read = server.rows(&daily_totals(output));
+    drop(server);
+    let server = Server::open(&directory);
+    let restarted = rollup_states(&server);
+    let read_after_restart = server.rows(&daily_totals(output));
+    server.rows("DROP MATERIALIZED PROJECTION mv");
+    let dropped = rollup_states(&server);
+    let rollup_output = server.cassie.catalog.get_collection("__cassie_rollup_r");
+
+    // Assert
+    assert_eq!(live, states(&[("r", "stale")]));
+    assert_eq!(read, [[text("a"), Value::Int64(20)]]);
+    assert_eq!(restarted, live);
+    assert_eq!(read_after_restart, read);
+    assert!(dropped.is_empty(), "{dropped:?}");
+    assert!(rollup_output.is_none());
+}
+
+/// Refs #2816
+#[test]
+fn should_drop_a_schema_with_a_rollup_created_by_the_same_server() {
+    // Arrange
+    let directory = stored("rollup-schema-drop", &["CREATE SCHEMA app"]);
+    let server = Server::open(&directory);
+    for statement in ROLLUP_CHAIN {
+        let statement = statement
+            .replace("TABLE ev", "TABLE app.ev")
+            .replace("INTO ev", "INTO app.ev")
+            .replace("ROLLUP a ON ev", "ROLLUP app.a ON app.ev")
+            .replace(
+                "ROLLUP b ON __cassie_rollup_a",
+                "ROLLUP app.b ON app.__cassie_rollup_a",
+            );
+        server.rows(&statement);
+    }
+    let created = rollup_states(&server);
+
+    // Act
+    server.rows("DROP SCHEMA app CASCADE");
+    let live = rollup_states(&server);
+    drop(server);
+    let restarted = rollup_states(&Server::open(&directory));
+
+    // Assert
+    assert_eq!(created, states(&[("a", "ready"), ("b", "ready")]));
+    assert!(live.is_empty(), "{live:?}");
+    assert!(restarted.is_empty(), "{restarted:?}");
+}

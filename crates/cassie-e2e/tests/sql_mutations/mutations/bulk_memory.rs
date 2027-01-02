@@ -355,3 +355,61 @@ fn should_stage_wide_rows_within_a_few_times_their_size() {
         ]]
     );
 }
+
+/// Refs #2766.
+#[test]
+fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
+    // Arrange
+    let fixture = sql_fixture_with_config(
+        "copy_staged_unique_owner_decode_memory",
+        &[
+            "CREATE TABLE copy_owner (id INT PRIMARY KEY, payload JSONB)",
+            "INSERT INTO copy_owner VALUES (1, '{\"before\":true}'::jsonb)",
+            "BEGIN",
+        ],
+        cassie::config::CassieRuntimeConfig::default(),
+    );
+    let fields = (0..10_000)
+        .map(|field| format!("\"field-{field}\":\"value\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let large_payload = format!("{{{fields}}}");
+    fixture
+        .execute(&format!(
+            "UPDATE copy_owner SET payload = '{large_payload}'::jsonb WHERE id = 1"
+        ))
+        .expect("stage an unrelated update to the stored unique-key row");
+    let limits = cassie::config::CassieRuntimeLimits {
+        query_memory_budget_bytes: 128 * 1024,
+        ..cassie::config::CassieRuntimeLimits::default()
+    };
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &limits,
+        std::time::Instant::now(),
+    );
+    let _scope = cassie::midge::adapter::PublicationControlScope::enter(Some(&controls));
+    let statement = cassie::sql::ast::CopyStatement {
+        table: "copy_owner".to_owned(),
+        columns: vec!["id".to_owned()],
+        format: cassie::sql::ast::CopyFormat::Csv,
+        header: false,
+    };
+
+    // Act
+    let copied = fixture
+        .cassie
+        .copy_from_csv_stdin(&fixture.session, &statement, b"1\n");
+    drop(_scope);
+    fixture
+        .execute("ROLLBACK")
+        .expect("rollback failed COPY transaction");
+    let rows = fixture.rows("SELECT count(*) FROM copy_owner");
+
+    // Assert
+    let error = copied.expect_err("staged owner decode must be admitted first");
+    assert!(
+        error.to_string().contains("query memory budget exceeded"),
+        "{error}"
+    );
+    assert_eq!(rows, vec![vec![cassie::types::Value::Int64(1)]]);
+}

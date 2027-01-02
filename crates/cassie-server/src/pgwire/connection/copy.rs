@@ -1,7 +1,7 @@
 use super::blocking::wait_for_worker_until_shutdown;
 use super::frontend_input::DispatchAdmission;
 use super::state::SessionState;
-use super::writers::write_command_complete;
+use super::writers::{is_shown_to, write_command_complete};
 use super::{
     cassie_pg_error, read_frontend_message, run_pgwire_blocking, write_copy_data, write_copy_done,
     write_copy_in_response, write_copy_out_response, write_error_response, write_notice_response,
@@ -902,7 +902,8 @@ async fn finish_simple_copy(
     super::wire_failure_test_hooks::after_worker(&cassie, &session);
     match result {
         Ok(completion) => {
-            for notice in &completion.notices {
+            let shown = is_shown_to(&session, "NOTICE");
+            for notice in completion.notices.iter().filter(|_| shown) {
                 if write_notice_response(write_half, notice).await.is_err() {
                     return false;
                 }

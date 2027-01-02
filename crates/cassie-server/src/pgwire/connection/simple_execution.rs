@@ -16,7 +16,8 @@ use super::state::SessionState;
 use super::statement_trace;
 use super::trace_parent;
 use super::writers::{
-    self, write_simple_query_result, write_simple_query_rows, write_wire_notice, WireNotice,
+    self, is_shown_to, write_simple_query_result, write_simple_query_rows, write_wire_notice,
+    WireNotice,
 };
 use super::{
     cassie_pg_error, run_pgwire_blocking, transactions, write_empty_query_response,
@@ -667,6 +668,7 @@ pub(super) fn statement_notice(
         })
         .or_else(|| ignored_parameter_notice(parsed))
         .or_else(|| transaction_block_warning(session, parsed, standalone))
+        .filter(|notice| is_shown_to(session, notice.severity))
 }
 
 /// Names the storage parameters that Cassie accepted without an effect.

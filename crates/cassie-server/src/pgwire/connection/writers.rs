@@ -518,6 +518,16 @@ impl WireNotice {
     }
 }
 
+/// Whether `client_min_messages` of `session` lets it see a message of
+/// `severity`. The levels below `notice` show every message that is sent here.
+pub(super) fn is_shown_to(session: &CassieSession, severity: &str) -> bool {
+    match session.setting("client_min_messages").as_deref() {
+        Ok("warning") => severity != "NOTICE",
+        Ok("error") => !matches!(severity, "NOTICE" | "WARNING"),
+        _ => true,
+    }
+}
+
 impl From<String> for WireNotice {
     fn from(message: String) -> Self {
         Self::notice("00000", message)

@@ -251395,8 +251395,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/types/character/bpchar_casts.rs::should_use_character_trailing_blank_semantics_in_simple_and_prepared_selects",
-      "name": "should_use_character_trailing_blank_semantics_in_simple_and_prepared_selects",
+      "id": "tests/pgwire_extended/types/character/bpchar_casts.rs::should_keep_character_trailing_blank_semantics_consistent_between_query_protocols",
+      "name": "should_keep_character_trailing_blank_semantics_consistent_between_query_protocols",
       "current_file": "tests/pgwire_extended/types/character/bpchar_casts.rs",
       "line": 82,
       "end_line": 134,
@@ -251407,7 +251407,7 @@
       "instances": [
         {
           "suite": "pgwire",
-          "name": "pgwire_type_bpchar_casts::should_use_character_trailing_blank_semantics_in_simple_and_prepared_selects"
+          "name": "pgwire_type_bpchar_casts::should_keep_character_trailing_blank_semantics_consistent_between_query_protocols"
         }
       ],
       "attributes": [
@@ -500562,7 +500562,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 189,
-      "sha256": "a599b662a3d699229d502876bd98b3f866c5559a7452fe14b06ed429822c7cc9",
+      "sha256": "7535257df6346bf43dd31d11b98ffc64f414b9d88f7a2617803ae89cd6403a8b",
       "test_declarations": 3,
       "registered_suites": [
         "pgwire"

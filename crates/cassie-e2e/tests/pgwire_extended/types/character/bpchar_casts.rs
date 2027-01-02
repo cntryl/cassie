@@ -79,7 +79,7 @@ fn should_bind_bpchar_casts_using_native_type_metadata() {
 
 /// Refs #2779.
 #[test]
-fn should_use_character_trailing_blank_semantics_in_simple_and_prepared_selects() {
+fn should_keep_character_trailing_blank_semantics_consistent_between_query_protocols() {
     // Arrange
     let statement = "bpchar_prepared_semantics";
     let portal = "bpchar_semantics_portal";

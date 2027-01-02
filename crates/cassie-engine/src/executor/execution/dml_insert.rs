@@ -704,6 +704,15 @@ fn execute_insert_payload(
                     payload,
                     None,
                 )?;
+                // It also checks the row's own constraints first. A row with a
+                // claim had that check before the statement waited for its key.
+                if let (Some(session), None) = (context.session, context.claim_row) {
+                    context.cassie.prepare_upsert_candidate(
+                        session,
+                        &context.statement.table,
+                        payload.clone(),
+                    )?;
+                }
                 Ok(None)
             }
             crate::sql::ast::InsertConflictAction::DoUpdate {

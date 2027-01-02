@@ -505693,7 +505693,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 265,
-      "sha256": "d3f79793c4215ab54b0dcc4dfc8fa9e20f9406d6f893274118643f419d22267e",
+      "sha256": "2acca40d23a3c40319589e51e1214af3a70b174e9c2a7af358cc9e2923f53ebb",
       "test_declarations": 5,
       "registered_suites": [
         "sql_mutations"
@@ -507793,7 +507793,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 600,
-      "sha256": "05b5cc83f2b234c1eae1cdf393f0063edf050453b13be067cdd09c202982a654",
+      "sha256": "4e040283822d38787ee483a755503416880f35e96e0722175fc264ed6e7fc94b",
       "test_declarations": 12,
       "registered_suites": [
         "sql_mutations"

@@ -671,26 +671,33 @@ impl Midge {
             metrics.write_amplification_buckets[bucket] =
                 metrics.write_amplification_buckets[bucket].saturating_add(1);
         }
-        let bytes = segments.iter().fold(0usize, |total, segment| {
-            segment.fields.values().fold(
-                total.saturating_add(segment.row_ids.len()),
-                |total, field| total.saturating_add(field.len()),
-            )
-        });
-        metrics.maintenance_bytes = metrics
-            .maintenance_bytes
-            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         metrics.maintenance_source_rows = metrics
             .maintenance_source_rows
             .saturating_add(u64::try_from(source_rows).unwrap_or(u64::MAX));
+        drop(metrics);
         for segment in segments {
-            for chunk in segment.metadata.field_chunks.values() {
-                let choices = metrics
-                    .codec_choices
-                    .entry(chunk.codec_name.clone())
-                    .or_default();
-                *choices = choices.saturating_add(1);
-            }
+            self.record_column_segment_build(segment);
+        }
+    }
+
+    /// Counts the bytes and codecs of one stored segment.
+    fn record_column_segment_build(&self, segment: &storage_v1::EncodedSegment) {
+        let bytes = segment
+            .fields
+            .values()
+            .fold(segment.row_ids.len(), |total, field| {
+                total.saturating_add(field.len())
+            });
+        let mut metrics = self.column_batch_operational_metrics.lock();
+        metrics.maintenance_bytes = metrics
+            .maintenance_bytes
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        for chunk in segment.metadata.field_chunks.values() {
+            let choices = metrics
+                .codec_choices
+                .entry(chunk.codec_name.clone())
+                .or_default();
+            *choices = choices.saturating_add(1);
         }
     }
 

@@ -6,9 +6,11 @@ use std::ops::ControlFlow;
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
 use crate::adapter::{
-    collect_scan, key_encoding, maintenance::ObservedHashDebt, DocumentRef, RawStorageEntry,
+    collect_scan, key_encoding, maintenance::ObservedHashDebt, DocumentRef, QueryMemoryReservation,
+    RawStorageEntry, StorageRequestContext,
 };
 
+use super::hash_check::row_hash_bytes;
 use super::hash_metadata::{HashChanges, HashPublication};
 use super::storage::{
     delete_keys_from_tx, write_range_hash_record_to_tx, write_row_hash_record_to_tx,
@@ -97,7 +99,7 @@ impl ComputedHashes {
             None,
             row_schema.schema_version,
             generation,
-            &rows,
+            rows.len(),
             &ranges,
         );
         Self {
@@ -138,6 +140,27 @@ impl Midge {
         &self,
         collection: &str,
     ) -> Result<RootHashRecord, CassieError> {
+        self.rebuild_counted_hashes(collection, None)
+    }
+
+    /// Rebuilds the hashes for a repair statement, which pays for the memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the rebuild fails or does not fit the budget. The
+    /// stored hashes are then unchanged.
+    pub fn repair_projection_hashes(
+        &self,
+        collection: &str,
+    ) -> Result<RootHashRecord, CassieError> {
+        self.rebuild_counted_hashes(collection, Some(&Self::build_controls()))
+    }
+
+    fn rebuild_counted_hashes(
+        &self,
+        collection: &str,
+        statement: Option<&StorageRequestContext<'_>>,
+    ) -> Result<RootHashRecord, CassieError> {
         let name = self.canonical_collection_name(collection);
         let write_gate = self.collection_write_gate(&name);
         let _write_guard = write_gate.lock();
@@ -155,7 +178,7 @@ impl Midge {
                     debt: Some(debt),
                 })
         };
-        let (root, cleanup) = self.rebuild_projection_hashes_with_finish(&name, finish.as_ref())?;
+        let (root, cleanup) = self.rebuild_hashes_with(&name, finish.as_ref(), statement)?;
         if let (HashDebtCleanup::Separate, Some(debt)) =
             (cleanup, finish.and_then(|finish| finish.debt))
         {
@@ -195,6 +218,44 @@ impl Midge {
         collection: &str,
         finish: Option<&BufferedHashFinish>,
     ) -> Result<(RootHashRecord, HashDebtCleanup), HashRefreshError> {
+        self.rebuild_hashes_with(collection, finish, None)
+    }
+
+    /// The hashes of all rows, read one row at a time, and the memory that
+    /// `controls` pays for them.
+    fn charged_hashes(
+        &self,
+        collection: &str,
+        row_schema: &RowSchema,
+        generation: u64,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(ComputedHashes, QueryMemoryReservation), CassieError> {
+        let mut memory = controls.reserve_query_memory(0)?;
+        let mut rows = Vec::new();
+        self.visit_table_rows(collection, |row| {
+            let record = compute_row_hash_record(
+                collection,
+                collection,
+                None,
+                row_schema,
+                &row.id,
+                &row.payload,
+            );
+            // The stored record, encoded and decoded, is held beside this one.
+            memory.try_grow(row_hash_bytes(&record).saturating_mul(3))?;
+            rows.push(record);
+            Ok::<_, CassieError>(())
+        })?;
+        let hashes = ComputedHashes::from_rows(collection, row_schema, generation, rows);
+        Ok((hashes, memory))
+    }
+
+    fn rebuild_hashes_with(
+        &self,
+        collection: &str,
+        finish: Option<&BufferedHashFinish>,
+        statement: Option<&StorageRequestContext<'_>>,
+    ) -> Result<(RootHashRecord, HashDebtCleanup), HashRefreshError> {
         let collection = self.canonical_collection_name(collection);
         let write_gate = self.collection_write_gate(&collection);
         let _write_guard = write_gate.lock();
@@ -206,9 +267,16 @@ impl Midge {
             .into());
         }
         let generation = self.collection_generation(&collection)?;
-        let documents = self.scan_documents(&collection)?;
-        let hashes =
-            ComputedHashes::from_documents(&collection, &row_schema, generation, documents);
+        let (hashes, _memory) = if let Some(controls) = statement {
+            let (hashes, memory) =
+                self.charged_hashes(&collection, &row_schema, generation, controls)?;
+            (hashes, Some(memory))
+        } else {
+            let documents = self.scan_documents(&collection)?;
+            let hashes =
+                ComputedHashes::from_documents(&collection, &row_schema, generation, documents);
+            (hashes, None)
+        };
         let stored_rows =
             self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
         let stored_ranges = self

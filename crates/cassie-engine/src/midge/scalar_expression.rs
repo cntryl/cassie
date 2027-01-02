@@ -3,7 +3,7 @@
 //! An index key and an index condition are computed from the values that a scan
 //! gives a query, in no session. That is why both agree with the query.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -35,7 +35,7 @@ impl ScalarExpressionEvaluator for EngineScalarExpressionEvaluator<'_> {
     type Error = CassieError;
 
     fn is_jsonb(&self, expression: &str, schema: &RowSchema) -> Result<bool, CassieError> {
-        if let Some(memory) = self.memory {
+        let _scope = if let Some(memory) = self.memory {
             let schema_bytes = schema.fields.iter().try_fold(0, |bytes, field| {
                 let type_bytes =
                     cassie_runtime::memory::retained::data_type_clone_bytes(&field.data_type)?;
@@ -47,8 +47,10 @@ impl ScalarExpressionEvaluator for EngineScalarExpressionEvaluator<'_> {
                     )?,
                 )
             })?;
-            memory.grow(add(mul(expression.len(), 8)?, schema_bytes)?)?;
-        }
+            Some(memory.scope(add(mul(expression.len(), 8)?, schema_bytes)?)?)
+        } else {
+            None
+        };
         expression_is_jsonb(expression, schema)
     }
 
@@ -71,7 +73,6 @@ pub(crate) fn key_values(
     memory: Option<&EvaluationMemory>,
 ) -> Result<Option<Vec<serde_json::Value>>, CassieError> {
     if let Some(memory) = memory {
-        let payload_bytes = cassie_runtime::accounted::json::retained_bytes(payload)?;
         let field_count = if index.fields.is_empty() {
             usize::from(!index.field.is_empty())
         } else {
@@ -96,9 +97,19 @@ pub(crate) fn key_values(
             component_count,
             size_of::<String>() + size_of::<serde_json::Value>() * 3,
         )?;
-        let component_values = mul(payload_bytes, component_count)?;
+        // An expression admits its own result.
+        let field_values = index
+            .normalized_fields()
+            .iter()
+            .filter_map(|field| payload.get(field))
+            .try_fold(0, |bytes, value| {
+                add(
+                    bytes,
+                    cassie_runtime::accounted::json::retained_bytes(value)?,
+                )
+            })?;
         memory.grow(add(
-            add(component_values, metadata_strings)?,
+            add(field_values, metadata_strings)?,
             add(metadata_slots, index.name.len())?,
         )?)?;
     }
@@ -259,17 +270,16 @@ fn evaluate_expression(
     controls: Option<&QueryExecutionControls>,
     memory: Option<&EvaluationMemory>,
 ) -> Result<Value, CassieError> {
-    if let Some(memory) = memory {
-        memory.grow(mul(raw.len(), 4)?)?;
-    }
+    let mut scope = memory
+        .map(|memory| memory.scope(mul(raw.len(), 4)?))
+        .transpose()?;
     let expression: Expr = serde_json::from_str(raw).map_err(|error| {
         CassieError::Parse(format!(
             "invalid scalar index expression for '{index_name}': {error}"
         ))
     })?;
     if let Some(memory) = memory {
-        let payload_bytes = cassie_runtime::accounted::json::retained_bytes(row.payload)?;
-        memory.grow(mul(payload_bytes, 4)?)?;
+        memory.grow(mul(read_bytes(&expression, row.payload)?, 4)?)?;
     }
     let row = typed_row(&expression, row)?;
     let value = if let Some(memory) = memory {
@@ -285,9 +295,11 @@ fn evaluate_expression(
     } else {
         filter::evaluate_expr_value(&row, &expression, &[], None, &HashMap::new(), None, None)?
     };
-    if let Some(memory) = memory {
-        let result_bytes = filter::evaluation::value_workspace_bytes(&value)?;
-        memory.grow(mul(result_bytes, 2)?)?;
+    if let Some(scope) = scope.as_mut() {
+        // The value and its JSON form outlive the evaluation.
+        let result_bytes = mul(filter::evaluation::value_workspace_bytes(&value)?, 2)?;
+        scope.ensure_admitted(result_bytes)?;
+        scope.retain(result_bytes);
     }
     Ok(value)
 }
@@ -299,17 +311,16 @@ fn evaluate_predicate(
     controls: Option<&QueryExecutionControls>,
     memory: Option<&EvaluationMemory>,
 ) -> Result<bool, CassieError> {
-    if let Some(memory) = memory {
-        memory.grow(mul(raw.len(), 4)?)?;
-    }
+    let _scope = memory
+        .map(|memory| memory.scope(mul(raw.len(), 4)?))
+        .transpose()?;
     let predicate: Expr = serde_json::from_str(raw).map_err(|error| {
         CassieError::Parse(format!(
             "invalid scalar index predicate for '{index_name}': {error}"
         ))
     })?;
     if let Some(memory) = memory {
-        let payload_bytes = cassie_runtime::accounted::json::retained_bytes(row.payload)?;
-        memory.grow(mul(payload_bytes, 4)?)?;
+        memory.grow(mul(read_bytes(&predicate, row.payload)?, 4)?)?;
     }
     let row = typed_row(&predicate, row)?;
     let matched = if let Some(memory) = memory {
@@ -334,6 +345,25 @@ fn evaluate_predicate(
         !filter::filter_rows(vec![row], &predicate, &[], None, &HashMap::new(), None)?.is_empty()
     };
     Ok(matched)
+}
+
+/// The stored bytes of the columns that `expression` reads.
+fn read_bytes(expression: &Expr, payload: &serde_json::Value) -> Result<usize, CassieError> {
+    fn collect<'a>(expression: &'a Expr, names: &mut BTreeSet<&'a str>) -> Result<(), CassieError> {
+        if let Expr::Column(name) = expression {
+            names.insert(name);
+        }
+        expression.try_visit_children(|child| collect(child, names))
+    }
+    let mut names = BTreeSet::new();
+    collect(expression, &mut names)?;
+    names
+        .into_iter()
+        .filter_map(|name| payload.get(name))
+        .try_fold(0, |bytes, value| {
+            let value_bytes = cassie_runtime::accounted::json::retained_bytes(value)?;
+            add(bytes, value_bytes)
+        })
 }
 
 /// The columns that `expression` reads, with the values and the types that a

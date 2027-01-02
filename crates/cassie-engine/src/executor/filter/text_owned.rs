@@ -1,5 +1,7 @@
 //! Memory admission for text functions that return owned text.
 
+use std::borrow::Cow;
+
 use super::{QueryError, Value};
 use crate::executor::filter::EvaluationMemory;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -41,27 +43,24 @@ fn concat(
     if args.is_empty() {
         return Err(QueryError::General("concat requires at least 1 arg".into()));
     }
+    let texts = args
+        .iter()
+        .filter_map(|value| match value {
+            Value::Null => None,
+            Value::String(text) => Some(Cow::Borrowed(text.as_str())),
+            other => Some(Cow::Owned(super::to_text(other))),
+        })
+        .collect::<Vec<_>>();
     let mut output_bytes = 0;
-    for value in args {
-        if !matches!(value, Value::Null) {
-            output_bytes = add(output_bytes, text_bytes_upper_bound(value)?)?;
+    let mut rendered_bytes = 0;
+    for text in &texts {
+        output_bytes = add(output_bytes, text.len())?;
+        if let Cow::Owned(text) = text {
+            rendered_bytes = add(rendered_bytes, text.capacity())?;
         }
     }
-    let scratch_bytes = args.iter().try_fold(0, |maximum, value| {
-        if matches!(value, Value::Null) {
-            Ok::<usize, QueryError>(maximum)
-        } else {
-            Ok(maximum.max(text_bytes_upper_bound(value)?))
-        }
-    })?;
-    with_owned_output(add(output_bytes, scratch_bytes)?, controls, memory, || {
-        let mut output = try_output(output_bytes, "concat")?;
-        for value in args {
-            if !matches!(value, Value::Null) {
-                output.push_str(&super::to_text(value));
-            }
-        }
-        Ok(Value::String(output))
+    with_owned_output(add(output_bytes, rendered_bytes)?, controls, memory, || {
+        Ok(Value::String(texts.concat()))
     })
 }
 
@@ -124,31 +123,4 @@ fn with_owned_output(
         .map(|controls| controls.reserve_query_memory(bytes))
         .transpose()?;
     evaluate()
-}
-
-fn text_bytes_upper_bound(value: &Value) -> Result<usize, QueryError> {
-    Ok(match value {
-        Value::Null => 0,
-        Value::String(value) => value.len(),
-        Value::Json(value) => cassie_runtime::memory::retained::serialized_json_bytes(value)?,
-        Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 32,
-        Value::Vector(vector) => add(mul(vector.values.len(), 32)?, 32)?,
-        Value::Typed(_) | Value::Array(_) => add(
-            mul(
-                crate::executor::filter::cast_admission::value_workspace_bytes(value)?,
-                8,
-            )?,
-            128,
-        )?,
-    })
-}
-
-fn try_output(capacity: usize, function: &str) -> Result<String, QueryError> {
-    let mut output = String::new();
-    output.try_reserve_exact(capacity).map_err(|error| {
-        cassie_runtime::CassieError::ResourceLimit(format!(
-            "unable to allocate {function} output: {error}"
-        ))
-    })?;
-    Ok(output)
 }

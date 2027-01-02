@@ -74,8 +74,8 @@
     ],
     "files": 2409,
     "rust_files": 2291,
-    "rust_test_declarations": 15504,
-    "registered_rust_instances": 15516,
+    "rust_test_declarations": 15505,
+    "registered_rust_instances": 15517,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -341456,7 +341456,7 @@
       "name": "should_reserve_expanded_staged_unique_key_derivation_before_copy",
       "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
       "line": 431,
-      "end_line": 499,
+      "end_line": 501,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -341465,6 +341465,37 @@
         {
           "suite": "sql_mutations",
           "name": "bulk_memory::should_reserve_expanded_staged_unique_key_derivation_before_copy"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/bulk_memory.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/bulk_memory.rs::should_index_an_expression_of_a_row_with_a_large_unrelated_column",
+      "name": "should_index_an_expression_of_a_row_with_a_large_unrelated_column",
+      "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
+      "line": 505,
+      "end_line": 529,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "bulk_memory::should_index_an_expression_of_a_row_with_a_large_unrelated_column"
         }
       ],
       "attributes": [
@@ -506847,9 +506878,9 @@
       "current_file": "tests/sql_mutations/mutations/bulk_memory.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 499,
-      "sha256": "298946d540de56a2735de300ea4f94386e874ba6f21d4d99bf10ecccd9a2a8f2",
-      "test_declarations": 16,
+      "lines": 529,
+      "sha256": "bdb9b9ac8ece3d7a38ef10f706d6cb5c37f12ccb6037e6f281ee3e21b78d776e",
+      "test_declarations": 17,
       "registered_suites": [
         "sql_mutations"
       ],

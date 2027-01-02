@@ -5,6 +5,7 @@
 //! whether its row is being checked, is staged in the transaction, or is
 //! stored. That also makes each check one lookup instead of a scan.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
@@ -196,20 +197,25 @@ impl KeyDefinition {
         controls: Option<&QueryExecutionControls>,
         memory: Option<&EvaluationMemory>,
     ) -> Result<Option<UniqueKey>, CassieError> {
-        if let Some(memory) = memory {
-            memory.grow(cassie_runtime::accounted::json::retained_bytes(payload)?)?;
-        }
         let values = match &self.source {
             KeySource::Column {
                 field,
                 nulls_are_equal,
-            } => unique_constraint_key_value(field, *nulls_are_equal, &self.row_schema, payload)
-                .map(|value| vec![value]),
-            KeySource::Index(index) => {
-                if let Some(memory) = memory {
-                    memory.grow(cassie_runtime::accounted::json::retained_bytes(payload)?)?;
+            } => {
+                if let (Some(memory), Some(value)) = (memory, payload.get(field)) {
+                    memory.grow(cassie_runtime::accounted::json::retained_bytes(value)?)?;
                 }
+                unique_constraint_key_value(field, *nulls_are_equal, &self.row_schema, payload)
+                    .map(|value| vec![value])
+            }
+            KeySource::Index(index) => {
+                let copy_bytes = cassie_runtime::accounted::json::retained_bytes(payload)?;
+                let mut copy = memory.map(|memory| memory.scope(copy_bytes)).transpose()?;
                 let payload = scalar_index_canonical_payload(&self.row_schema, payload);
+                if let (Some(copy), Cow::Owned(_)) = (copy.as_mut(), &payload) {
+                    copy.retain(copy_bytes);
+                }
+                drop(copy);
                 if !scalar_expression::matches_predicate(
                     index,
                     &payload,
@@ -846,10 +852,14 @@ fn encoded_key_work_bytes(values: &[serde_json::Value]) -> Result<usize, CassieE
             serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
                 32
             }
-            serde_json::Value::String(value) => cassie_runtime::memory::retained::add(
-                cassie_runtime::memory::retained::mul(value.len(), 2)?,
-                8,
-            )?,
+            serde_json::Value::String(value) => {
+                // Only a zero byte is escaped, with a second one.
+                let escapes = value.bytes().filter(|byte| *byte == 0).count();
+                cassie_runtime::memory::retained::add(
+                    value.len(),
+                    cassie_runtime::memory::retained::add(escapes, 8)?,
+                )?
+            }
             serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
                 let retained = cassie_runtime::accounted::json::retained_bytes(value)?;
                 let serialized = cassie_runtime::memory::retained::serialized_json_bytes(value)?;

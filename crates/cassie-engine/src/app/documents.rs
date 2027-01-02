@@ -139,9 +139,9 @@ impl Cassie {
                 // Time-ordered identities keep scans in insertion order.
                 let id = id.unwrap_or_else(|| Uuid::now_v7().to_string());
                 if is_proposal {
-                    session.stage_proposed_row(collection, id.clone(), payload)?;
+                    session.stage_proposed_row(collection, id.clone(), &payload)?;
                 } else {
-                    session.stage_document_write(collection, id.clone(), payload)?;
+                    session.stage_document_write(collection, id.clone(), &payload)?;
                 }
                 return Ok(id);
             }
@@ -277,7 +277,7 @@ impl Cassie {
                     &definition.constraints,
                 )?;
                 self.validate_unique_rules(Some(session), collection, &payload, Some(&id))?;
-                session.stage_document_write(collection, id.clone(), payload)?;
+                session.stage_document_write(collection, id.clone(), &payload)?;
                 return Ok(id);
             }
         }
@@ -420,7 +420,7 @@ impl Cassie {
                 return Ok(match change {
                     TransactionRowChange::Upsert(payload) => Some(DocumentRef {
                         id: id.to_string(),
-                        payload,
+                        payload: payload.unpack().into_owned(),
                     }),
                     TransactionRowChange::Delete => None,
                 });
@@ -494,7 +494,7 @@ impl Cassie {
                         id.clone(),
                         DocumentRef {
                             id: id.clone(),
-                            payload: project_payload_fields(payload, fields),
+                            payload: project_payload_fields(&payload.unpack(), fields),
                         },
                     );
                 }

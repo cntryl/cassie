@@ -38,6 +38,27 @@ fn should_format_numbers_with_to_char() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2766.
+#[test]
+fn should_keep_the_results_of_text_functions_whose_memory_is_counted() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT split_part('a,b,c', ',', 2)").returns(&["b"]),
+        sql("SELECT strpos('abcabc', 'ca')").returns(&["3"]),
+        sql("SELECT position('ca' IN 'abcabc')").returns(&["3"]),
+        sql("SELECT lower('ΟΔΟΣ')").returns(&["οδος"]),
+        sql("SELECT upper('straße')").returns(&["STRASSE"]),
+        sql("SELECT concat('a', NULL, 1, true)").returns(&["a1t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2496.
 #[test]
 fn should_format_a_number_column_with_to_char() {

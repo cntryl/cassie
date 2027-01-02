@@ -32,7 +32,7 @@ fn should_prove_a_constant_bind_does_not_require_statement_data() {
         .stage_document_write(
             "bind_budget_rows",
             "1".into(),
-            serde_json::json!({"id":1,"payload":"x".repeat(budget)}),
+            &serde_json::json!({"id":1,"payload":"x".repeat(budget)}),
         )
         .expect("own row larger than available copy budget");
     let limits = CassieRuntimeLimits {

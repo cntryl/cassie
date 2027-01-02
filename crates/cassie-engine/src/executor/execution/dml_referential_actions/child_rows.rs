@@ -219,7 +219,7 @@ fn scan(
         for (id, change) in staged.ordered_changes().iter() {
             check_timeout(controls)?;
             if let TransactionRowChange::Upsert(payload) = change {
-                visit(id, payload)?;
+                visit(id, &payload.unpack())?;
             }
         }
         return Ok(rows);

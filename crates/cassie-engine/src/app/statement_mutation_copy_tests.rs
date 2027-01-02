@@ -391,7 +391,7 @@ fn should_refuse_copy_when_staged_rows_and_publication_do_not_fit() {
     let scope = crate::midge::adapter::PublicationControlScope::enter(Some(&controls));
     let vector = format!("[{}0]", "0,".repeat(31));
     let mut payload = String::new();
-    for id in 1..=16 {
+    for id in 1..=32 {
         use std::fmt::Write;
         writeln!(payload, "{id},\"{vector}\"").expect("format row");
     }

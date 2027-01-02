@@ -7,7 +7,7 @@ use crate::app::{CollectionChanges, TransactionRowChange};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{DocumentWriteRef, StorageOverlay};
+use cassie_storage::adapter::{DocumentPayload, DocumentWriteRef, StorageOverlay};
 
 pub(super) struct WriteOperations<'a> {
     pub(super) rows: BTreeMap<String, Vec<DocumentWriteRef<'a>>>,
@@ -60,7 +60,10 @@ pub(in crate::app) fn borrow_operations<'a>(
             }
             controls.check_interruption()?;
             ops.push(match change {
-                TransactionRowChange::Upsert(payload) => DocumentWriteRef::Put { id, payload },
+                TransactionRowChange::Upsert(payload) => DocumentWriteRef::Put {
+                    id,
+                    payload: DocumentPayload::Packed(payload),
+                },
                 TransactionRowChange::Delete => DocumentWriteRef::Delete { id },
             });
         }

@@ -360,8 +360,9 @@ fn pending_element(
     for change in changes.values() {
         controls.check_interruption()?;
         if let crate::app::TransactionRowChange::Upsert(payload) = change {
-            if matches(payload, resolved, key) {
-                return Ok(Some(payload.clone()));
+            let payload = payload.unpack();
+            if matches(&payload, resolved, key) {
+                return Ok(Some(payload.into_owned()));
             }
         }
     }

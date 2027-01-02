@@ -337,7 +337,7 @@ mod window_scope;
 #[path = "parser/with_statement.rs"]
 mod with_statement;
 #[doc(hidden)]
-pub use lexical::{dollar_quoted_content, dollar_quoted_end, escape_string_prefix};
+pub use lexical::{dollar_quoted_content, dollar_quoted_end, escape_string_prefix, quoted_end};
 #[path = "parser/materialized_projection.rs"]
 mod materialized_projection;
 #[path = "parser/materialized_view.rs"]

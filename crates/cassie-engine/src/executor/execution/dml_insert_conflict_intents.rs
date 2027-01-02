@@ -386,7 +386,6 @@ impl ConflictResolution<'_> {
             schema: &source.schema,
             controls: self.controls,
             expression_controls: self.controls,
-            apply_defaults: false,
             conflict_images: None,
             conflict_source: std::cell::OnceCell::new(),
             claim_row: Some(&claim_row),

@@ -1,3 +1,4 @@
+use crate::sql::parser::quoted_end;
 use cassie_runtime::CassieError;
 
 #[path = "request/choices.rs"]
@@ -256,7 +257,7 @@ fn parse_target(raw: &str) -> Result<CopyTarget, CassieError> {
         return Err(CassieError::Parse("COPY requires a target".to_string()));
     }
     if raw.starts_with('(') {
-        let close = matching_close(raw, 0, '(', ')')
+        let close = matching_close(raw, 0)
             .ok_or_else(|| CassieError::Parse("COPY query requires closing ')'".to_string()))?;
         if !raw[close + 1..].trim().is_empty() {
             return Err(CassieError::Parse(
@@ -270,9 +271,9 @@ fn parse_target(raw: &str) -> Result<CopyTarget, CassieError> {
         return Ok(CopyTarget::Query(query.to_string()));
     }
 
-    let open = find_unquoted(raw, '(');
-    let (relation, columns, target_sql) = if let Some(open) = open {
-        let close = matching_close(raw, open, '(', ')')
+    let open = unquoted(raw).find(|(_, byte)| *byte == b'(');
+    let (relation, columns, target_sql) = if let Some((open, _)) = open {
+        let close = matching_close(raw, open)
             .ok_or_else(|| CassieError::Parse("COPY column list requires closing ')'".into()))?;
         if !raw[close + 1..].trim().is_empty() {
             return Err(CassieError::Parse(
@@ -283,7 +284,7 @@ fn parse_target(raw: &str) -> Result<CopyTarget, CassieError> {
         if relation.is_empty() {
             return Err(CassieError::Parse("COPY requires a target table".into()));
         }
-        let columns = split_top_level(&raw[open + 1..close], ',')
+        let columns = split_top_level(&raw[open + 1..close], b',')
             .into_iter()
             .map(str::trim)
             .map(str::to_string)
@@ -306,51 +307,32 @@ fn parse_target(raw: &str) -> Result<CopyTarget, CassieError> {
 }
 
 fn find_transfer_clause(sql: &str) -> Option<(usize, CopyDirection, usize)> {
-    let bytes = sql.as_bytes();
-    let mut depth = 0_usize;
-    let mut quote = None;
-    let mut index = 0_usize;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(quote_byte) = quote {
-            if byte == quote_byte {
-                if bytes.get(index + 1) == Some(&quote_byte) {
-                    index += 2;
-                    continue;
-                }
-                quote = None;
-            }
-            index += 1;
-            continue;
-        }
-        match byte {
-            b'\'' | b'"' => quote = Some(byte),
-            b'(' => depth = depth.saturating_add(1),
-            b')' => depth = depth.saturating_sub(1),
-            _ if depth == 0 => {
-                for (word, direction) in [
-                    ("FROM", CopyDirection::FromStdin),
-                    ("TO", CopyDirection::ToStdout),
-                ] {
-                    if index > 0 && keyword_at(bytes, index, word) {
-                        return Some((index, direction, word.len()));
-                    }
-                }
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    None
+    top_level(sql)
+        .filter(|(index, _)| *index > 0)
+        .find_map(|(index, _)| {
+            [
+                ("FROM", CopyDirection::FromStdin),
+                ("TO", CopyDirection::ToStdout),
+            ]
+            .into_iter()
+            .find(|(word, _)| keyword_at(sql.as_bytes(), index, word))
+            .map(|(word, direction)| (index, direction, word.len()))
+        })
 }
 
+/// Whether `keyword` stands at `index` with white space or a parenthesis on
+/// both sides.
 fn keyword_at(bytes: &[u8], index: usize, keyword: &str) -> bool {
     let end = index.saturating_add(keyword.len());
-    (index == 0 || bytes[index - 1].is_ascii_whitespace())
+    (index == 0 || ends_keyword(bytes[index - 1]))
         && bytes
             .get(index..end)
             .is_some_and(|candidate| candidate.eq_ignore_ascii_case(keyword.as_bytes()))
-        && bytes.get(end).is_some_and(u8::is_ascii_whitespace)
+        && bytes.get(end).copied().is_some_and(ends_keyword)
+}
+
+const fn ends_keyword(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || matches!(byte, b'(' | b')')
 }
 
 fn parse_options(raw: &str) -> Result<CopyOptions, CassieError> {
@@ -364,7 +346,7 @@ fn parse_options(raw: &str) -> Result<CopyOptions, CassieError> {
     };
     let options = options.trim();
     let items: Vec<String> = if options.starts_with('(') {
-        let close = matching_close(options, 0, '(', ')')
+        let close = matching_close(options, 0)
             .ok_or_else(|| CassieError::Parse("COPY options require closing ')'".into()))?;
         let remainder = options[close + 1..].trim();
         if !remainder.is_empty() {
@@ -377,7 +359,7 @@ fn parse_options(raw: &str) -> Result<CopyOptions, CassieError> {
                 format!("syntax error at or near \"{near}\""),
             ));
         }
-        let items = split_top_level(&options[1..close], ',');
+        let items = split_top_level(&options[1..close], b',');
         let last = items.len() - 1;
         if let Some(position) = items.iter().position(|item| item.trim().is_empty()) {
             let near = if position < last { "," } else { ")" };
@@ -483,46 +465,19 @@ fn parse_option_item(
 }
 
 fn split_copy_where(raw: &str) -> (&str, Option<String>) {
-    let bytes = raw.as_bytes();
-    let mut quote = None;
-    let mut depth = 0_usize;
-    let mut index = 0_usize;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(quote_byte) = quote {
-            if byte == quote_byte {
-                if bytes.get(index + 1) == Some(&quote_byte) {
-                    index += 2;
-                    continue;
-                }
-                quote = None;
-            }
-            index += 1;
-            continue;
-        }
-        match byte {
-            b'\'' | b'"' => quote = Some(byte),
-            b'(' => depth = depth.saturating_add(1),
-            b')' => depth = depth.saturating_sub(1),
-            _ if depth == 0
-                && keyword_at(bytes, index, "WHERE")
-                && bytes.get(index + 5).is_some_and(u8::is_ascii_whitespace) =>
-            {
-                let expression = raw[index + 5..].trim();
-                let expression = if expression.starts_with('(') {
-                    matching_close(expression, 0, '(', ')')
-                        .filter(|close| expression[*close + 1..].trim().is_empty())
-                        .map_or(expression, |close| &expression[1..close])
-                } else {
-                    expression
-                };
-                return (raw[..index].trim(), Some(expression.trim().to_string()));
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    (raw.trim(), None)
+    let found = top_level(raw).find(|(index, _)| keyword_at(raw.as_bytes(), *index, "WHERE"));
+    let Some((index, _)) = found else {
+        return (raw.trim(), None);
+    };
+    let expression = raw[index + 5..].trim();
+    let expression = if expression.starts_with('(') {
+        matching_close(expression, 0)
+            .filter(|close| expression[*close + 1..].trim().is_empty())
+            .map_or(expression, |close| &expression[1..close])
+    } else {
+        expression
+    };
+    (raw[..index].trim(), Some(expression.trim().to_string()))
 }
 
 fn parse_single_byte(name: &str, value: Option<&str>) -> Result<char, CassieError> {
@@ -550,7 +505,7 @@ fn parse_force_quote(value: Option<&str>) -> Result<ForceQuote, CassieError> {
         .strip_prefix('(')
         .and_then(|value| value.strip_suffix(')'))
         .ok_or_else(|| CassieError::Parse("COPY FORCE_QUOTE is malformed".into()))?;
-    let columns = split_top_level(inner, ',')
+    let columns = split_top_level(inner, b',')
         .into_iter()
         .map(|column| normalize_identifier(column.trim()))
         .collect::<Result<Vec<_>, _>>()?;
@@ -576,7 +531,7 @@ fn parse_column_selection(
         .strip_prefix('(')
         .and_then(|value| value.strip_suffix(')'))
         .ok_or_else(|| CassieError::Parse(format!("COPY {option} is malformed")))?;
-    let columns = split_top_level(inner, ',')
+    let columns = split_top_level(inner, b',')
         .into_iter()
         .map(|column| normalize_identifier(column.trim()))
         .collect::<Result<Vec<_>, _>>()?;
@@ -604,119 +559,64 @@ fn split_option(raw: &str) -> (&str, Option<&str>) {
             return (raw[..open].trim(), Some(raw[open..].trim()));
         }
     }
-    let bytes = raw.as_bytes();
-    let mut quote = None;
-    let mut depth = 0_usize;
-    let mut index = 0_usize;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(quote_byte) = quote {
-            if byte == quote_byte {
-                if bytes.get(index + 1) == Some(&quote_byte) {
-                    index += 2;
-                    continue;
-                }
-                quote = None;
-            }
-            index += 1;
-            continue;
-        }
-        match byte {
-            b'\'' | b'"' => quote = Some(byte),
-            b'(' => depth = depth.saturating_add(1),
-            b')' => depth = depth.saturating_sub(1),
-            byte if byte.is_ascii_whitespace() && depth == 0 => {
-                return (raw[..index].trim(), Some(raw[index..].trim()));
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    (raw.trim(), None)
+    top_level(raw)
+        .find(|(_, byte)| byte.is_ascii_whitespace())
+        .map_or((raw.trim(), None), |(index, _)| {
+            (raw[..index].trim(), Some(raw[index..].trim()))
+        })
 }
 
-fn split_top_level(raw: &str, delimiter: char) -> Vec<&str> {
-    let bytes = raw.as_bytes();
-    let delimiter = u8::try_from(delimiter).ok();
+fn split_top_level(raw: &str, delimiter: u8) -> Vec<&str> {
     let mut values = Vec::new();
     let mut start = 0_usize;
-    let mut depth = 0_usize;
-    let mut quote = None;
-    let mut index = 0_usize;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(quote_byte) = quote {
-            if byte == quote_byte {
-                if bytes.get(index + 1) == Some(&quote_byte) {
-                    index += 2;
-                    continue;
-                }
-                quote = None;
-            }
-        } else {
-            match byte {
-                b'\'' | b'"' => quote = Some(byte),
-                b'(' => depth = depth.saturating_add(1),
-                b')' => depth = depth.saturating_sub(1),
-                _ if Some(byte) == delimiter && depth == 0 => {
-                    values.push(&raw[start..index]);
-                    start = index + 1;
-                }
-                _ => {}
-            }
+    for (index, byte) in top_level(raw) {
+        if byte == delimiter {
+            values.push(&raw[start..index]);
+            start = index + 1;
         }
-        index += 1;
     }
     values.push(&raw[start..]);
     values
 }
 
-fn find_unquoted(raw: &str, sought: char) -> Option<usize> {
-    let mut quote = None;
-    for (index, byte) in raw.bytes().enumerate() {
-        if let Some(quote_byte) = quote {
-            if byte == quote_byte {
-                quote = None;
-            }
-        } else if byte == b'\'' || byte == b'"' {
-            quote = Some(byte);
-        } else if char::from(byte) == sought {
-            return Some(index);
+/// The bytes of `raw` outside quotes, with their positions. Strings, dollar
+/// quotes and quoted names end as in every other statement.
+fn unquoted(raw: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
+    let mut index = 0_usize;
+    std::iter::from_fn(move || {
+        while let Some(end) = quoted_end(raw, index) {
+            index = end;
         }
-    }
-    None
+        let byte = *raw.as_bytes().get(index)?;
+        index += 1;
+        Some((index - 1, byte))
+    })
 }
 
-fn matching_close(raw: &str, open: usize, left: char, right: char) -> Option<usize> {
-    let bytes = raw.as_bytes();
-    let left = u8::try_from(left).ok()?;
-    let right = u8::try_from(right).ok()?;
+/// The bytes of `raw` outside quotes and parentheses, with their positions.
+fn top_level(raw: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     let mut depth = 0_usize;
-    let mut quote = None;
-    let mut index = open;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if let Some(quote_byte) = quote {
-            if byte == quote_byte {
-                if bytes.get(index + 1) == Some(&quote_byte) {
-                    index += 2;
-                    continue;
-                }
-                quote = None;
-            }
-        } else if byte == b'\'' || byte == b'"' {
-            quote = Some(byte);
-        } else if byte == left {
-            depth = depth.saturating_add(1);
-        } else if byte == right {
-            depth = depth.checked_sub(1)?;
-            if depth == 0 {
-                return Some(index);
-            }
+    unquoted(raw).filter(move |(_, byte)| {
+        match byte {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => depth = depth.saturating_sub(1),
+            _ => return depth == 0,
         }
-        index += 1;
-    }
-    None
+        false
+    })
+}
+
+/// The `)` that closes the `(` at `open`.
+fn matching_close(raw: &str, open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    unquoted(&raw[open..]).find_map(|(index, byte)| {
+        match byte {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => depth = depth.saturating_sub(1),
+            _ => return None,
+        }
+        (depth == 0).then_some(open + index)
+    })
 }
 
 fn strip_keyword_prefix<'a>(raw: &'a str, keyword: &str) -> Option<&'a str> {
@@ -725,7 +625,7 @@ fn strip_keyword_prefix<'a>(raw: &'a str, keyword: &str) -> Option<&'a str> {
         || raw
             .as_bytes()
             .get(keyword.len())
-            .is_some_and(|byte| !byte.is_ascii_whitespace())
+            .is_some_and(|byte| !ends_keyword(*byte))
     {
         return None;
     }

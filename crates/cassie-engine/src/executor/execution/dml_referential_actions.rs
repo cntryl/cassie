@@ -11,7 +11,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::DocumentRef;
 use child_rows::{referencing_rows, ParentKey};
 use delete_walk::{walk_delete, DeletePass, Reference};
-use update_walk::{apply_referenced_update_actions, set_child_reference_values};
+use update_walk::{apply_referenced_update_actions, set_child_reference_values, NewValue};
 
 mod child_rows;
 mod delete_walk;
@@ -247,7 +247,7 @@ impl DeletePass for ApplyActions {
                 Ok(ControlFlow::Continue(rows))
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
-                let updates = stored_by_action(scope, child_table, constraint, action);
+                let updates = stored_by_action(constraint, action);
                 set_child_reference_values(scope, child_table, rows, updates)?;
                 Ok(ControlFlow::Continue(Vec::new()))
             }
@@ -463,27 +463,20 @@ fn without_deleted_row(
         .collect()
 }
 
-/// The values that `SET NULL` or `SET DEFAULT` stores in the referencing
-/// columns. The default of a column may be held by another record of it than the
-/// one with this key.
-fn stored_by_action<'a>(
-    scope: &ReferentialScope<'_>,
-    child_table: &str,
-    constraint: &'a crate::catalog::FieldConstraint,
+/// What `SET NULL` or `SET DEFAULT` stores in the referencing columns.
+fn stored_by_action(
+    constraint: &crate::catalog::FieldConstraint,
     action: ForeignKeyAction,
-) -> Vec<(&'a str, Option<serde_json::Value>)> {
-    let fields = constraint.foreign_key_columns().into_iter();
-    if !matches!(action, ForeignKeyAction::SetDefault) {
-        return fields.map(|(field, _)| (field, None)).collect();
-    }
-    let constraints = scope.cassie.catalog.get_constraints(child_table);
-    fields
+) -> Vec<(&str, NewValue)> {
+    constraint
+        .foreign_key_columns()
+        .into_iter()
         .map(|(field, _)| {
-            let default_value = constraints
-                .iter()
-                .filter(|other| other.field == field)
-                .find_map(|other| other.default_value.as_ref());
-            (field, Some(action.update_value(default_value)))
+            let value = match action {
+                ForeignKeyAction::SetDefault => NewValue::Default,
+                _ => NewValue::Stored(None),
+            };
+            (field, value)
         })
         .collect()
 }
@@ -495,7 +488,7 @@ fn cascaded_values<'a>(
     (child_table, constraint): (&str, &'a crate::catalog::FieldConstraint),
     table: &str,
     after: &serde_json::Map<String, serde_json::Value>,
-) -> Result<Vec<(&'a str, Option<serde_json::Value>)>, QueryError> {
+) -> Result<Vec<(&'a str, NewValue)>, QueryError> {
     let catalog = &scope.cassie.catalog;
     constraint
         .foreign_key_columns()
@@ -514,7 +507,7 @@ fn cascaded_values<'a>(
                 }
                 (value, _) => value.cloned(),
             };
-            Ok((field, value))
+            Ok((field, NewValue::Stored(value)))
         })
         .collect()
 }

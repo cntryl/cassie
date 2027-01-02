@@ -235,3 +235,44 @@ fn should_keep_conditional_merge_clauses_as_well_as_clauses_of_other_kinds() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2870.
+#[test]
+fn should_keep_an_explicit_null_of_a_merge_insert_into_a_json_column_with_a_default() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE t (id INT PRIMARY KEY, v JSONB DEFAULT '{"k":1}', n INT DEFAULT 7)"#,
+        r#"CREATE TABLE needed (id INT PRIMARY KEY, v JSONB NOT NULL DEFAULT '{"k":1}')"#,
+    ]);
+    let script = [
+        sql(
+            "MERGE INTO t USING (SELECT 1 AS id, NULL::jsonb AS v) s ON t.id = s.id \
+             WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v)",
+        )
+        .completes("MERGE 1"),
+        sql("MERGE INTO t USING (SELECT 2 AS id) s ON t.id = s.id \
+             WHEN NOT MATCHED THEN INSERT (id, v, n) VALUES (s.id, DEFAULT, NULL)")
+        .completes("MERGE 1"),
+        sql(
+            "MERGE INTO t USING (SELECT 3 AS id, 'null'::jsonb AS v) s ON t.id = s.id \
+             WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v)",
+        )
+        .completes("MERGE 1"),
+        sql("SELECT id, v IS NULL, v ->> 'k', n FROM t ORDER BY id").returns(&[
+            "1|t|NULL|7",
+            "2|f|1|NULL",
+            "3|f|NULL|7",
+        ]),
+        sql(
+            "MERGE INTO needed USING (SELECT 1 AS id, NULL::jsonb AS v) s ON needed.id = s.id \
+             WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v)",
+        )
+        .fails("23502"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

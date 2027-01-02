@@ -119,7 +119,9 @@ pub fn escape_string_prefix(input: &str, quote: usize) -> bool {
         })
 }
 
-pub(super) fn quoted_end(input: &str, start: usize) -> Option<usize> {
+#[doc(hidden)]
+#[must_use]
+pub fn quoted_end(input: &str, start: usize) -> Option<usize> {
     let bytes = input.as_bytes();
     let quote = *bytes.get(start)?;
     if matches!(quote, b'\'' | b'"') {

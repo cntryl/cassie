@@ -13,9 +13,9 @@ use super::dml_update::{
     stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
 };
 use super::{
-    check_timeout, dml_referential_actions, row_id_from_batch_row, update_assignment_to_json,
-    BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
-    HashMap, QueryError, ReturningRows, Value,
+    apply_update_value, check_timeout, dml_referential_actions, row_id_from_batch_row, BatchRow,
+    Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap,
+    QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{
@@ -152,10 +152,7 @@ pub(super) fn update_target_row(
             .as_object_mut()
             .ok_or_else(|| QueryError::General("stored row payload must be object".to_string()))?;
         for (column, value) in columns.iter().zip(values) {
-            object.insert(
-                column.clone(),
-                update_assignment_to_json(column, &value, target.schema, scope.session)?,
-            );
+            apply_update_value(object, column, &value, target.schema, scope.session)?;
         }
     }
     let assigned = assignments

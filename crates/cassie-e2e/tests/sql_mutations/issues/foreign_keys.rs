@@ -581,3 +581,46 @@ fn should_enforce_foreign_keys_on_quoted_columns_of_mixed_types_in_a_transaction
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2880.
+#[test]
+fn should_set_any_kind_of_default_when_a_parent_is_deleted() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SEQUENCE s START WITH 7",
+        "CREATE DOMAIN parent_id AS INT DEFAULT 1",
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE d (id NUMERIC PRIMARY KEY)",
+        "CREATE TABLE c (id INT PRIMARY KEY, \
+         dom parent_id REFERENCES p(id) ON DELETE SET DEFAULT ON UPDATE SET DEFAULT, \
+         ex INT DEFAULT (1 + 1) REFERENCES p(id) ON DELETE SET DEFAULT ON UPDATE SET DEFAULT, \
+         seq INT DEFAULT nextval('s') REFERENCES p(id) ON DELETE SET DEFAULT ON UPDATE SET DEFAULT, \
+         amount NUMERIC DEFAULT 2.5 REFERENCES d(id) ON DELETE SET DEFAULT ON UPDATE SET DEFAULT)",
+        "CREATE TABLE lost (pid INT DEFAULT (50 + 50) REFERENCES p(id) ON DELETE SET DEFAULT)",
+        "INSERT INTO p VALUES (1), (2), (5), (6), (7), (8), (9), (10)",
+        "INSERT INTO d VALUES (2.5), (5), (6)",
+        "INSERT INTO c VALUES (1, 5, 5, 5, 5), (2, 5, 5, 5, 5)",
+        "INSERT INTO lost VALUES (6)",
+    ]);
+    let script = [
+        sql("DELETE FROM p WHERE id = 5").completes("DELETE 1"),
+        sql("DELETE FROM d WHERE id = 5").completes("DELETE 1"),
+        sql("SELECT id, dom, ex, amount FROM c ORDER BY id").returns(&["1|1|2|2.5", "2|1|2|2.5"]),
+        // Each row draws its own value, as `SET seq = DEFAULT` does.
+        sql("SELECT seq FROM c ORDER BY seq").returns(&["7", "8"]),
+        sql("INSERT INTO p VALUES (5)").completes("INSERT 0 1"),
+        sql("UPDATE c SET dom = 5, ex = 5, seq = 5, amount = 6").completes("UPDATE 2"),
+        sql("UPDATE p SET id = 50 WHERE id = 5").completes("UPDATE 1"),
+        sql("UPDATE d SET id = 60 WHERE id = 6").completes("UPDATE 1"),
+        sql("SELECT id, dom, ex, amount FROM c ORDER BY id").returns(&["1|1|2|2.5", "2|1|2|2.5"]),
+        sql("SELECT seq FROM c ORDER BY seq").returns(&["9", "10"]),
+        sql("DELETE FROM p WHERE id = 6").fails("23503"),
+        sql("SELECT pid FROM lost").returns(&["6"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

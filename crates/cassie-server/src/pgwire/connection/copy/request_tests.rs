@@ -147,7 +147,7 @@ fn should_accept_copy_keywords_next_to_a_parenthesis() {
 
 /// Refs #2873.
 #[test]
-fn should_scan_escape_and_dollar_quoted_literals_in_copy() {
+fn should_scan_every_kind_of_quoted_literal_in_copy() {
     // Arrange
     let quotes = [
         "COPY t TO STDOUT WITH (FORMAT csv, QUOTE E'\\'')",

@@ -9,9 +9,16 @@ use std::cell::RefCell;
 
 pub(crate) struct EvaluationMemory(RefCell<QueryMemoryReservation>);
 
+pub(crate) fn value_workspace_bytes(value: &Value) -> Result<usize, QueryError> {
+    super::cast_admission::value_workspace_bytes(value)
+}
+
 impl EvaluationMemory {
     pub(crate) fn new(controls: &QueryExecutionControls) -> Result<Self, QueryError> {
         Ok(Self(RefCell::new(controls.reserve_query_memory(0)?)))
+    }
+    pub(crate) fn from_reservation(reservation: QueryMemoryReservation) -> Self {
+        Self(RefCell::new(reservation))
     }
     pub(crate) fn grow(&self, bytes: usize) -> Result<(), QueryError> {
         self.0.borrow_mut().try_grow(bytes).map_err(Into::into)
@@ -210,7 +217,29 @@ pub(crate) fn evaluate_source_argument<R: RowAccess + ?Sized>(
     controls: &QueryExecutionControls,
     memory: &EvaluationMemory,
 ) -> Result<Value, QueryError> {
-    controls.check_interruption()?;
+    evaluate_source_argument_with_memory(
+        row,
+        expression,
+        params,
+        functions,
+        session,
+        Some(controls),
+        memory,
+    )
+}
+
+pub(crate) fn evaluate_source_argument_with_memory<R: RowAccess + ?Sized>(
+    row: &R,
+    expression: &Expr,
+    params: &[Value],
+    functions: &HashMap<String, FunctionMeta>,
+    session: Option<&CassieSession>,
+    controls: Option<&QueryExecutionControls>,
+    memory: &EvaluationMemory,
+) -> Result<Value, QueryError> {
+    if let Some(controls) = controls {
+        controls.check_interruption()?;
+    }
     super::evaluate_expr_value_with_context(
         row,
         expression,
@@ -221,7 +250,7 @@ pub(crate) fn evaluate_source_argument<R: RowAccess + ?Sized>(
             local_args: None,
             session,
             exists: None,
-            controls: Some(controls),
+            controls,
             memory: Some(memory),
             deletion_memory: Some(memory),
             results: None,

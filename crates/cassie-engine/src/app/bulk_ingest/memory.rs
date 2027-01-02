@@ -6,11 +6,16 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::DocumentWriteRef;
 
+/// Admits one more id in the set of `ids`, whose entries share their nodes.
 pub(super) fn reserve_duplicate_id(
     memory: &mut QueryMemoryReservation,
+    ids: usize,
     row_id: &str,
 ) -> Result<(), CassieError> {
-    let bytes = cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+    use cassie_core::request::accounted::json::retained_btree_directory_bytes;
+    let directory = |ids| retained_btree_directory_bytes(ids, std::mem::size_of::<String>());
+    let before = if ids == 0 { 0 } else { directory(ids)? };
+    let bytes = (directory(ids + 1)? - before)
         .checked_add(row_id.len())
         .ok_or_else(overflow)?;
     memory.try_grow(bytes)

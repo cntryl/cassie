@@ -437,11 +437,11 @@ impl Cassie {
                 false,
                 None,
             )?;
-            memory::reserve_duplicate_id(&mut seen_ids_memory, &row_id)?;
+            memory::reserve_duplicate_id(&mut seen_ids_memory, seen_ids.len(), &row_id)?;
             seen_ids.insert(row_id.clone());
             let keys = working.new_row_keys(staging, &statement.table, &constraints, &prepared)?;
             references.collect(&statement.table, &keys, &prepared, schema.as_ref())?;
-            staging.stage_document_write(&statement.table, row_id, prepared)?;
+            staging.stage_document_write_owned(&statement.table, row_id, prepared)?;
             affected = affected.saturating_add(1);
             if affected == 1 {
                 controls.copy_row_staged(1)?;

@@ -125,7 +125,7 @@ fn should_record_column_debt_when_a_write_overlaps_index_publication() {
                 index.collection.clone(),
                 vec![DocumentWriteRef::Put {
                     id: "row",
-                    payload: &payload,
+                    payload: crate::adapter::DocumentPayload::Value(&payload),
                 }],
             )]);
             let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());

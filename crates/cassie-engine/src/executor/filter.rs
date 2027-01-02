@@ -357,7 +357,8 @@ pub(crate) use filtering::{filter_batches, filter_rows, ControlledFilter};
 pub(crate) mod evaluation;
 pub(crate) use evaluation::evaluate_source_argument_resolving;
 pub(crate) use evaluation::{
-    eval_scalar, evaluate_expr_value, evaluate_source_argument, EvaluationMemory,
+    eval_scalar, evaluate_expr_value, evaluate_source_argument,
+    evaluate_source_argument_with_memory, EvaluationMemory,
 };
 
 pub(super) fn evaluate_expr_value_with_context<R: RowAccess + ?Sized>(

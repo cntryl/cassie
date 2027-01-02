@@ -120,7 +120,7 @@ impl Cassie {
                 if let Some(TransactionRowChange::Upsert(payload)) =
                     staged.and_then(|rows| rows.get(id))
                 {
-                    let claims = claim(payload)?;
+                    let claims = claim(&payload.unpack())?;
                     if !claims.is_empty() {
                         keys.rows.push((collection.clone(), id.clone()));
                         keys.claims.extend(claims);
@@ -151,12 +151,13 @@ impl Cassie {
                     "unique-key wait lost its staged candidate".to_owned(),
                 ));
             };
+            let payload = payload.unpack();
             let rules = self.unique_rules(Some(session), collection)?;
             for rule in rules.iter() {
                 let Some(constraint) = rule.constraint() else {
                     continue;
                 };
-                let Some(key) = rule.key_of(payload)? else {
+                let Some(key) = rule.key_of(&payload)? else {
                     continue;
                 };
                 if self
@@ -169,7 +170,7 @@ impl Cassie {
                         "23505",
                         format!("duplicate key value violates unique constraint \"{name}\""),
                     )
-                    .with_detail(duplicate_key_detail(&constraint.column, payload))
+                    .with_detail(duplicate_key_detail(&constraint.column, &payload))
                     .into());
                 }
             }

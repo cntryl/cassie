@@ -1,8 +1,8 @@
+use cassie_core::types::packed_document::PackedDocument;
 use cassie_storage::adapter::QueryStorageRequest;
 use std::cmp::Ordering;
 use std::mem::size_of;
 
-use cassie_runtime::accounted::json;
 use cassie_runtime::controls::{QueryExecutionControls, SourceReadKind};
 use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 
@@ -293,15 +293,15 @@ impl SessionRowCursor {
 
 fn staged_document(
     id: &str,
-    payload: &serde_json::Value,
+    payload: &PackedDocument,
     projection: &StagedProjection,
     controls: &QueryExecutionControls,
 ) -> Result<AccountedDocument, CassieError> {
     let retained_bytes = staged_document_retained_bytes(id, payload, projection)?;
     AccountedDocument::try_build(&controls.storage_request(), retained_bytes, || {
         let payload = match projection {
-            StagedProjection::Full => payload.clone(),
-            StagedProjection::Fields(fields) => project_payload_fields(payload, fields),
+            StagedProjection::Full => payload.unpack().into_owned(),
+            StagedProjection::Fields(fields) => project_payload_fields(&payload.unpack(), fields),
         };
         Ok(DocumentRef {
             id: id.to_string(),
@@ -326,7 +326,7 @@ fn push_accounted_document(
 
 fn staged_document_retained_bytes(
     id: &str,
-    payload: &serde_json::Value,
+    payload: &PackedDocument,
     projection: &StagedProjection,
 ) -> Result<usize, CassieError> {
     let projection_names = match projection {
@@ -340,7 +340,7 @@ fn staged_document_retained_bytes(
     [
         size_of::<AccountedDocument>(),
         id.len(),
-        json::retained_bytes(payload)?,
+        payload.unpacked_bytes(),
         projection_names,
     ]
     .into_iter()
@@ -442,7 +442,7 @@ mod tests {
                 .stage_document_write(
                     TABLE,
                     id.to_owned(),
-                    serde_json::json!({"label":value, "other":1}),
+                    &serde_json::json!({"label":value, "other":1}),
                 )
                 .expect("stage");
         }
@@ -512,7 +512,7 @@ mod tests {
             .stage_document_write(
                 TABLE,
                 "0254-a".to_owned(),
-                serde_json::json!({"label": "inserted"}),
+                &serde_json::json!({"label": "inserted"}),
             )
             .expect("stage insert");
         session
@@ -522,7 +522,7 @@ mod tests {
             .stage_document_write(
                 TABLE,
                 "0256".to_owned(),
-                serde_json::json!({"label": "updated"}),
+                &serde_json::json!({"label": "updated"}),
             )
             .expect("stage update");
         let mut cursor = typed_cursor(&midge, Some(&session), &controls);
@@ -691,7 +691,8 @@ mod tests {
         for _ in 0..32 {
             nested = serde_json::json!({"a": nested});
         }
-        let payload = serde_json::json!({"payload": nested});
+        let payload = super::PackedDocument::pack(&serde_json::json!({"payload": nested}))
+            .expect("packed payload");
         let limits = CassieRuntimeLimits {
             query_memory_budget_bytes: 16 * 1_024,
             ..CassieRuntimeLimits::default()
@@ -712,9 +713,9 @@ mod tests {
                 AccountedDocument::try_build(&controls.storage_request(), retained_bytes, || {
                     clone_calls.set(clone_calls.get() + 1);
                     let payload = match projection {
-                        StagedProjection::Full => payload.clone(),
+                        StagedProjection::Full => payload.unpack().into_owned(),
                         StagedProjection::Fields(fields) => {
-                            super::project_payload_fields(&payload, fields)
+                            super::project_payload_fields(&payload.unpack(), fields)
                         }
                     };
                     Ok(DocumentRef {

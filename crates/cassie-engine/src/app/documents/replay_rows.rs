@@ -178,7 +178,7 @@ impl Cassie {
             PublicationControlScope::check_current()?;
             match write {
                 DocumentWriteOp::Put { id, payload } => {
-                    session.stage_document_write(name, id.clone(), payload.clone())?;
+                    session.stage_document_write(name, id.clone(), payload)?;
                 }
                 DocumentWriteOp::Delete { id } => {
                     session.stage_document_delete(name, id.clone())?;
@@ -210,7 +210,12 @@ impl Cassie {
                 continue;
             };
             let mut references = ForeignKeyReferences::default();
-            references.collect(name, &table.constraints, &payload, Some(&table.schema))?;
+            references.collect(
+                name,
+                &table.constraints,
+                &payload.unpack(),
+                Some(&table.schema),
+            )?;
             if let Err(error) =
                 self.validate_foreign_key_references(Some(session), name, &references)
             {

@@ -950,7 +950,7 @@ mod tests {
             .stage_document_write(
                 "ordinary_rows",
                 "id".to_string(),
-                serde_json::json!({"value": 1}),
+                &serde_json::json!({"value": 1}),
             )
             .expect_err("fork must retain mode");
 
@@ -984,7 +984,7 @@ mod tests {
             .stage_document_write(
                 "ordinary_rows",
                 "id".to_string(),
-                serde_json::json!({"value": 1}),
+                &serde_json::json!({"value": 1}),
             )
             .expect("restored mode permits staging");
 

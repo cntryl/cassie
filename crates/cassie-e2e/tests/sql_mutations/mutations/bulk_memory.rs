@@ -299,3 +299,231 @@ fn should_return_what_each_large_value_becomes() {
     // Assert
     assert_eq!(returned, statements.map(|_| Ok(2000)));
 }
+
+/// Refs #2766.
+#[test]
+fn should_stage_wide_rows_within_a_few_times_their_size() {
+    // Arrange
+    const ROWS: usize = 2_000;
+    let columns = (0..16).map(|column| format!("c{column}"));
+    let columns = columns.collect::<Vec<_>>();
+    let declared = columns.join(" TEXT, ");
+    let csv = (0..ROWS).fold(String::new(), |csv, row| {
+        csv + &vec![format!("{row}"); columns.len()].join(",") + "\n"
+    });
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 6 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("bulk-wide-rows", &[], config);
+    let create = format!("CREATE TABLE wide ({declared} TEXT)");
+    fixture.execute(&create).expect("create table");
+    let copy = |csv: &str| {
+        let statement = cassie::sql::ast::CopyStatement {
+            table: "wide".to_owned(),
+            columns: Vec::new(),
+            format: cassie::sql::ast::CopyFormat::Csv,
+            header: false,
+        };
+        fixture
+            .cassie
+            .copy_from_csv_stdin(&fixture.session, &statement, csv.as_bytes())
+    };
+
+    // Act
+    let refused = copy(&format!("{csv}too,few\n"));
+    let after_refusal = fixture.rows("SELECT count(*) FROM wide");
+    let copied = copy(&csv);
+    let statements = [
+        "UPDATE wide SET c1 = c1 || '!'",
+        "CREATE TABLE made AS SELECT * FROM wide",
+        "INSERT INTO made SELECT * FROM wide",
+    ]
+    .map(|statement| fixture.execute(statement).map(|_| ()));
+
+    // Assert
+    assert!(refused.is_err());
+    assert_eq!(after_refusal, [[cassie::types::Value::Int64(0)]]);
+    assert_eq!(copied.expect("copy"), ROWS);
+    for statement in statements {
+        statement.expect("bulk statement within the budget");
+    }
+    assert_eq!(
+        fixture.rows("SELECT count(*), min(c1), max(c15) FROM made"),
+        [[
+            cassie::types::Value::Int64(4_000),
+            cassie::types::Value::String("0!".to_owned()),
+            cassie::types::Value::String("999".to_owned())
+        ]]
+    );
+}
+
+/// Refs #2766.
+#[test]
+fn should_reserve_staged_owner_decode_before_duplicate_key_copy() {
+    // Arrange
+    let fixture = sql_fixture_with_config(
+        "copy_staged_unique_owner_decode_memory",
+        &[
+            "CREATE TABLE copy_owner (id INT PRIMARY KEY, payload JSONB)",
+            "INSERT INTO copy_owner VALUES (1, '{\"before\":true}'::jsonb)",
+        ],
+        cassie::config::CassieRuntimeConfig::default(),
+    );
+    let fields = (0..20_000)
+        .map(|field| format!("\"field-{field}\":\"value\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let large_payload = format!("{{{fields}}}");
+    let update = format!("UPDATE copy_owner SET payload = '{large_payload}'::jsonb WHERE id = 1");
+    let statement = cassie::sql::ast::CopyStatement {
+        table: "copy_owner".to_owned(),
+        columns: vec!["id".to_owned()],
+        format: cassie::sql::ast::CopyFormat::Csv,
+        header: false,
+    };
+    let copy_within = |budget: usize| {
+        fixture.execute("BEGIN").expect("begin transaction");
+        fixture
+            .execute(&update)
+            .expect("stage an unrelated update to the stored unique-key row");
+        let limits = cassie::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: budget,
+            ..cassie::config::CassieRuntimeLimits::default()
+        };
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+            &limits,
+            std::time::Instant::now(),
+        );
+        let scope = cassie::midge::adapter::PublicationControlScope::enter(Some(&controls));
+        let copied = fixture
+            .cassie
+            .copy_from_csv_stdin(&fixture.session, &statement, b"1\n");
+        drop(scope);
+        fixture
+            .execute("ROLLBACK")
+            .expect("rollback failed COPY transaction");
+        copied
+            .expect_err("the staged row still owns the key")
+            .to_string()
+    };
+
+    // Act
+    let refused = copy_within(2 * 1024 * 1024);
+    let compared = copy_within(8 * 1024 * 1024);
+    let rows = fixture.rows("SELECT id, payload->>'before' FROM copy_owner");
+
+    // Assert
+    assert!(
+        refused.contains("query memory budget exceeded"),
+        "{refused}"
+    );
+    assert!(compared.contains("copy_owner_pkey"), "{compared}");
+    assert_eq!(
+        rows,
+        vec![vec![
+            cassie::types::Value::Int64(1),
+            cassie::types::Value::String("true".to_owned())
+        ]]
+    );
+}
+
+/// Refs #2766.
+#[test]
+fn should_reserve_expanded_staged_unique_key_derivation_before_copy() {
+    // Arrange
+    let body = "x".repeat(786_432);
+    let fixture = sql_fixture_with_config(
+        "copy_expanded_unique_owner_memory",
+        &[
+            "CREATE TABLE copy_expr_owner (id INT PRIMARY KEY, body TEXT, marker TEXT)",
+            "INSERT INTO copy_expr_owner VALUES (1, repeat('x', 786432), 'before')",
+            "CREATE UNIQUE INDEX copy_expr_owner_expanded ON copy_expr_owner \
+             ((concat(body, body, body)))",
+        ],
+        cassie::config::CassieRuntimeConfig::default(),
+    );
+    let statement = cassie::sql::ast::CopyStatement {
+        table: "copy_expr_owner".to_owned(),
+        columns: vec!["id".to_owned(), "body".to_owned()],
+        format: cassie::sql::ast::CopyFormat::Csv,
+        header: false,
+    };
+    let csv = format!("2,{body}\n");
+    let copy_within = |budget: usize, staged: bool| {
+        fixture.execute("BEGIN").expect("begin transaction");
+        if staged {
+            fixture
+                .execute("UPDATE copy_expr_owner SET marker = 'after' WHERE id = 1")
+                .expect("stage an unrelated update to the owner of the key");
+        }
+        let limits = cassie::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: budget,
+            ..cassie::config::CassieRuntimeLimits::default()
+        };
+        let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+            &limits,
+            std::time::Instant::now(),
+        );
+        let scope = cassie::midge::adapter::PublicationControlScope::enter(Some(&controls));
+        let copied =
+            fixture
+                .cassie
+                .copy_from_csv_stdin(&fixture.session, &statement, csv.as_bytes());
+        drop(scope);
+        fixture
+            .execute("ROLLBACK")
+            .expect("rollback failed COPY transaction");
+        copied.expect_err("another row owns the key").to_string()
+    };
+
+    // Act
+    let stored_owner = copy_within(54 * 1024 * 1024, false);
+    let refused = copy_within(54 * 1024 * 1024, true);
+    let compared = copy_within(64 * 1024 * 1024, true);
+    let rows = fixture.rows("SELECT id, marker FROM copy_expr_owner");
+
+    // Assert
+    assert!(
+        stored_owner.contains("copy_expr_owner_expanded"),
+        "{stored_owner}"
+    );
+    assert!(
+        refused.contains("query memory budget exceeded"),
+        "{refused}"
+    );
+    assert!(compared.contains("copy_expr_owner_expanded"), "{compared}");
+    assert_eq!(
+        rows,
+        vec![vec![
+            cassie::types::Value::Int64(1),
+            cassie::types::Value::String("before".to_owned())
+        ]]
+    );
+}
+
+/// Refs #2766.
+#[test]
+fn should_index_an_expression_of_a_row_with_a_large_unrelated_column() {
+    // Arrange
+    let fixture = sql_fixture_with_config(
+        "unique_expression_beside_large_column",
+        &[
+            "CREATE TABLE wide_owner (id INT PRIMARY KEY, email TEXT, active BOOLEAN, doc JSONB)",
+            "CREATE UNIQUE INDEX wide_owner_email ON wide_owner (lower(email)) WHERE active",
+        ],
+        cassie::config::CassieRuntimeConfig::default(),
+    );
+    let document = format!("[{}]", vec![r#"{"k":"v"}"#; 50_000].join(","));
+
+    // Act
+    let first = fixture.execute(&format!(
+        "INSERT INTO wide_owner VALUES (1, 'A@example.com', true, '{document}')"
+    ));
+    let second = fixture.execute(&format!(
+        "INSERT INTO wide_owner VALUES (2, 'a@example.com', true, '{document}')"
+    ));
+
+    // Assert
+    first.expect("a large column that the index does not read fits the default budget");
+    let error = second.expect_err("the email is taken");
+    assert_eq!(error.sql_state(), "23505", "{error}");
+}

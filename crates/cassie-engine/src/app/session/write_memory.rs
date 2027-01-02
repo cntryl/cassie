@@ -212,12 +212,27 @@ impl CassieSession {
             .insert(id, change, controls.as_ref())
     }
 
+    pub(crate) fn stage_document_write_owned(
+        &self,
+        collection: &str,
+        id: String,
+        payload: serde_json::Value,
+    ) -> Result<(), CassieError> {
+        self.ensure_transaction_writable()?;
+        self.preflight_transaction_collections(&[collection.to_owned()])?;
+        let mut transaction = self.transaction.lock();
+        self.ensure_operation_current_locked(&transaction)?;
+        let controls = controls();
+        self.rows_to_stage(&mut transaction, collection, controls.as_ref())?
+            .insert_owned(id, payload, controls.as_ref())
+    }
+
     /// Stages a new row that an `INSERT ... ON CONFLICT` proposes.
     pub(crate) fn stage_proposed_row(
         &self,
         collection: &str,
         id: String,
-        payload: serde_json::Value,
+        payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
         self.ensure_transaction_writable()?;
         self.preflight_transaction_collections(&[collection.to_owned()])?;

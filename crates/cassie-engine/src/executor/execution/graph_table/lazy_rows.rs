@@ -130,16 +130,13 @@ fn pending_of(
             if let crate::app::TransactionRowChange::Upsert(payload) = change {
                 let bytes = add(
                     size_of::<AccountedDocument>(),
-                    add(
-                        id.len(),
-                        cassie_runtime::accounted::json::retained_bytes(payload)?,
-                    )?,
+                    add(id.len(), payload.unpacked_bytes())?,
                 )?;
                 let document =
                     AccountedDocument::try_build(&env.controls.storage_request(), bytes, || {
                         Ok(DocumentRef {
                             id: id.clone(),
-                            payload: payload.clone(),
+                            payload: payload.unpack().into_owned(),
                         })
                     })?;
                 let row = hydrate(env, document.document(), &template, &mut pending.memory)?;

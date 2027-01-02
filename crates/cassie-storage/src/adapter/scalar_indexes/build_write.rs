@@ -9,11 +9,13 @@ use super::{CassieError, Midge, RowDecode, SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE};
 use crate::adapter::vector_indexes::retry_bulk_write_stall;
 use crate::adapter::{
     AdapterTransaction, DocumentRef, NativePublicationControlScope, NativeRequestControls,
-    RowTraversal, StorageRequestContext,
+    QueryMemoryReservation, RowTraversal, StorageRequestContext,
 };
+use cassie_core::request::accounted::{json::retained_bytes, retained::add};
 use cassie_core::request::{
     Interruption, RequestCancellation, RequestMemory, DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
 };
+use std::mem::size_of;
 
 impl Midge {
     /// Commits what `stage` adds to a transaction on the data of `collection`.
@@ -74,6 +76,68 @@ impl Midge {
             return Ok(());
         }
         visit(&rows)
+    }
+
+    /// The controls of the current statement, so that a build or a check is
+    /// charged to its memory budget. Work without a statement, such as recovery
+    /// at startup, has no budget.
+    pub(in crate::adapter) fn build_controls() -> StorageRequestContext<'static> {
+        NativePublicationControlScope::current_request_controls().map_or_else(
+            || {
+                StorageRequestContext::new(
+                    None,
+                    Interruption::new(None, &RequestCancellation::new()),
+                    &RequestMemory::new(usize::MAX),
+                )
+            },
+            |request| request.context(),
+        )
+    }
+
+    /// Calls `visit` with the rows of `collection` in the order of their ids.
+    /// Only one decoded row is held, and the current statement pays for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `visit`, or of the read.
+    #[doc(hidden)]
+    pub fn visit_table_rows<E: From<CassieError>>(
+        &self,
+        collection: &str,
+        mut visit: impl FnMut(DocumentRef) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.scan_rows_until_with_traversal(
+            collection,
+            RowDecode::Full,
+            RowTraversal::CompleteSource,
+            &Self::build_controls(),
+            |row| visit(row).map(|()| true),
+        )
+        .map(|_| ())
+    }
+
+    /// Every row of `collection` in the order of their ids, with the memory
+    /// that the current statement pays for them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the rows cannot be read or do not fit the budget.
+    pub(in crate::adapter) fn charged_table_rows(
+        &self,
+        collection: &str,
+    ) -> Result<(Vec<DocumentRef>, QueryMemoryReservation), CassieError> {
+        let mut memory = Self::build_controls().reserve_query_memory(0)?;
+        let mut rows = Vec::new();
+        self.visit_table_rows(collection, |row| {
+            let payload = retained_bytes(&row.payload)?;
+            memory.try_grow(add(
+                payload,
+                add(row.id.capacity(), 2 * size_of::<DocumentRef>())?,
+            )?)?;
+            rows.push(row);
+            Ok::<_, CassieError>(())
+        })?;
+        Ok((rows, memory))
     }
 
     pub(in crate::adapter) fn flush_index_build(

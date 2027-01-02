@@ -79,10 +79,12 @@ fn prepare_verification(
 ) -> Result<Verification, QueryError> {
     let target = resolve_verification_target(cassie, statement)?;
     let (metadata, hashes, indexes) = mode_components(statement.mode);
-    let report = cassie
-        .midge
-        .verify_projection_integrity(&target.output_collection, hashes, indexes, metadata)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+    let report = cassie.midge.verify_projection_integrity(
+        &target.output_collection,
+        hashes,
+        indexes,
+        metadata,
+    )?;
     let completed_ms = Some(now_ms());
     let persisted = catalog::ProjectionIntegrityReportMeta {
         state: report.state.clone(),

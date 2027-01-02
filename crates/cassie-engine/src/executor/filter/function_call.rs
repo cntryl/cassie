@@ -45,7 +45,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         return evaluate_call(function, row, context);
     };
     let held = results.bytes();
-    let owned = context.deletion_memory.map_or(0, EvaluationMemory::bytes);
+    let charged_before = context.deletion_memory.map_or(0, EvaluationMemory::bytes);
     let value = evaluate_call(function, row, context)?;
     results.shrink_to(held);
     // The owner of controlled JSON work already holds a JSON result.
@@ -53,7 +53,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         (Value::Json(_), Some(_)) => 0,
         (_, None) => cassie_runtime::memory::retained::value_clone_bytes(&value)?,
         (_, Some(owner)) => cassie_runtime::memory::retained::value_clone_bytes(&value)?
-            .saturating_sub(owner.bytes().saturating_sub(owned)),
+            .saturating_sub(owner.bytes().saturating_sub(charged_before)),
     };
     if bytes > 0 {
         results.grow(bytes)?;

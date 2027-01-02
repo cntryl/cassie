@@ -151,12 +151,9 @@ fn execute_operator_vector_top_k(
         return Ok(None);
     };
     let column_key = crate::sql::ColumnIdentifierPath::reference_field_key(column);
-    let Some(column_type) = schema
-        .fields
-        .iter()
-        .find(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name) == column_key)
-        .map(|field| field.data_type.clone())
-    else {
+    let Some(id_field) = schema.fields.iter().find(|field| {
+        crate::sql::ColumnIdentifierPath::stored_field_key(&field.name) == column_key
+    }) else {
         return Ok(None);
     };
     let vector_key = crate::sql::ColumnIdentifierPath::reference_field_key(&spec.vector_field);
@@ -217,8 +214,9 @@ fn execute_operator_vector_top_k(
         let Some(document) = cassie.get_document_for_session(session, &spec.collection, id)? else {
             return Ok(None);
         };
-        entries[0].1 = document.payload.get(column).map_or(Value::Null, |json| {
-            crate::executor::scan::json_to_typed_value(json, &column_type)
+        let value = document.payload.get(&id_field.name);
+        entries[0].1 = value.map_or(Value::Null, |json| {
+            crate::executor::scan::json_to_typed_value(json, &id_field.data_type)
         });
         out.push(BatchRow::with_aliases(entries, aliases));
     }

@@ -844,3 +844,117 @@ fn should_backfill_unique_rows_without_conflicting_with_their_own_identity() {
     assert_recovered_backfill(&cassie);
     drop(cassie);
 }
+
+/// A table whose embedding comes from the generated column `full_text`.
+fn create_generated_source(cassie: &Cassie, table: &str) {
+    for statement in [
+        format!(
+            "CREATE TABLE {table} (id TEXT PRIMARY KEY, title TEXT, note TEXT, \
+             full_text TEXT GENERATED ALWAYS AS (title || '!') STORED, embedding VECTOR(3))"
+        ),
+        format!(
+            "CREATE INDEX {table}_idx ON {table} USING vector (embedding) \
+             WITH (source_field = full_text)"
+        ),
+        format!(
+            "INSERT INTO {table} (id, title) VALUES ('a', 'alpha'), ('b', 'alpha'), \
+             ('c', 'alpha'), ('d', 'alpha'), ('ref', 'beta')"
+        ),
+    ] {
+        run(cassie, &statement, vec![]);
+    }
+}
+
+/// Refs #2923
+#[test]
+fn should_regenerate_embedding_when_a_generated_source_column_changes() {
+    // Arrange
+    let cassie = start_in_memory_vector_cassie();
+    create_generated_source(&cassie, "sourced");
+    let before = embedding_of(&cassie, "sourced", "a");
+    let expected = embedding_of(&cassie, "sourced", "ref");
+    let statements = [
+        "UPDATE sourced SET title = 'beta' WHERE id = 'a'",
+        "UPDATE sourced SET title = s.title FROM (VALUES ('b', 'beta')) AS s (id, title) \
+         WHERE sourced.id = s.id",
+        "INSERT INTO sourced (id, title) VALUES ('c', 'beta') \
+         ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title",
+        "MERGE INTO sourced AS t USING (VALUES ('d', 'beta')) AS s (id, title) \
+         ON t.id = s.id WHEN MATCHED THEN UPDATE SET title = s.title",
+    ];
+
+    // Act
+    for statement in statements {
+        run(&cassie, statement, vec![]);
+    }
+
+    // Assert
+    assert!(!same(&before, &expected));
+    for id in ["a", "b", "c", "d"] {
+        let after = embedding_of(&cassie, "sourced", id);
+        assert!(same(&after, &expected), "{id}");
+    }
+}
+
+/// Refs #2923
+#[test]
+fn should_regenerate_embedding_when_a_foreign_key_action_changes_a_generated_source() {
+    // Arrange
+    let cassie = start_in_memory_vector_cassie();
+    for statement in [
+        "CREATE TABLE labels (name TEXT PRIMARY KEY)",
+        "INSERT INTO labels VALUES ('alpha')",
+        "CREATE TABLE labelled (id TEXT, \
+         label TEXT REFERENCES labels (name) ON UPDATE CASCADE, \
+         full_text TEXT GENERATED ALWAYS AS (label || '!') STORED, embedding VECTOR(3))",
+        "CREATE INDEX labelled_idx ON labelled USING vector (embedding) \
+         WITH (source_field = full_text)",
+        "INSERT INTO labelled (id, label) VALUES ('a', 'alpha')",
+    ] {
+        run(&cassie, statement, vec![]);
+    }
+    let before = embedding_of(&cassie, "labelled", "a");
+
+    // Act
+    run(&cassie, "UPDATE labels SET name = 'beta'", vec![]);
+    run(
+        &cassie,
+        "INSERT INTO labelled (id, label) VALUES ('ref', 'beta')",
+        vec![],
+    );
+
+    // Assert
+    let after = embedding_of(&cassie, "labelled", "a");
+    assert!(!same(&after, &before));
+    assert!(same(&after, &embedding_of(&cassie, "labelled", "ref")));
+}
+
+/// Refs #2923
+#[test]
+fn should_keep_embedding_when_a_generated_source_keeps_its_text() {
+    // Arrange
+    let cassie = start_in_memory_vector_cassie();
+    create_generated_source(&cassie, "kept");
+    let own = vector([0.0, 1.0, 0.0]);
+    run(
+        &cassie,
+        "UPDATE kept SET embedding = $1 WHERE id = 'a'",
+        vec![own.clone()],
+    );
+
+    // Act
+    run(
+        &cassie,
+        "UPDATE kept SET note = 'new', title = 'alpha' WHERE id = 'a'",
+        vec![],
+    );
+    run(
+        &cassie,
+        "UPDATE kept SET title = 'beta', embedding = $1 WHERE id = 'b'",
+        vec![own.clone()],
+    );
+
+    // Assert
+    assert!(same(&embedding_of(&cassie, "kept", "a"), &own));
+    assert!(same(&embedding_of(&cassie, "kept", "b"), &own));
+}

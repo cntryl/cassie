@@ -332,6 +332,7 @@ pub(super) fn execute_insert_conflict_update(
     )?;
     let mut merged_payload = serde_json::Value::Object(merged_payload);
     context.cassie.discard_stale_vector_embeddings(
+        context.session,
         &context.statement.table,
         &mut merged_payload,
         assignments.iter().map(|(field, _)| field.as_str()).chain(
@@ -339,7 +340,7 @@ pub(super) fn execute_insert_conflict_update(
                 .iter()
                 .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
         ),
-    );
+    )?;
     let prepared = context
         .cassie
         .prepare_document_write_for_session(

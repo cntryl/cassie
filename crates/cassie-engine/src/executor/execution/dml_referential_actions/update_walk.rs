@@ -107,10 +107,11 @@ impl ChildChange {
         }
         let mut payload = serde_json::Value::Object(payload);
         scope.cassie.discard_stale_vector_embeddings(
+            scope.session,
             table,
             &mut payload,
             self.columns.iter().map(|column| column.field.as_str()),
-        );
+        )?;
         let payload = scope
             .cassie
             .prepare_document_write_for_session(

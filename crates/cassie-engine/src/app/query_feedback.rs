@@ -393,6 +393,9 @@ impl Cassie {
                 operator_feedback,
                 adaptive_plan,
             );
+        if physical.read.covered_index {
+            physical.read.covered_index = !self.covered_read_needs_rows(&physical.logical);
+        }
         if let Some(index) = ordered_join {
             apply_ordered_join(&mut physical, index);
         }

@@ -74,3 +74,54 @@ fn should_count_each_damaged_hash_once() {
     // Assert
     assert_eq!(counts, [0, 1, 1, 2]);
 }
+
+/// The check reads rows and hashes side by side, over more than one range.
+/// Refs #2808.
+#[test]
+fn should_match_hashes_to_rows_when_some_have_no_partner() {
+    // Arrange
+    let midge = projection();
+    let rows = (0..300)
+        .map(|id| (format!("row-{id:03}"), serde_json::json!({"at": null})))
+        .collect();
+    midge
+        .write_fresh_projection_output_rows(COLLECTION, rows)
+        .expect("write projection rows");
+    let collection = midge.canonical_collection_name(COLLECTION);
+    midge
+        .rebuild_projection_hashes(&collection)
+        .expect("hash all rows");
+    let check = || {
+        let report = midge
+            .verify_projection_integrity(&collection, true, false, false)
+            .expect("verify projection");
+        [
+            report.mismatch_count,
+            report.missing_count,
+            report.stale_count,
+        ]
+    };
+    let intact = check();
+    let mut orphan = midge
+        .list_row_hashes(COLLECTION)
+        .expect("read row hashes")
+        .remove(0);
+
+    // Act
+    let mut tx = midge
+        .begin_data_rw_tx_for(&collection)
+        .expect("begin write");
+    for id in ["a", "row-100x", "z"] {
+        id.clone_into(&mut orphan.row_id);
+        write_row_hash_record_to_tx(&mut tx, &orphan).expect("stage orphan");
+    }
+    tx.delete(Midge::row_hash_key(&collection, "row-200"))
+        .expect("stage delete");
+    tx.commit(midge.write_options_buffered())
+        .expect("commit damage");
+    let damaged = check();
+
+    // Assert
+    assert_eq!(intact, [0, 0, 0]);
+    assert_eq!(damaged, [0, 1, 0]);
+}

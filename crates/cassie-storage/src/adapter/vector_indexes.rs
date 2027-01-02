@@ -720,7 +720,7 @@ impl Midge {
         &self,
         index: &VectorIndexRecord,
     ) -> Result<usize, CassieError> {
-        let records = self.normalized_vector_records_for_index(index)?;
+        let records = self.vector_records_by_row(index)?;
         self.write_normalized_vectors_for_index(index, &records)?;
         Ok(records.len())
     }

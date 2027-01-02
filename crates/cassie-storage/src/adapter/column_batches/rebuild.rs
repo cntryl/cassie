@@ -3,8 +3,9 @@ use super::{
     Midge, Query, CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
     CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
-use crate::adapter::{NativePublicationControlScope, NativeStatementReadScope};
-use crate::adapter::{OrderedRowScanRequest, RowDecode, StorageRequestContext};
+use crate::adapter::{
+    NativeStatementReadScope, OrderedRowScanRequest, RowDecode, StorageRequestContext,
+};
 use crate::column_batch_format_v1::encode_manifest;
 use cassie_core::types::Value;
 use cntryl_lexkey::LexKey;
@@ -13,12 +14,6 @@ use cntryl_lexkey::LexKey;
 // each operation in addition to its key and value. Leave room for other jobs.
 const PREPARED_CHUNK_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
 const VALIDATION_OP_BYTES: usize = 512;
-
-#[derive(Clone, Copy)]
-enum RebuildTarget {
-    Visible,
-    Unpublished,
-}
 
 type ChunkRecord<'a> = (Vec<u8>, &'a [u8]);
 
@@ -164,11 +159,20 @@ impl SegmentWriter<'_, '_> {
             workspace.try_grow(bytes - source_bytes.saturating_mul(4).saturating_add(4096))?;
         }
         let (relation_id, index_id) = Midge::column_batch_storage_ids(self.index)?;
-        let mut tx = self.midge.begin_data_rw_tx_for(&self.index.collection)?;
-        storage_v1::write_segment(&mut tx, relation_id, index_id, &encoded)?;
-        self.controls.check_interruption()?;
-        tx.commit(self.midge.write_options_buffered())
-            .map_err(CassieError::from)?;
+        // The manifest is written last, so a segment can take several commits.
+        let records = storage_v1::segment_records(relation_id, index_id, &encoded);
+        for batch in prepared_record_batches(records, PREPARED_CHUNK_TX_BYTE_BUDGET) {
+            self.controls.check_interruption()?;
+            self.midge
+                .commit_index_build_batch(&self.index.collection, |tx| {
+                    for (key, bytes) in &batch {
+                        tx.put(key.clone(), bytes.to_vec(), None)
+                            .map_err(CassieError::from)?;
+                    }
+                    Ok(())
+                })?;
+        }
+        self.midge.record_column_segment_build(&encoded);
         let segment = encoded.metadata.clone();
         let old_capacity = self.segments.capacity();
         let retained = column_batch_segment_retained_bytes(&segment, false)?;
@@ -239,7 +243,7 @@ impl Midge {
         Ok(())
     }
 
-    /// Rebuilds one restored column index without retaining the source
+    /// Builds a new or restored column index without retaining the source
     /// relation. Each controlled segment is encoded, persisted, and released
     /// before the next source row is read.
     pub(in crate::adapter) fn rebuild_staged_column_batch_index(
@@ -368,7 +372,7 @@ impl Midge {
         &self,
         index: &IndexMeta,
     ) -> Result<ColumnBatchMetadata, CassieError> {
-        self.rebuild_column_batches_for_index_with_policy(index, false, RebuildTarget::Visible)
+        self.rebuild_column_batches_for_index_with_policy(index, false)
     }
 
     #[doc(hidden)]
@@ -380,7 +384,7 @@ impl Midge {
         let index = self
             .get_index(collection, index_name)?
             .ok_or_else(|| CassieError::Execution(format!("index not found: {index_name}")))?;
-        self.rebuild_column_batches_for_index_with_policy(&index, true, RebuildTarget::Visible)
+        self.rebuild_column_batches_for_index_with_policy(&index, true)
     }
 
     pub(in crate::adapter) fn rebuild_prepared_column_batches_for_index(
@@ -395,7 +399,10 @@ impl Midge {
             return self.rebuild_column_batches_for_index(index).map(|_| ());
         }
 
-        self.rebuild_column_batches_for_index_with_policy(index, false, RebuildTarget::Unpublished)
+        // An earlier attempt can have stored only part of this index. The build
+        // clears that first and writes the manifest last, and the catalog index
+        // remains absent throughout.
+        self.rebuild_staged_column_batch_index(index, &Self::build_controls())
             .map(|_| ())
     }
 
@@ -403,7 +410,6 @@ impl Midge {
         &self,
         index: &IndexMeta,
         force_plain: bool,
-        target: RebuildTarget,
     ) -> Result<ColumnBatchMetadata, CassieError> {
         if index.kind != IndexKind::Column {
             return Err(CassieError::Unsupported(
@@ -413,8 +419,10 @@ impl Midge {
 
         let mut index = index.clone();
         index.collection = self.canonical_collection_name(&index.collection);
-        let mut documents = self.scan_documents(&index.collection)?;
-        documents.sort_by(|left, right| left.id.cmp(&right.id));
+        // A visible index is replaced in one transaction. The values of a
+        // segment, the segments and that transaction each hold the rows again.
+        let (documents, mut memory) = self.charged_table_rows(&index.collection)?;
+        memory.try_grow(memory.bytes().saturating_mul(3))?;
         let row_schema = self.row_schema(&index.collection)?;
         let built_generation = self.collection_generation(&index.collection)?;
         let (metadata, encoded_segments) = Self::encode_rebuilt_column_batches(
@@ -424,7 +432,7 @@ impl Midge {
             built_generation,
             force_plain,
         )?;
-        self.write_rebuilt_column_batches(&index, &metadata, &encoded_segments, target)?;
+        self.write_rebuilt_column_batches(&index, &metadata, &encoded_segments)?;
         self.record_column_batch_build(&encoded_segments, true, 0, metadata.source_row_count);
         Ok(metadata)
     }
@@ -534,33 +542,18 @@ impl Midge {
         index: &IndexMeta,
         metadata: &ColumnBatchMetadata,
         encoded_segments: &[storage_v1::EncodedSegment],
-        target: RebuildTarget,
     ) -> Result<(), CassieError> {
         let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
 
         let manifest = encode_manifest(metadata)?;
-        let mut data_tx = match target {
-            RebuildTarget::Visible => {
-                let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-                Self::delete_keys_with_prefix(
-                    &mut tx,
-                    Self::column_batch_index_prefix(relation_id, index_id),
-                )?;
-                for segment in encoded_segments {
-                    storage_v1::write_segment(&mut tx, relation_id, index_id, segment)?;
-                }
-                tx
-            }
-            RebuildTarget::Unpublished => {
-                self.stage_unpublished_column_chunks(
-                    &index.collection,
-                    relation_id,
-                    index_id,
-                    encoded_segments,
-                )?;
-                self.begin_data_rw_tx_for(&index.collection)?
-            }
-        };
+        let mut data_tx = self.begin_data_rw_tx_for(&index.collection)?;
+        Self::delete_keys_with_prefix(
+            &mut data_tx,
+            Self::column_batch_index_prefix(relation_id, index_id),
+        )?;
+        for segment in encoded_segments {
+            storage_v1::write_segment(&mut data_tx, relation_id, index_id, segment)?;
+        }
         data_tx
             .put(
                 Self::column_batch_metadata_key(relation_id, index_id),
@@ -571,42 +564,6 @@ impl Midge {
         data_tx
             .commit(self.write_options_buffered())
             .map_err(CassieError::from)
-    }
-
-    fn stage_unpublished_column_chunks(
-        &self,
-        collection: &str,
-        relation_id: u64,
-        index_id: u64,
-        segments: &[storage_v1::EncodedSegment],
-    ) -> Result<(), CassieError> {
-        // A prepared publication can have committed only part of this identity.
-        // Clear those artifacts before retrying, then let the caller write the
-        // manifest last. The catalog index remains absent throughout.
-        let controls = NativePublicationControlScope::current_request_controls();
-        if let Some(controls) = controls.as_ref() {
-            controls.check_interruption()?;
-        }
-        self.clear_unpublished_column_chunks(
-            collection,
-            Self::column_batch_index_prefix(relation_id, index_id),
-        )?;
-        let records = segments
-            .iter()
-            .flat_map(|segment| storage_v1::segment_records(relation_id, index_id, segment));
-        for batch in prepared_record_batches(records, PREPARED_CHUNK_TX_BYTE_BUDGET) {
-            if let Some(controls) = controls.as_ref() {
-                controls.check_interruption()?;
-            }
-            let mut tx = self.begin_data_rw_tx_for(collection)?;
-            for (key, bytes) in batch {
-                tx.put(key, bytes.to_vec(), None)
-                    .map_err(CassieError::from)?;
-            }
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
-        }
-        Ok(())
     }
 
     fn clear_unpublished_column_chunks(

@@ -216,3 +216,77 @@ fn should_count_the_own_rows_of_a_transaction_in_the_scores_of_quoted_names() {
     assert!(has_score(&plain[4..]), "{plain:?}");
     assert_eq!(quoted, plain);
 }
+
+/// The declared id and the score of each row that a ranked search of `_id` and
+/// a score returns.
+fn ranked(
+    fixture: &(Cassie, CassieSession),
+    names: &[(&str, &str)],
+    statement: &str,
+) -> Vec<Vec<Value>> {
+    let (cassie, session) = fixture;
+    let declared = run(cassie, session, &named(names, "SELECT _id, id FROM {docs}"));
+    run(cassie, session, &named(names, statement))
+        .into_iter()
+        .map(|row| {
+            let id = declared.iter().find(|known| known[0] == row[0]);
+            vec![id.expect("a stored row")[1].clone(), row[1].clone()]
+        })
+        .collect()
+}
+
+/// Refs #2910
+#[test]
+fn should_rank_a_quoted_column_like_a_plain_one_without_its_index() {
+    // Arrange
+    let fixture = fixture();
+    let (cassie, session) = &fixture;
+    for statement in ["DROP INDEX docs_one", "DROP INDEX quoted_one"] {
+        run(cassie, session, statement);
+    }
+    let statements = [
+        "SELECT _id, search_score({one}, 'amber') AS s FROM {docs} \
+         WHERE search({one}, 'amber') ORDER BY s DESC LIMIT 5",
+        "SELECT _id, search_score({three}, 'amber') AS s FROM {docs} \
+         WHERE search({three}, 'amber') ORDER BY s DESC LIMIT 5",
+        "SELECT _id, search_score({one}, 'amber') AS s FROM {docs} ORDER BY s DESC LIMIT 2",
+    ];
+
+    // Act
+    let rank = |names: &[(&str, &str)]| {
+        statements
+            .iter()
+            .map(|statement| ranked(&fixture, names, statement))
+            .collect::<Vec<_>>()
+    };
+    let plain = rank(&PLAIN);
+    let quoted = rank(&QUOTED);
+
+    // Assert
+    assert_eq!(plain.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 2]);
+    assert_same_scores(&statements, &quoted, &plain);
+}
+
+/// Refs #2910
+#[test]
+fn should_rank_the_own_rows_of_a_transaction_by_a_quoted_column() {
+    // Arrange
+    let fixture = fixture();
+    let (cassie, session) = &fixture;
+    let statement = "SELECT _id, search_score({one}, 'amber') AS s FROM {docs} \
+                     WHERE search({one}, 'amber') ORDER BY s DESC LIMIT 5";
+    run(cassie, session, "BEGIN");
+    for names in [&PLAIN, &QUOTED] {
+        let insert = "INSERT INTO {docs} VALUES (5, 1, 'amber amber amber', 'blue', 'red')";
+        run(cassie, session, &named(names, insert));
+    }
+
+    // Act
+    let plain = ranked(&fixture, &PLAIN, statement);
+    let quoted = ranked(&fixture, &QUOTED, statement);
+    run(cassie, session, "ROLLBACK");
+
+    // Assert
+    assert_eq!(plain.len(), 3, "{plain:?}");
+    assert_same_scores(&[statement], &[quoted], &[plain]);
+}

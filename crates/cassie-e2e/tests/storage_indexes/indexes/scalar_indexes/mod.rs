@@ -16,6 +16,9 @@ use support::*;
 mod semantics_cases;
 use semantics_cases::*;
 
+#[path = "covered_json.rs"]
+mod covered_json_cases;
+
 #[path = "restart.rs"]
 mod restart_cases;
 

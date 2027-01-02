@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::sql::ast::{TransactionIsolation, TransactionModes};
+use cassie_runtime::backend_wait::{BackendScope, BackendWait, WaitKind};
 use cassie_runtime::controls::QueryCancellationHandle;
 
 fn fixture() -> (Cassie, CassieSession, ParsedStatement) {
@@ -398,4 +399,179 @@ fn should_hold_back_a_new_statement_while_a_capture_waits_for_publication() {
     assert!(installed);
     assert!(entered);
     assert_eq!(cassie.publication_intent.yielding_statements(), 0);
+}
+
+/// A statement of another session that is paused at its call of `pg_sleep`.
+struct PausedStatement {
+    resume: std::sync::mpsc::SyncSender<()>,
+    worker: std::thread::JoinHandle<Result<(), CassieError>>,
+    waits: std::sync::Arc<BackendWait>,
+}
+
+impl PausedStatement {
+    fn resume(&self) {
+        self.resume.send(()).expect("resume the statement");
+    }
+
+    fn finish(self) {
+        let ended = self.worker.join().expect("statement thread");
+        ended.expect("the statement that was paused");
+    }
+}
+
+fn pause_statement(cassie: &Cassie, sql: &'static str) -> PausedStatement {
+    let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+    let cassie = cassie.clone();
+    let waits = std::sync::Arc::<BackendWait>::default();
+    let backend = std::sync::Arc::clone(&waits);
+    let worker = std::thread::spawn(move || {
+        let _backend = BackendScope::enter(backend);
+        let session = cassie.create_session("running", None);
+        let (_pause, entered, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
+        paused_tx.send((entered, resume)).expect("hand over pause");
+        cassie.execute_sql(&session, sql, Vec::new()).map(drop)
+    });
+    let (entered, resume) = paused_rx.recv().expect("armed pause");
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the statement reaches pg_sleep");
+    PausedStatement {
+        resume,
+        worker,
+        waits,
+    }
+}
+
+fn controls_with_timeout(query_timeout_ms: u64) -> QueryExecutionControls {
+    QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_timeout_ms,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    )
+}
+
+/// Refs #2918.
+#[test]
+fn should_open_a_repeatable_snapshot_beside_a_running_read() {
+    for read_only in [true, false] {
+        // Arrange
+        let (cassie, session, parsed) = fixture();
+        session.rollback_transaction();
+        session
+            .begin_transaction_with_modes(
+                Some(TransactionIsolation::RepeatableRead),
+                TransactionModes {
+                    read_only: Some(read_only),
+                    deferrable: Some(false),
+                },
+            )
+            .expect("REPEATABLE READ");
+        let running = pause_statement(&cassie, "SELECT pg_sleep(0)");
+
+        // Act
+        let captured =
+            cassie.prepare_transaction_read_view(&session, &parsed, &controls_with_timeout(2_000));
+        let was_running = !running.worker.is_finished();
+        running.resume();
+
+        // Assert
+        captured.expect("a read holds no snapshot back");
+        assert!(was_running);
+        assert!(session.repeatable_read_capture_generation().is_none());
+        running.finish();
+    }
+}
+
+/// Refs #2918.
+#[test]
+fn should_keep_a_snapshot_behind_a_running_write() {
+    // Arrange
+    let (cassie, session, parsed) = fixture();
+    let owner = cassie.create_session("owner", None);
+    cassie
+        .execute_sql(&owner, "CREATE TABLE beside (id INT)", Vec::new())
+        .expect("create table");
+    let running = pause_statement(
+        &cassie,
+        "INSERT INTO beside SELECT 1 WHERE pg_sleep(0)::text = ''",
+    );
+
+    // Act
+    let early = cassie.prepare_transaction_read_view(&session, &parsed, &controls_with_timeout(50));
+    running.resume();
+    running.finish();
+    let late = cassie.prepare_transaction_read_view(&session, &parsed, &controls(1 << 24));
+
+    // Assert
+    assert!(matches!(early, Err(CassieError::DeadlineExceeded)));
+    late.expect("the write has ended");
+}
+
+/// Refs #2918.
+#[test]
+fn should_keep_a_schema_change_behind_a_running_read() {
+    // Arrange
+    let (cassie, _session, _parsed) = fixture();
+    let owner = cassie.create_session("owner", None);
+    let run = |sql: &str| cassie.execute_sql(&owner, sql, Vec::new()).map(drop);
+    run("CREATE TABLE changed (id INT)").expect("create table");
+    let running = pause_statement(&cassie, "SELECT pg_sleep(0)");
+
+    // Act
+    let staged = run("BEGIN").and_then(|()| run("ALTER TABLE changed ADD COLUMN n INT"));
+    let early = cassie.commit_transaction_with_controls(&owner, &controls_with_timeout(50));
+    running.resume();
+    running.finish();
+    let late = run("ALTER TABLE changed ADD COLUMN n INT");
+
+    // Assert
+    staged.expect("staging waits for nobody");
+    assert_eq!(early.expect_err("the read still runs").sql_state(), "57014");
+    late.expect("the read has ended, and the canceled change is undone");
+}
+
+/// The snapshot holds the catalog lock while it is taken. A sequence that a
+/// `SELECT` advances waits for it, like any other change of the catalog.
+/// Refs #2918.
+#[test]
+fn should_keep_a_sequence_advance_of_a_running_read_out_of_a_snapshot() {
+    // Arrange
+    let (cassie, _session, _parsed) = fixture();
+    let owner = cassie.create_session("owner", None);
+    cassie
+        .execute_sql(&owner, "CREATE SEQUENCE drawn", Vec::new())
+        .expect("create sequence");
+    let running = pause_statement(
+        &cassie,
+        "SELECT nextval('drawn') WHERE pg_sleep(0)::text = ''",
+    );
+    let sequence = cassie.midge.canonical_collection_name("drawn");
+    let drawn = || cassie.publication_catalog.get_sequence(&sequence);
+    let before = drawn();
+
+    // Act
+    let snapshot = cassie
+        .catalog_publication
+        .try_write_for(Duration::from_secs(2));
+    let was_free = snapshot.is_some();
+    running.resume();
+    let hang_guard = Instant::now() + Duration::from_secs(5);
+    let waits = || running.waits.current() == Some(WaitKind::CatalogPublication);
+    while was_free && !waits() && Instant::now() < hang_guard {
+        std::thread::yield_now();
+    }
+    let waited = waits();
+    let during = drawn();
+    drop(snapshot);
+    running.finish();
+
+    // Assert
+    assert!(was_free, "a read leaves the catalog lock to a snapshot");
+    assert!(before.is_some());
+    assert!(waited, "the advance waits for the snapshot");
+    assert_eq!(during, before);
+    assert_ne!(drawn(), before);
 }

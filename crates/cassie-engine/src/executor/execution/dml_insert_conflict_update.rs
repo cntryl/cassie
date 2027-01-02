@@ -286,16 +286,7 @@ pub(super) fn execute_insert_conflict_update(
     let _type_memory = context
         .controls
         .reserve_query_memory(crate::executor::batch::row_type_bytes([&existing_row]))?;
-    let proposed = if context.apply_defaults {
-        std::borrow::Cow::Owned(context.cassie.payload_with_column_defaults(
-            &context.statement.table,
-            payload,
-            context.session,
-        )?)
-    } else {
-        std::borrow::Cow::Borrowed(payload)
-    };
-    let excluded = excluded_local_args(&proposed, context.schema, context.controls)?;
+    let excluded = excluded_local_args(payload, context.schema, context.controls)?;
     let excluded_args = &excluded.values;
     let filter_holds = {
         let (_read, _overlay) = crate::executor::execution::entrypoints::enter_statement_read(

@@ -159,7 +159,6 @@ fn execute_insert_payloads(
         schema: &schema,
         controls,
         expression_controls: statement_read_controls,
-        apply_defaults: false,
         conflict_images: statement
             .returning_aliases
             .is_some()
@@ -338,20 +337,16 @@ pub(super) fn insert_evaluated_row(
         schema: &schema,
         controls,
         expression_controls: controls,
-        apply_defaults: true,
         conflict_images: None,
         conflict_source: std::cell::OnceCell::new(),
         claim_row: None,
         run_once: RunOnce::default(),
     };
     let row = rows.into_iter().next().unwrap_or_default();
-    execute_insert_source_row(
-        &context,
-        &target_fields,
-        &row,
-        &std::collections::HashSet::new(),
-    )?
-    .ok_or_else(|| QueryError::General("INSERT stored no row".to_string()))
+    let row = row.into_iter().map(InsertValue::Value).collect::<Vec<_>>();
+    let payload = cells::payload(cassie, session, &statement.table, &target_fields, &row)?;
+    execute_insert_payload(&context, &payload, &std::collections::HashSet::new())?
+        .ok_or_else(|| QueryError::General("INSERT stored no row".to_string()))
 }
 
 fn materialize_insert_array_targets(
@@ -574,26 +569,6 @@ fn insert_source_rows(
     }
 }
 
-fn payload_from_insert_row(
-    target_fields: &[FieldMeta],
-    source_row: &[Value],
-    session: Option<&CassieSession>,
-) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
-    let mut payload = serde_json::Map::with_capacity(target_fields.len());
-    for (field, value) in target_fields.iter().zip(source_row.iter()) {
-        if matches!(field.data_type, DataType::Json | DataType::Jsonb)
-            && matches!(value, Value::Null)
-        {
-            continue;
-        }
-        payload.insert(
-            field.name.clone(),
-            value_to_json_for_field(&field.name, value, &field.data_type, session)?,
-        );
-    }
-    Ok(payload)
-}
-
 struct InsertExecutionContext<'a> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
@@ -605,7 +580,6 @@ struct InsertExecutionContext<'a> {
     /// Where the subqueries of `DO UPDATE` read. The rows that the statement
     /// writes are read with `controls`, as they are now.
     expression_controls: &'a QueryExecutionControls,
-    apply_defaults: bool,
     /// Prior payloads of rows a conflict update changed, for `RETURNING OLD`.
     conflict_images: Option<&'a std::cell::RefCell<HashMap<String, serde_json::Value>>>,
     /// What the conflict intents of this statement's rows share, once one is staged.
@@ -655,20 +629,6 @@ impl InsertExecutionContext<'_> {
         )?;
         Ok(self.conflict_source.get_or_init(|| source))
     }
-}
-
-fn execute_insert_source_row(
-    context: &InsertExecutionContext<'_>,
-    target_fields: &[FieldMeta],
-    source_row: &[Value],
-    affected_row_ids: &std::collections::HashSet<String>,
-) -> Result<Option<String>, QueryError> {
-    let payload = serde_json::Value::Object(payload_from_insert_row(
-        target_fields,
-        source_row,
-        context.session,
-    )?);
-    execute_insert_payload(context, &payload, affected_row_ids)
 }
 
 fn execute_insert_payload(
@@ -747,7 +707,7 @@ fn execute_insert_payload(
             &context.statement.table,
             None,
             payload.clone(),
-            context.apply_defaults,
+            false,
             context.statement.on_conflict.is_some(),
         ) {
             Ok(row_id) => {

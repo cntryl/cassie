@@ -267,21 +267,6 @@ impl Cassie {
 }
 
 impl Cassie {
-    /// `payload` with every missing column default applied, as the proposed
-    /// row `EXCLUDED` names in `INSERT ... ON CONFLICT DO UPDATE`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a sequence default cannot advance.
-    pub(crate) fn payload_with_column_defaults(
-        &self,
-        collection: &str,
-        payload: &serde_json::Value,
-        session: Option<&CassieSession>,
-    ) -> Result<serde_json::Value, CassieError> {
-        self.apply_insert_defaults(collection, payload.clone(), &[], session)
-    }
-
     /// Applies defaults while treating listed JSON fields as explicit SQL NULL.
     ///
     /// # Errors

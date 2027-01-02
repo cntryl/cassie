@@ -767,3 +767,7 @@ pub(super) mod publication_tests;
 #[cfg(test)]
 #[path = "database_images/staged_write_tests.rs"]
 mod staged_write_tests;
+
+#[cfg(test)]
+#[path = "database_images/restored_record_tests.rs"]
+mod restored_record_tests;

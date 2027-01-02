@@ -959,4 +959,23 @@ mod tests {
         assert_eq!(rewritten_key, key);
         assert_eq!(rewritten["collection"], "restored.public.items");
     }
+
+    /// Refs #2949
+    #[test]
+    fn should_keep_the_schema_of_a_marker_that_has_the_name_of_its_database() {
+        // Arrange
+        let keys = |table: &str| {
+            [
+                key_encoding::maintenance_debt_key(table, "projection"),
+                key_encoding::collection_generation_key(table),
+                key_encoding::collection_schema_key(table),
+            ]
+        };
+
+        // Act
+        let rewritten = keys("app.app.t").map(|key| rewrite_key_component(&key, "app", "app2"));
+
+        // Assert
+        assert_eq!(rewritten, keys("app2.app.t"));
+    }
 }

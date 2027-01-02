@@ -276,8 +276,12 @@ impl Cassie {
             // Only startup may write: an open schema change holds its database.
             if startup {
                 sequence = self.repair_sequence_name(sequence)?;
+                sequence = self.repair_restored_sequence_owner(sequence)?;
             }
             self.catalog.register_sequence(sequence);
+        }
+        if startup {
+            self.repair_restored_constraints()?;
         }
         Ok(())
     }

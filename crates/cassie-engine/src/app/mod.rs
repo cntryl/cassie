@@ -217,6 +217,7 @@ mod query_transactions;
 mod referential;
 mod registry;
 mod replay;
+mod restored_sequence_repair;
 mod roles;
 mod row_owner_waits;
 pub use external_role::ExternalRoleAuthority;

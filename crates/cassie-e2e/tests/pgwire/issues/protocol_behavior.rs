@@ -469,7 +469,12 @@ fn should_hide_notices_below_client_min_messages() {
     });
 
     // Assert
-    let codes_of = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let codes_of = |codes: &[&str]| {
+        codes
+            .iter()
+            .map(|code| (*code).to_owned())
+            .collect::<Vec<_>>()
+    };
     let (exists, warning) = (codes_of(&["42P07"]), codes_of(&["25P01"]));
     assert_eq!(codes[0], (exists.clone(), exists, warning.clone(), 2));
     assert_eq!(codes[1], (vec![], vec![], warning, 0));

@@ -5,7 +5,7 @@ use super::*;
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::PublicationControlScope;
 use crate::types::Value;
-use cassie_core::request::RequestCancellation;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::{Duration, Instant};
 
 /// A database in which `waited` refers to `parent` when `referential` is set.
@@ -84,7 +84,7 @@ fn should_end_a_document_write_behind_a_held_write_gate_at_its_deadline() {
     // Act
     let worker = std::thread::spawn(move || {
         let _request = PublicationControlScope::enter_for_rest(
-            &RequestCancellation::new(),
+            &QueryCancellationHandle::new(),
             Instant::now() + Duration::from_millis(20),
         );
         let result = writing.ingest_document(&collection, serde_json::json!({"id": 1, "n": 1}));

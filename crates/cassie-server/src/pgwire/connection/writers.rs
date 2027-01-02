@@ -253,7 +253,7 @@ pub(super) async fn write_parameter_description(
 ) -> io::Result<()> {
     let mut payload = Vec::new();
     payload.extend_from_slice(
-        &i16::try_from(parameter_type_oids.len())
+        &u16::try_from(parameter_type_oids.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many parameters"))?
             .to_be_bytes(),
     );
@@ -515,6 +515,16 @@ impl WireNotice {
             code,
             message: message.into(),
         }
+    }
+}
+
+/// Whether `client_min_messages` of `session` lets it see a message of
+/// `severity`. The levels below `notice` show every message that is sent here.
+pub(super) fn is_shown_to(session: &CassieSession, severity: &str) -> bool {
+    match session.setting("client_min_messages").as_deref() {
+        Ok("warning") => severity != "NOTICE",
+        Ok("error") => !matches!(severity, "NOTICE" | "WARNING"),
+        _ => true,
     }
 }
 

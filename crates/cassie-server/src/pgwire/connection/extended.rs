@@ -16,8 +16,8 @@ use tracing::Instrument as _;
 mod prepared_state;
 use prepared_state::{
     normalize_parameter_type_oids, reject_result_describe_in_failed_transaction,
-    store_prepared_statement, unknown_high_bit_parameter_oid, unknown_high_bit_projection_oid,
-    with_function_input_scope,
+    sql_prepared_statement, store_prepared_statement, unknown_high_bit_parameter_oid,
+    unknown_high_bit_projection_oid, with_function_input_scope,
 };
 
 #[path = "extended/parse.rs"]
@@ -329,11 +329,12 @@ async fn handle_describe(
 ) -> Result<(), ExtendedQueryError> {
     match target {
         DescribeTarget::Statement => {
-            let prepared = state
-                .prepared_statements
-                .get(&name)
-                .cloned()
-                .ok_or_else(|| missing_statement_error(&name))?;
+            let registered = state.prepared_statements.get(&name).cloned();
+            let is_registered = registered.is_some();
+            let prepared = match registered {
+                Some(prepared) => prepared,
+                None => sql_prepared_statement(&cassie, state, session, &name)?,
+            };
             let descriptor = descriptors::describe(&cassie, session, state, &prepared).await?;
             let row_frame = row_description_or_no_data_frame(
                 &descriptor.columns,
@@ -344,6 +345,9 @@ async fn handle_describe(
                 .await
                 .map_err(|error| ExtendedQueryError::write_failed(&error))?;
             write_frame(write_half, &row_frame).await?;
+            if !is_registered {
+                return Ok(());
+            }
             record_dml_describe_key(&cassie, session, state, &prepared);
             if let Some(statement) = state.prepared_statements.get_mut(&name) {
                 statement.described = true;
@@ -445,6 +449,14 @@ async fn handle_close(
                         state.release_prepared_descriptor(prepared.id);
                     })
                     .map_err(|error| ExtendedQueryError::cassie(&error))?;
+            } else if session.has_sql_prepared(&name) {
+                let owned_session = session.clone();
+                run_pgwire_blocking(cassie, "pgwire_forget_prepared", move |worker_cassie| {
+                    drop(worker_cassie);
+                    owned_session.forget_sql_prepared(&name)
+                })
+                .await
+                .map_err(|error| ExtendedQueryError::cassie(&error))?;
             }
         }
         DescribeTarget::Portal => {

@@ -369,6 +369,7 @@ impl Cassie {
         controls: &cassie_runtime::controls::QueryExecutionControls,
         publish: impl FnOnce() -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
+        let check = || crate::midge::adapter::PublicationControlScope::check_interruption(controls);
         if repeatable_write {
             self.midge.with_transaction_write_gates(
                 collections,
@@ -384,17 +385,19 @@ impl Cassie {
                 },
             )
         } else if referential {
-            self.midge.with_collection_write_gates(collections, || {
-                self.check_staged_targets(session)?;
-                self.validate_staged_foreign_keys(session)?;
-                self.validate_staged_parent_references(session)?;
-                publish()
-            })
+            self.midge
+                .with_collection_write_gates_interruptible(collections, check, || {
+                    self.check_staged_targets(session)?;
+                    self.validate_staged_foreign_keys(session)?;
+                    self.validate_staged_parent_references(session)?;
+                    publish()
+                })
         } else {
-            self.midge.with_collection_gates(collections, || {
-                self.check_staged_targets(session)?;
-                publish()
-            })
+            self.midge
+                .with_collection_gates_interruptible(collections, check, || {
+                    self.check_staged_targets(session)?;
+                    publish()
+                })
         }
     }
 
@@ -436,6 +439,10 @@ impl Cassie {
 #[cfg(test)]
 #[path = "query_transactions/commit_catalog_wait_tests.rs"]
 mod commit_catalog_wait_tests;
+
+#[cfg(test)]
+#[path = "query_transactions/commit_gate_wait_tests.rs"]
+mod commit_gate_wait_tests;
 
 #[cfg(test)]
 #[path = "query_transactions/output_admission_tests.rs"]

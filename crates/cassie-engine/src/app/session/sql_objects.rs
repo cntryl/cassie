@@ -338,7 +338,7 @@ impl CassieSession {
             .lock()
             .prepared
             .get(name)
-            .is_some_and(|prepared| prepared.wire_id == Some(id))
+            .is_some_and(|prepared| prepared.wire_id == wire_id)
     }
 
     #[cfg(any(test, feature = "transport-test-hooks"))]
@@ -438,6 +438,19 @@ impl CassieSession {
     /// Forgets a protocol-level statement its connection closed.
     #[doc(hidden)]
     pub fn forget_wire_prepared(&self, name: &str, id: u64) -> Result<(), CassieError> {
+        self.forget_prepared(name, Some(id))
+    }
+
+    /// Forgets the statement of a SQL `PREPARE` that the protocol closed.
+    ///
+    /// # Errors
+    /// Returns an error when the operation no longer owns the session.
+    #[doc(hidden)]
+    pub fn forget_sql_prepared(&self, name: &str) -> Result<(), CassieError> {
+        self.forget_prepared(name, None)
+    }
+
+    fn forget_prepared(&self, name: &str, wire_id: Option<u64>) -> Result<(), CassieError> {
         let forget = |objects: &mut SessionObjects| {
             if objects
                 .prepared

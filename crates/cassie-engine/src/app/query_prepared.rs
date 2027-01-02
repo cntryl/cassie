@@ -36,11 +36,11 @@ pub struct PgwireSqlPrepared {
 
 impl Cassie {
     #[doc(hidden)]
-    /// Returns the protocol view of a SQL `PREPARE` statement.
+    /// Returns the protocol view of a SQL `PREPARE` statement. Its parameters
+    /// have the types that `PREPARE` declared or inferred.
     ///
     /// # Errors
-    /// Returns an error when the stored SQL or one of its declared types cannot
-    /// be resolved in the current session.
+    /// Returns an error when the stored SQL cannot be parsed in the current session.
     pub fn pgwire_sql_prepared(
         &self,
         session: &CassieSession,
@@ -50,40 +50,13 @@ impl Cassie {
             objects.prepared(name).map(|prepared| {
                 (
                     Arc::clone(&prepared.body_sql),
-                    prepared.parameter_types.clone(),
+                    prepared.parameter_oids.clone(),
                 )
             })
         }) else {
             return Ok(None);
         };
         let parsed = self.parse_statement_for_session(Some(session), &query)?;
-        let database = session.current_database().unwrap_or(&self.default_database);
-        let parameter_types = parameter_types
-            .iter()
-            .map(|name| {
-                if name.is_empty() {
-                    return Ok(0);
-                }
-                let data_type = self
-                    .parse_data_type_for_session(Some(session), name)
-                    .map_err(CassieError::Parse)?;
-                let oid = if matches!(&data_type, crate::types::DataType::Vector(_)) {
-                    crate::catalog::object_identity::type_oid_for_database(
-                        &self.catalog,
-                        database,
-                        &data_type,
-                    )
-                    .ok_or_else(|| {
-                        CassieError::Planner(format!("type \"{name}\" does not exist"))
-                    })?
-                } else {
-                    data_type.type_oid()
-                };
-                i32::try_from(oid).map_err(|_| {
-                    CassieError::Parse(format!("type \"{name}\" has no wire identity"))
-                })
-            })
-            .collect::<Result<Vec<_>, CassieError>>()?;
         Ok(Some(PgwireSqlPrepared {
             query,
             parsed,

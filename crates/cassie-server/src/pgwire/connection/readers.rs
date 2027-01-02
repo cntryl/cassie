@@ -400,9 +400,7 @@ fn decode_parse_message(
 ) -> Result<FrontendMessage, FrontendReadError> {
     let name = memory.string(payload, cursor)?;
     let query = memory.string(payload, cursor)?;
-    let parameter_count = read_frontend_i16(payload, cursor)?;
-    let parameter_count = usize::try_from(parameter_count)
-        .map_err(|_| HandshakeError::Invalid("invalid parse parameter count".to_string()))?;
+    let parameter_count = read_frontend_count(payload, cursor)?;
     ensure_count_fits_remaining(
         payload,
         *cursor,
@@ -448,9 +446,7 @@ fn read_bind_formats(
     count_error: &str,
     memory: &mut DecodeMemory,
 ) -> Result<Vec<i16>, FrontendReadError> {
-    let count = read_frontend_i16(payload, cursor)?;
-    let count =
-        usize::try_from(count).map_err(|_| HandshakeError::Invalid(count_error.to_string()))?;
+    let count = read_frontend_count(payload, cursor)?;
     ensure_count_fits_remaining(
         payload,
         *cursor,
@@ -471,9 +467,7 @@ fn read_bind_parameters(
     cursor: &mut usize,
     memory: &mut DecodeMemory,
 ) -> Result<Vec<Option<Vec<u8>>>, FrontendReadError> {
-    let parameter_count = read_frontend_i16(payload, cursor)?;
-    let parameter_count = usize::try_from(parameter_count)
-        .map_err(|_| HandshakeError::Invalid("invalid bind parameter count".to_string()))?;
+    let parameter_count = read_frontend_count(payload, cursor)?;
     ensure_count_fits_remaining(
         payload,
         *cursor,
@@ -582,6 +576,12 @@ fn decode_empty_frontend_message(
         )));
     }
     Ok(message)
+}
+
+/// Reads a count, which PostgreSQL takes as unsigned: up to 65,535 items.
+fn read_frontend_count(payload: &[u8], cursor: &mut usize) -> Result<usize, HandshakeError> {
+    let bits = read_frontend_i16(payload, cursor)?;
+    Ok(usize::from(bits.cast_unsigned()))
 }
 
 pub(super) fn read_frontend_i16(payload: &[u8], cursor: &mut usize) -> Result<i16, HandshakeError> {
@@ -824,7 +824,39 @@ fn invalid_utf8_error(bytes: &[u8], error: &str::Utf8Error) -> HandshakeError {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_frontend_message;
+    use super::{decode_frontend_message, FrontendMessage};
+
+    /// Refs #2833.
+    #[test]
+    fn should_decode_as_many_parameters_as_an_unsigned_count_holds() {
+        // Arrange
+        const MANY: usize = 65_535;
+        let count = u16::MAX.to_be_bytes();
+        let mut parse = b"s\0SELECT 1\0".to_vec();
+        parse.extend_from_slice(&count);
+        parse.extend(std::iter::repeat_n(23_i32.to_be_bytes(), MANY).flatten());
+        let mut bind = b"\0s\0".to_vec();
+        bind.extend_from_slice(&count);
+        bind.extend(std::iter::repeat_n(1_i16.to_be_bytes(), MANY).flatten());
+        bind.extend_from_slice(&count);
+        bind.extend(std::iter::repeat_n((-1_i32).to_be_bytes(), MANY).flatten());
+        bind.extend_from_slice(&0_i16.to_be_bytes());
+
+        // Act
+        let (parse, _) = decode_frontend_message(b'P', parse).expect("parse");
+        let (bind, _) = decode_frontend_message(b'B', bind).expect("bind");
+
+        // Assert
+        assert!(matches!(
+            parse,
+            FrontendMessage::Parse { parameter_type_oids, .. } if parameter_type_oids.len() == MANY
+        ));
+        assert!(matches!(
+            bind,
+            FrontendMessage::Bind { parameter_formats, parameters, .. }
+                if parameter_formats.len() == MANY && parameters.len() == MANY
+        ));
+    }
 
     #[test]
     fn should_reject_count_fields_that_exceed_the_remaining_frontend_payload() {

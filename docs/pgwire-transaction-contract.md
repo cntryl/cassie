@@ -570,8 +570,12 @@ retain their existing version checks. Other ALTER operations retain staged
 execution that allows observers to read the committed catalog while a
 conversion is in flight.
 
-A setup, and the first statement of a REPEATABLE READ transaction, take the
-publication guard exclusively, so they wait for every statement that runs. New
+A setup takes the publication guard while no statement runs. The first statement
+of a REPEATABLE READ transaction waits only for the running statements that may
+change something, such as an `INSERT`, a `CALL` or a data-changing `WITH`. It does
+not wait for a statement that only reads, and it holds none back
+([#2918](https://github.com/cntryl/cassie/issues/2918)). A sequence that a running
+`SELECT` advances waits until the snapshot is taken. New
 statements are held back for 250 ms, which lets the running ones end and the
 waiting one start. A statement that outlasts this time delays only the waiting
 one: new statements run beside it until it has ended. Then they are held back

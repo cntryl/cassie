@@ -81,8 +81,8 @@ pub(super) fn lock_publication<'a>(
         controls.check_interruption()?;
         before_wait();
         if let Some(publication) = cassie
-            .catalog_publication
-            .try_write_for(Duration::from_millis(2))
+            .statement_resources
+            .try_exclude_statements(Duration::from_millis(2))
         {
             controls.check_interruption()?;
             return Ok(publication);

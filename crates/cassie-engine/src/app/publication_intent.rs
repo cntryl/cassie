@@ -1,4 +1,12 @@
-//! Writer intent for the catalog publication lock.
+//! Running statements and the writers that wait for them.
+//!
+//! A statement that may change something holds the publication lock for reading
+//! while it runs. A statement that only reads holds [`StatementResources::running_reads`]
+//! instead, so a snapshot of a repeatable transaction, which takes the publication
+//! lock alone, does not wait for it. A schema change takes the publication lock
+//! while no read runs. Every statement takes the publication lock first and the
+//! lock of the reads second, and a schema change never waits for one of the two
+//! while it holds the other.
 //!
 //! The publication lock permits recursive reads, so readers never queue behind
 //! a waiting writer. Statements retain a read guard during execution and yield
@@ -20,9 +28,14 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use parking_lot::{ArcRwLockReadGuard, Condvar, Mutex, RawRwLockRecursive, RecursiveRwLock};
+use parking_lot::{
+    ArcRwLockReadGuard, Condvar, Mutex, RawRwLockRecursive, RecursiveRwLock,
+    RecursiveRwLockWriteGuard,
+};
 
 use super::Cassie;
+use crate::sql::ast::{QueryStatement, SessionObjectStatement};
+use crate::sql::binder::cte_bodies::cte_is_modifying;
 use cassie_runtime::backend_wait::WaitKind;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -35,25 +48,70 @@ const STATEMENT_YIELD_LIMIT: Duration = Duration::from_secs(5);
 const STATEMENT_YIELD_SLICE: Duration = Duration::from_millis(5);
 
 thread_local! {
-    static STATEMENT_DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// By [`Awaited`], like `BEGAN_AFTER`.
+    static STATEMENT_DEPTH: [Cell<usize>; 2] = const { [Cell::new(0), Cell::new(0)] };
     /// The hold after which this thread's outermost statement began, while the
     /// statement is counted as a running one.
-    static BEGAN_AFTER: Cell<Option<u64>> = const { Cell::new(None) };
+    static BEGAN_AFTER: [Cell<Option<u64>>; 2] = const { [Cell::new(None), Cell::new(None)] };
     static CATALOG_READS: RefCell<Vec<StatementCatalogRead>> = const { RefCell::new(Vec::new()) };
 }
 
 type CatalogReadGuard = ArcRwLockReadGuard<RawRwLockRecursive, ()>;
 
-struct StatementCatalogRead {
-    guard: Option<CatalogReadGuard>,
+/// What a statement may do while it runs.
+#[derive(Clone, Copy)]
+pub(super) struct StatementEffect {
+    /// It changes no row and no definition. Only a sequence can still advance,
+    /// see [`hold_publication_for_sequence`].
+    reads_only: bool,
+    /// It changes rows itself, not by a CALL or a data-changing WITH query.
     direct_row_statement: bool,
 }
 
+impl StatementEffect {
+    pub(super) fn of(statement: &QueryStatement) -> Self {
+        let row_ctes = match statement {
+            QueryStatement::Insert(statement) => Some(&statement.ctes),
+            QueryStatement::Update(statement) => Some(&statement.ctes),
+            QueryStatement::Delete(statement) => Some(&statement.ctes),
+            QueryStatement::Merge(statement) => Some(&statement.ctes),
+            _ => None,
+        };
+        Self {
+            reads_only: Self::reads_only(statement),
+            direct_row_statement: row_ctes.is_some_and(|ctes| !ctes.iter().any(cte_is_modifying)),
+        }
+    }
+
+    pub(super) const fn may_change(self) -> bool {
+        !self.reads_only
+    }
+
+    fn reads_only(statement: &QueryStatement) -> bool {
+        match statement {
+            QueryStatement::Select(select) => !select.ctes.iter().any(cte_is_modifying),
+            QueryStatement::Show(_) => true,
+            QueryStatement::Explain(explain) => {
+                !explain.analyze || Self::reads_only(&explain.statement.statement)
+            }
+            QueryStatement::SessionObject(SessionObjectStatement::DeclareCursor(cursor)) => {
+                Self::reads_only(&cursor.query.statement)
+            }
+            _ => false,
+        }
+    }
+}
+
+struct StatementCatalogRead {
+    guard: Option<CatalogReadGuard>,
+    catalog_publication: Arc<RecursiveRwLock<()>>,
+    effect: StatementEffect,
+}
+
 impl StatementCatalogRead {
-    fn belongs_to(&self, lock: &Arc<RecursiveRwLock<()>>) -> bool {
-        self.guard
-            .as_ref()
-            .is_some_and(|guard| Arc::ptr_eq(CatalogReadGuard::rwlock(guard), lock))
+    fn belongs_to(&self, resources: &StatementResources) -> bool {
+        self.guard.is_some()
+            && Arc::ptr_eq(&self.catalog_publication, &resources.catalog_publication)
     }
 }
 
@@ -69,13 +127,13 @@ impl StatementCatalogReadScope {
     ///
     /// Returns the cancellation or deadline error observed while waiting.
     pub(super) fn enter(
-        lock: &Arc<RecursiveRwLock<()>>,
-        direct_row_statement: bool,
+        resources: &StatementResources,
+        effect: StatementEffect,
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
         let mut wait = None;
         let guard = loop {
-            if let Some(guard) = lock.try_read_arc_for(STATEMENT_YIELD_SLICE) {
+            if let Some(guard) = resources.try_enter(effect, STATEMENT_YIELD_SLICE) {
                 break guard;
             }
             wait.get_or_insert_with(|| {
@@ -86,7 +144,8 @@ impl StatementCatalogReadScope {
         CATALOG_READS.with_borrow_mut(|reads| {
             reads.push(StatementCatalogRead {
                 guard: Some(guard),
-                direct_row_statement,
+                catalog_publication: Arc::clone(&resources.catalog_publication),
+                effect,
             });
         });
         Ok(Self {
@@ -103,10 +162,46 @@ impl Drop for StatementCatalogReadScope {
     }
 }
 
+/// Keeps a snapshot from being taken while a read on this thread advances a
+/// sequence, which changes storage and the catalog. `None` when the thread runs
+/// no read, or holds the publication lock already.
+///
+/// # Errors
+///
+/// Returns the cancellation or deadline error observed while waiting.
+pub(crate) fn hold_publication_for_sequence() -> Result<Option<CatalogReadGuard>, CassieError> {
+    let lock = CATALOG_READS.with_borrow(|reads| {
+        let holds_publication = reads
+            .iter()
+            .any(|entry| entry.guard.is_some() && entry.effect.may_change());
+        let read = reads.last().filter(|_| !holds_publication)?;
+        Some(Arc::clone(&read.catalog_publication))
+    });
+    let Some(lock) = lock else {
+        return Ok(None);
+    };
+    let mut wait = None;
+    loop {
+        if let Some(guard) = lock.try_read_arc_for(STATEMENT_YIELD_SLICE) {
+            return Ok(Some(guard));
+        }
+        wait.get_or_insert_with(|| {
+            cassie_runtime::backend_wait::wait(WaitKind::CatalogPublication)
+        });
+        crate::midge::adapter::PublicationControlScope::check_current()?;
+    }
+}
+
 /// What a waiting statement gives up, and must take again before it goes on.
 pub(crate) struct StatementResources {
     pub(super) catalog_publication: Arc<RecursiveRwLock<()>>,
+    /// Held for reading by each statement that only reads.
+    pub(super) running_reads: Arc<RecursiveRwLock<()>>,
+    /// Holds statements back for a schema change, which waits for all of them.
     pub(super) publication_intent: Arc<PublicationIntent>,
+    /// Holds statements back for a snapshot, which waits for those that change
+    /// something.
+    pub(super) snapshot_intent: PublicationIntent,
     pub(super) runtime: Arc<crate::runtime::RuntimeState>,
     pub(super) midge: Arc<cassie_storage::adapter::Midge>,
     pub(super) advisory_locks: Arc<super::advisory_locks::AdvisoryLocks>,
@@ -125,7 +220,7 @@ impl Cassie {
     pub(crate) fn has_enclosing_row_statement(&self) -> bool {
         CATALOG_READS.with_borrow(|reads| {
             reads.iter().any(|entry| {
-                !entry.direct_row_statement && entry.belongs_to(&self.catalog_publication)
+                !entry.effect.direct_row_statement && entry.belongs_to(&self.statement_resources)
             })
         })
     }
@@ -141,6 +236,31 @@ impl Cassie {
 }
 
 impl StatementResources {
+    /// The lock that a statement with `effect` holds while it runs, unless a
+    /// writer keeps it out for longer than about `limit`.
+    fn try_enter(&self, effect: StatementEffect, limit: Duration) -> Option<CatalogReadGuard> {
+        let publication = self.catalog_publication.try_read_arc_for(limit)?;
+        if effect.may_change() {
+            return Some(publication);
+        }
+        self.running_reads.try_read_arc_for(limit)
+    }
+
+    /// The publication lock while no statement runs at all, or `None` when one
+    /// still does after about `limit`.
+    pub(super) fn try_exclude_statements(
+        &self,
+        limit: Duration,
+    ) -> Option<RecursiveRwLockWriteGuard<'_, ()>> {
+        // A running read may need the publication lock to end, so the wait for
+        // the reads comes before that lock is taken.
+        drop(self.running_reads.try_write_for(limit)?);
+        let publication = self.catalog_publication.try_write_for(limit)?;
+        // No read can begin from here on, but one may have begun meanwhile.
+        let has_reads = self.running_reads.try_write().is_none();
+        (!has_reads).then_some(publication)
+    }
+
     /// Runs only the registry wait for another transaction, without this
     /// engine's statement readers and without the query worker: the owner may
     /// need either to end. Returns whether a containing command may still
@@ -154,45 +274,42 @@ impl StatementResources {
         controls: &QueryExecutionControls,
         wait: impl FnOnce() -> Result<(), CassieError>,
     ) -> Result<bool, CassieError> {
-        let lock = &self.catalog_publication;
-        let (positions, enclosing_statement) = CATALOG_READS.with_borrow_mut(|reads| {
-            let mut positions = Vec::new();
+        let (left, enclosing_statement) = CATALOG_READS.with_borrow_mut(|reads| {
+            let mut left = Vec::new();
             let mut enclosing_statement = false;
             for (position, entry) in reads.iter_mut().enumerate() {
-                if entry.belongs_to(lock) {
+                if entry.belongs_to(self) {
                     entry.guard.take();
-                    positions.push(position);
-                    enclosing_statement |= !entry.direct_row_statement;
+                    left.push((position, entry.effect));
+                    enclosing_statement |= !entry.effect.direct_row_statement;
                 }
             }
-            (positions, enclosing_statement)
+            (left, enclosing_statement)
         });
 
         // No writer waits for a statement without a guard.
-        let was_counted = !positions.is_empty() && self.publication_intent.leave();
+        let counted_by = [&*self.publication_intent, &self.snapshot_intent]
+            .map(|intent| (!left.is_empty() && intent.leave()).then_some(intent));
 
         // The registry releases its mutex before this call returns. A failed
         // wait unwinds the command without competing for a worker or for
         // publication again.
         self.runtime.wait_without_worker(controls, wait)?;
-        let Some((&first, remaining)) = positions.split_first() else {
+        if left.is_empty() {
             return Ok(enclosing_statement);
-        };
-        let guard = loop {
-            controls.check_interruption()?;
-            self.midge.check_storage_recovery_required()?;
-            if let Some(guard) = lock.try_read_arc_for(Duration::from_millis(2)) {
-                break guard;
-            }
-        };
-        CATALOG_READS.with_borrow_mut(|reads| {
-            reads[first].guard = Some(guard);
-            for &position in remaining {
-                reads[position].guard = Some(lock.read_arc());
-            }
-        });
-        if was_counted {
-            self.publication_intent.count_statement();
+        }
+        for (position, effect) in left {
+            let guard = loop {
+                controls.check_interruption()?;
+                self.midge.check_storage_recovery_required()?;
+                if let Some(guard) = self.try_enter(effect, Duration::from_millis(2)) {
+                    break guard;
+                }
+            };
+            CATALOG_READS.with_borrow_mut(|reads| reads[position].guard = Some(guard));
+        }
+        for intent in counted_by.into_iter().flatten() {
+            intent.count_statement();
         }
         controls.check_interruption()?;
         Ok(enclosing_statement)
@@ -259,8 +376,17 @@ impl IntentState {
     }
 }
 
+/// What the writers of a [`PublicationIntent`] want to do.
+#[derive(Clone, Copy, Default)]
+enum Awaited {
+    #[default]
+    SchemaChange,
+    Snapshot,
+}
+
 #[derive(Default)]
 pub(crate) struct PublicationIntent {
+    awaited: Awaited,
     state: Mutex<IntentState>,
     changed: Condvar,
 }
@@ -279,6 +405,22 @@ pub(crate) struct StatementEntry<'a> {
 }
 
 impl PublicationIntent {
+    /// The intent of snapshots, which wait for changing statements only.
+    pub(super) fn of_snapshots() -> Self {
+        Self {
+            awaited: Awaited::Snapshot,
+            ..Self::default()
+        }
+    }
+
+    fn with_depth<T>(&self, operation: impl FnOnce(&Cell<usize>) -> T) -> T {
+        STATEMENT_DEPTH.with(|depths| operation(&depths[self.awaited as usize]))
+    }
+
+    fn with_began_after<T>(&self, operation: impl FnOnce(&Cell<Option<u64>>) -> T) -> T {
+        BEGAN_AFTER.with(|began| operation(&began[self.awaited as usize]))
+    }
+
     pub(crate) fn announce(&self) -> WriterIntent<'_> {
         self.state.lock().writers += 1;
         WriterIntent { intent: self }
@@ -294,11 +436,11 @@ impl PublicationIntent {
         &self,
         controls: &QueryExecutionControls,
     ) -> Result<StatementEntry<'_>, CassieError> {
-        if STATEMENT_DEPTH.with(Cell::get) == 0 {
+        if self.with_depth(Cell::get) == 0 {
             self.yield_to_writers(controls)?;
             self.count_statement();
         }
-        STATEMENT_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
+        self.with_depth(|depth| depth.set(depth.get().saturating_add(1)));
         Ok(StatementEntry {
             intent: self,
             _thread_bound: PhantomData,
@@ -326,12 +468,13 @@ impl PublicationIntent {
 
     /// Counts this thread's statement among those that a writer waits for.
     fn count_statement(&self) {
-        BEGAN_AFTER.set(Some(self.state.lock().begin()));
+        let began_after = self.state.lock().begin();
+        self.with_began_after(|slot| slot.set(Some(began_after)));
     }
 
     /// Stops counting this thread's statement. Returns whether it was counted.
     fn leave(&self) -> bool {
-        let began_after = BEGAN_AFTER.take();
+        let began_after = self.with_began_after(Cell::take);
         if let Some(began_after) = began_after {
             self.state.lock().end(began_after);
         }
@@ -359,8 +502,8 @@ impl Drop for WriterIntent<'_> {
 
 impl Drop for StatementEntry<'_> {
     fn drop(&mut self) {
-        let depth = STATEMENT_DEPTH.with(Cell::get).saturating_sub(1);
-        STATEMENT_DEPTH.with(|current| current.set(depth));
+        let depth = self.intent.with_depth(Cell::get).saturating_sub(1);
+        self.intent.with_depth(|current| current.set(depth));
         if depth == 0 {
             self.intent.leave();
         }
@@ -437,6 +580,23 @@ mod tests {
 
         // Assert
         assert!(matches!(entry, Err(CassieError::QueryCanceled)));
+    }
+
+    /// Refs #2918.
+    #[test]
+    fn should_not_count_a_snapshot_for_a_statement_of_the_other_intent() {
+        // Arrange
+        let schema_changes = PublicationIntent::default();
+        let snapshots = PublicationIntent::of_snapshots();
+        let _snapshot = snapshots.announce();
+
+        // Act
+        let read = schema_changes.enter_statement(&canceled_controls());
+        let change = snapshots.enter_statement(&canceled_controls());
+
+        // Assert
+        assert!(read.is_ok());
+        assert!(matches!(change, Err(CassieError::QueryCanceled)));
     }
 
     #[test]

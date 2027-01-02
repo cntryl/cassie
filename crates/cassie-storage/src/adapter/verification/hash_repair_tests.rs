@@ -147,3 +147,45 @@ fn should_verify_a_table_by_its_short_name() {
     assert_eq!(short, ProjectionVerificationState::Verified);
     assert_eq!(full, ProjectionVerificationState::Verified);
 }
+
+/// Refs #2857.
+#[test]
+fn should_end_a_hash_repair_behind_a_held_write_gate_at_its_deadline() {
+    // Arrange
+    let (midge, collection) = damaged_table(8);
+    let midge = std::sync::Arc::new(midge);
+    let gate = midge.collection_write_gate(&collection);
+    let held = gate.lock();
+    let (repairing, repaired_collection) = (std::sync::Arc::clone(&midge), collection.clone());
+    let (finished, outcome) = std::sync::mpsc::channel();
+
+    // Act
+    let worker = std::thread::spawn(move || {
+        let controls = QueryExecutionControls::from_limits(
+            ExecutionSettings {
+                query_timeout_ms: 20,
+                ..ExecutionSettings::default()
+            },
+            std::time::Instant::now(),
+        );
+        let _scope = NativePublicationControlScope::enter(Some(&controls.storage_request()));
+        let repaired = repairing.repair_projection_hashes(&repaired_collection);
+        finished
+            .send(repaired.map(drop))
+            .expect("report the repair");
+    });
+    let repaired = outcome.recv_timeout(std::time::Duration::from_secs(10));
+    drop(held);
+    worker.join().expect("repair worker");
+
+    // Assert
+    let error = repaired
+        .expect("the wait ends at the deadline")
+        .expect_err("the gate is still held");
+    assert!(matches!(error, CassieError::DeadlineExceeded));
+    assert_eq!(
+        state(&midge, &collection),
+        ProjectionVerificationState::Failed
+    );
+    assert!(repair(&midge, &collection).0.is_ok());
+}

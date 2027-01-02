@@ -5,6 +5,7 @@
 //! and `lastval` read the calling session's history, as in PostgreSQL.
 use super::{CassieSession, QueryError, Value};
 use crate::app::embedding_requests::{redrawn_sequence_value, remember_sequence_value};
+use crate::app::publication_intent::hold_publication_for_sequence;
 use crate::app::sequence_blocks::reserved_value;
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::SequenceError;
@@ -87,6 +88,7 @@ fn nextval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError
         remember_sequence_value(&sequence, value);
         return Ok(Value::Int64(value));
     }
+    let _publication = hold_publication_for_sequence()?;
     let value = midge.with_sequence_update_gate(&sequence, || {
         let (value, updated) = midge.update_sequence_retrying(&sequence, |metadata| {
             metadata.advance().map_err(Into::into)
@@ -142,6 +144,7 @@ fn setval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError>
         }
         return Ok(Value::Int64(value));
     }
+    let _publication = hold_publication_for_sequence()?;
     let value = midge.with_sequence_update_gate(&sequence, || {
         let (value, updated) = midge.update_sequence_retrying(&sequence, |metadata| {
             metadata.assign(value, is_called).map_err(Into::into)

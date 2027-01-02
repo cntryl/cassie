@@ -1,6 +1,7 @@
 //! Bound query execution; wire output is validated before cache hits or writes.
 
 use super::{Cassie, CassieSession, QueryStatement, Value};
+use crate::app::publication_intent::{StatementCatalogReadScope, StatementEffect};
 use crate::app::session::PublicationFenceScope;
 use crate::app::transport::portal::copy_out;
 use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
@@ -329,24 +330,14 @@ impl Cassie {
                 )
                 .map(PreparedPortalOutput::Fitted);
         }
+        let effect = StatementEffect::of(&parsed.statement);
+        let resources = &self.statement_resources;
         let _statement = self.publication_intent.enter_statement(controls)?;
-        let row_ctes = match &parsed.statement {
-            QueryStatement::Insert(statement) => Some(&statement.ctes),
-            QueryStatement::Update(statement) => Some(&statement.ctes),
-            QueryStatement::Delete(statement) => Some(&statement.ctes),
-            QueryStatement::Merge(statement) => Some(&statement.ctes),
-            _ => None,
-        };
-        let direct_row_statement = row_ctes.is_some_and(|ctes| {
-            !ctes
-                .iter()
-                .any(crate::sql::binder::cte_bodies::cte_is_modifying)
-        });
-        let _publication_read = super::publication_intent::StatementCatalogReadScope::enter(
-            &self.catalog_publication,
-            direct_row_statement,
-            controls,
-        )?;
+        let _change = effect
+            .may_change()
+            .then(|| resources.snapshot_intent.enter_statement(controls))
+            .transpose()?;
+        let _publication_read = StatementCatalogReadScope::enter(resources, effect, controls)?;
         self.execute_bound_catalog_with_spill_offer(
             session,
             parsed,

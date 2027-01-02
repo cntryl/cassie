@@ -377,3 +377,155 @@ fn should_mark_the_columns_of_a_binary_cursor_as_binary() {
         assert_eq!(values, [[0, 1, 0, 0, 0, 4, 0, 0, 0, 1].as_slice()]);
     }
 }
+
+/// One row of `bind_many` has four parameters; 8,192 rows pass 32,767 by one.
+/// Refs #2833.
+#[test]
+fn should_bind_more_than_32767_parameters() {
+    // Arrange
+    const PARAMETERS: usize = 32_768;
+    let mut client = Client::with(&["CREATE TABLE bind_many (a INT, b INT, c INT, d INT)"]);
+    let rows = (0..PARAMETERS / 4)
+        .map(|row| {
+            let first = row * 4 + 1;
+            format!("(${first},${},${},${})", first + 1, first + 2, first + 3)
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!("INSERT INTO bind_many VALUES {rows}");
+    let values = vec!["7"; PARAMETERS];
+
+    // Act
+    let answer = client.send(vec![
+        wire::parse_frame("many", &sql),
+        wire::describe_statement_frame("many"),
+        wire::bind_frame("", "many", &values),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+    let stored = client.send(vec![wire::simple_query_frame(
+        "SELECT count(*) FROM bind_many WHERE a = 7 AND d = 7",
+    )]);
+
+    // Assert
+    assert_eq!(wire::error_code(&answer), None);
+    let described = answer
+        .iter()
+        .find(|(tag, _)| *tag == b't')
+        .map(|(_, payload)| wire::parse_parameter_description(payload));
+    assert_eq!(described, Some(vec![23; PARAMETERS]));
+    assert_eq!(wire::data_rows(&stored), text("8192"));
+}
+
+/// The SQLSTATE of each `NoticeResponse` in `answer`.
+fn notice_codes(answer: &[(u8, Vec<u8>)]) -> Vec<String> {
+    answer
+        .iter()
+        .filter(|(tag, _)| *tag == b'N')
+        .filter_map(|(_, payload)| {
+            payload
+                .split(|byte| *byte == 0)
+                .find_map(|field| field.strip_prefix(b"C"))
+                .map(|code| String::from_utf8_lossy(code).into_owned())
+        })
+        .collect()
+}
+
+/// Refs #2837.
+#[test]
+fn should_hide_notices_below_client_min_messages() {
+    // Arrange
+    const EXISTS: &str = "CREATE TABLE IF NOT EXISTS shown (id INT)";
+    let mut client = Client::with(&["CREATE TABLE shown (id INT)"]);
+    let levels = ["notice", "warning", "error"];
+
+    // Act
+    let codes = levels.map(|level| {
+        client.send(vec![wire::simple_query_frame(&format!(
+            "SET client_min_messages = {level}"
+        ))]);
+        let simple = client.send(vec![wire::simple_query_frame(EXISTS)]);
+        let extended = client.send(vec![
+            wire::parse_frame("", EXISTS),
+            wire::bind_frame("", "", &[]),
+            wire::execute_frame(""),
+            wire::sync_frame(),
+        ]);
+        let warning = client.send(vec![wire::simple_query_frame("COMMIT")]);
+        let copy = client.send(vec![
+            wire::simple_query_frame(
+                "COPY shown FROM STDIN WITH (FORMAT CSV, ON_ERROR ignore, LOG_VERBOSITY verbose)",
+            ),
+            wire::copy_data_frame(b"1\nbad\n"),
+            wire::copy_done_frame(),
+        ]);
+        assert_eq!(wire::error_code(&copy), None);
+        (
+            notice_codes(&simple),
+            notice_codes(&extended),
+            notice_codes(&warning),
+            notice_codes(&copy).len(),
+        )
+    });
+
+    // Assert
+    let codes_of = |codes: &[&str]| {
+        codes
+            .iter()
+            .map(|code| (*code).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (exists, warning) = (codes_of(&["42P07"]), codes_of(&["25P01"]));
+    assert_eq!(codes[0], (exists.clone(), exists, warning.clone(), 2));
+    assert_eq!(codes[1], (vec![], vec![], warning, 0));
+    assert_eq!(codes[2], (vec![], vec![], vec![], 0));
+}
+
+/// Refs #2900.
+#[test]
+fn should_describe_a_statement_that_sql_prepared_until_it_is_closed() {
+    // Arrange
+    let mut client = Client::with(&[
+        "CREATE TABLE prepared_rows (id INT PRIMARY KEY)",
+        "INSERT INTO prepared_rows VALUES (4)",
+        "PREPARE declared(int) AS SELECT $1 + 1",
+        "PREPARE inferred AS SELECT id FROM prepared_rows WHERE id = $1",
+    ]);
+
+    // Act
+    let described = ["declared", "inferred"].map(|name| {
+        client.send(vec![
+            wire::describe_statement_frame(name),
+            wire::sync_frame(),
+        ])
+    });
+    let bound = client.send(vec![
+        wire::bind_frame_with_formats("", "inferred", &[1], &[Some(&4_i32.to_be_bytes())], &[]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+    let closed = client.send(vec![
+        wire::close_statement_frame("declared"),
+        wire::sync_frame(),
+    ]);
+    let executed = client.send(vec![wire::simple_query_frame("EXECUTE declared(1)")]);
+    let described_again = client.send(vec![
+        wire::describe_statement_frame("declared"),
+        wire::sync_frame(),
+    ]);
+    let kept = client.send(vec![wire::simple_query_frame("EXECUTE inferred(4)")]);
+
+    // Assert
+    for answer in &described {
+        assert_eq!(wire::error_code(answer), None);
+        let tags = answer.iter().map(|(tag, _)| *tag).collect::<Vec<_>>();
+        assert_eq!(tags, [b't', b'T', b'Z']);
+        assert_eq!(wire::parse_parameter_description(&answer[0].1), [23]);
+        assert_eq!(wire::parse_row_description(&answer[1].1)[0].type_oid, 23);
+    }
+    assert_eq!(wire::data_rows(&bound), text("4"));
+    assert_eq!(closed[0].0, b'3');
+    assert_eq!(wire::error_code(&executed).as_deref(), Some("26000"));
+    assert_eq!(wire::error_code(&described_again).as_deref(), Some("26000"));
+    assert_eq!(wire::data_rows(&kept), text("4"));
+}

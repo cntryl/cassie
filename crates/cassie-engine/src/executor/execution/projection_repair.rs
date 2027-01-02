@@ -105,9 +105,10 @@ pub(super) fn repair_projection(
         last_error: None,
     };
     let gated_projection = report.projection_name.clone();
-    cassie
-        .midge
-        .with_collection_gates(std::slice::from_ref(&gated_projection), || {
+    cassie.midge.with_collection_gates_interruptible(
+        std::slice::from_ref(&gated_projection),
+        || controls.check_interruption().map_err(QueryError::from),
+        || {
             cassie
                 .midge
                 .put_projection_repair_report(&report)
@@ -115,8 +116,9 @@ pub(super) fn repair_projection(
             cassie
                 .catalog
                 .register_projection_repair_report(report.clone());
-            Ok::<(), QueryError>(())
-        })?;
+            Ok(())
+        },
+    )?;
 
     Ok(output)
 }
@@ -177,11 +179,11 @@ fn execute_repair_action(
             }
             repaired.map(|_| ()).map_err(QueryError::from)
         }
-        ProjectionRepairScope::Index => cassie
-            .midge
-            .with_collection_write_gates(std::slice::from_ref(&plan.target_collection), || {
-                execute_index_repair(cassie, &plan.target_collection)
-            }),
+        ProjectionRepairScope::Index => cassie.midge.with_collection_write_gates_interruptible(
+            std::slice::from_ref(&plan.target_collection),
+            || controls.check_interruption().map_err(QueryError::from),
+            || execute_index_repair(cassie, &plan.target_collection),
+        ),
         ProjectionRepairScope::ProjectionVersion => {
             execute_projection_version_repair(cassie, plan, controls)
         }
@@ -235,9 +237,10 @@ fn execute_projection_version_repair(
             false,
         )
     };
-    cassie
-        .midge
-        .with_collection_write_gates(&gated_collections, || {
+    cassie.midge.with_collection_write_gates_interruptible(
+        &gated_collections,
+        || controls.check_interruption().map_err(QueryError::from),
+        || {
             super::materialized_projection_versions::repair_materialized_projection_version(
                 cassie,
                 &plan.projection_name,
@@ -245,7 +248,8 @@ fn execute_projection_version_repair(
                 &user_functions,
                 controls,
             )
-        })
+        },
+    )
 }
 
 fn execute_full_rebuild_repair(

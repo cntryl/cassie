@@ -152,8 +152,8 @@ pub fn parse_frame_with_types(statement_name: &str, sql: &str, parameter_types: 
     payload.extend_from_slice(sql.as_bytes());
     payload.push(0);
     payload.extend_from_slice(
-        &i16::try_from(parameter_types.len())
-            .expect("parse parameter count must fit into i16")
+        &u16::try_from(parameter_types.len())
+            .expect("parse parameter count must fit into u16")
             .to_be_bytes(),
     );
     for oid in parameter_types {
@@ -197,8 +197,8 @@ pub fn bind_frame_with_formats(
         payload.extend_from_slice(&format.to_be_bytes());
     }
     payload.extend_from_slice(
-        &i16::try_from(params.len())
-            .expect("parameter count must fit into i16")
+        &u16::try_from(params.len())
+            .expect("parameter count must fit into u16")
             .to_be_bytes(),
     );
     for param in params {
@@ -486,7 +486,7 @@ fn auth_request_code(payload: &[u8]) -> Option<i32> {
 #[must_use]
 pub fn parse_parameter_description(payload: &[u8]) -> Vec<i32> {
     let mut cursor = 0usize;
-    let parameter_count = read_i16(payload, &mut cursor);
+    let parameter_count = read_u16(payload, &mut cursor);
     let mut parameters = Vec::new();
 
     for _ in 0..parameter_count {
@@ -600,6 +600,12 @@ fn read_cstring(payload: &[u8], cursor: &mut usize) -> String {
     let value = std::str::from_utf8(&tail[..end]).expect("cstring should be utf-8");
     *cursor += end + 1;
     value.to_string()
+}
+
+fn read_u16(payload: &[u8], cursor: &mut usize) -> u16 {
+    let start = *cursor;
+    *cursor = start + 2;
+    u16::from_be_bytes(payload[start..*cursor].try_into().expect("u16 payload"))
 }
 
 fn read_i16(payload: &[u8], cursor: &mut usize) -> i16 {

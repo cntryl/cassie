@@ -85,6 +85,10 @@ pub(super) fn rewrite_arguments(
 ) -> Result<(), CassieError> {
     let name = function.name.rsplit('.').next().unwrap_or(&function.name);
     let name = name.to_ascii_lowercase();
+    let character_builtin = matches!(
+        name.as_str(),
+        "nullif" | "length" | "len" | "char_length" | "character_length"
+    ) && types.declared_function(&function.name).is_none();
     if let ("array_remove" | "array_replace", [array, values @ ..]) =
         (name.as_str(), function.args.as_mut_slice())
     {
@@ -99,7 +103,18 @@ pub(super) fn rewrite_arguments(
         return Ok(());
     }
     match (name.as_str(), function.args.as_mut_slice()) {
-        ("nullif", [left, right]) => pair(left, right, types, catalog)?,
+        ("nullif", [left, right]) => {
+            if character_builtin {
+                preserve_bpchar_parameter(left, types);
+                preserve_bpchar_parameter(right, types);
+            }
+            pair(left, right, types, catalog)?;
+        }
+        ("length" | "len" | "char_length" | "character_length", [argument])
+            if character_builtin =>
+        {
+            preserve_bpchar_parameter(argument, types);
+        }
         ("octet_length" | "array_agg", [input]) => {
             // Stored CHAR omits its blanks. These functions consume the
             // logical value, even after the result loses its width modifier.
@@ -136,6 +151,18 @@ pub(super) fn rewrite_arguments(
         _ => {}
     }
     Ok(())
+}
+
+/// Keeps a declared `bpchar` parameter's type visible to scalar evaluation.
+fn preserve_bpchar_parameter(argument: &mut Expr, types: &ResultTypes) {
+    if !matches!(argument, Expr::Param(_)) {
+        return;
+    }
+    let Some(data_type @ DataType::Char { .. }) = types.expression_type(argument) else {
+        return;
+    };
+    let parameter = std::mem::replace(argument, Expr::Null);
+    *argument = cast(parameter, data_type);
 }
 
 /// A constant that a simple `CASE` compares with a `jsonb` value.

@@ -285,7 +285,9 @@ impl Cassie {
         let publication_intent = Arc::<super::publication_intent::PublicationIntent>::default();
         let statement_resources = Arc::new(super::publication_intent::StatementResources {
             catalog_publication: Arc::clone(&catalog_publication),
+            running_reads: Arc::default(),
             publication_intent: Arc::clone(&publication_intent),
+            snapshot_intent: super::publication_intent::PublicationIntent::of_snapshots(),
             runtime: Arc::clone(&runtime),
             midge: Arc::clone(&midge),
             advisory_locks: Arc::default(),

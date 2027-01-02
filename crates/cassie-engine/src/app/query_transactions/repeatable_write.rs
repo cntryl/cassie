@@ -50,8 +50,8 @@ impl Cassie {
             crate::midge::adapter::PublicationControlScope::check_interruption(controls)?;
             self.check_storage_recovery_required()?;
             let guard = if write {
-                self.catalog_publication
-                    .try_write_for(Duration::from_millis(2))
+                self.statement_resources
+                    .try_exclude_statements(Duration::from_millis(2))
                     .map(CatalogCommitGuard::Write)
             } else {
                 self.catalog_publication

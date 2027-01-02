@@ -346,7 +346,7 @@ fn should_select_encoding_descriptor_authority_for_each_isolation_scope() {
 }
 
 #[test]
-fn should_hold_back_a_new_statement_while_a_capture_waits_for_publication() {
+fn should_hold_back_a_changing_statement_while_a_capture_waits_for_publication() {
     // Arrange
     let (cassie, session, parsed) = fixture();
     let cassie = std::sync::Arc::new(cassie);
@@ -375,7 +375,8 @@ fn should_hold_back_a_new_statement_while_a_capture_waits_for_publication() {
     let statement_cassie = std::sync::Arc::clone(&cassie);
     let new_statement = std::thread::spawn(move || {
         let entry = statement_cassie
-            .publication_intent
+            .statement_resources
+            .snapshot_intent
             .enter_statement(&controls(1024))
             .is_ok();
         let _publication = statement_cassie.catalog_publication.read();
@@ -384,7 +385,11 @@ fn should_hold_back_a_new_statement_while_a_capture_waits_for_publication() {
     let hang_guard = Instant::now() + Duration::from_secs(4);
     let mut held_back = false;
     while !held_back && Instant::now() < hang_guard {
-        held_back = cassie.publication_intent.yielding_statements() == 1;
+        held_back = cassie
+            .statement_resources
+            .snapshot_intent
+            .yielding_statements()
+            == 1;
         std::thread::yield_now();
     }
 
@@ -398,7 +403,13 @@ fn should_hold_back_a_new_statement_while_a_capture_waits_for_publication() {
     assert!(captured);
     assert!(installed);
     assert!(entered);
-    assert_eq!(cassie.publication_intent.yielding_statements(), 0);
+    assert_eq!(
+        cassie
+            .statement_resources
+            .snapshot_intent
+            .yielding_statements(),
+        0
+    );
 }
 
 /// A statement of another session that is paused at its call of `pg_sleep`.
@@ -574,4 +585,54 @@ fn should_keep_a_sequence_advance_of_a_running_read_out_of_a_snapshot() {
     assert!(waited, "the advance waits for the snapshot");
     assert_eq!(during, before);
     assert_ne!(drawn(), before);
+}
+
+/// Refs #2918.
+#[test]
+fn should_read_in_another_session_while_a_snapshot_waits_for_a_write() {
+    // Arrange
+    let (cassie, session, parsed) = fixture();
+    let owner = cassie.create_session("owner", None);
+    let run = |sql: &str| cassie.execute_sql(&owner, sql, Vec::new()).map(drop);
+    run("CREATE TABLE keyed (id INT PRIMARY KEY)").expect("create table");
+    let running_write = cassie.catalog_publication.read();
+    let (waiting_tx, waiting_rx) = std::sync::mpsc::channel();
+    let capture_cassie = cassie.clone();
+    let capture = std::thread::spawn(move || {
+        PUBLICATION_WAIT.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                waiting_tx.send(()).expect("announce capture wait");
+            }));
+        });
+        capture_cassie.prepare_transaction_read_view(&session, &parsed, &controls(1 << 24))
+    });
+    waiting_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the snapshot waits for the write");
+    let canceled = QueryCancellationHandle::new();
+    canceled.cancel();
+    let canceled = QueryExecutionControls::with_cancellation(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+        canceled,
+    );
+
+    // Act
+    let read = run("SELECT id FROM keyed WHERE id = 1");
+    // A statement that had to yield would see that it is canceled.
+    let yields = cassie
+        .publication_intent
+        .enter_statement(&canceled)
+        .is_err();
+    let was_waiting = !capture.is_finished();
+    drop(running_write);
+
+    // Assert
+    read.expect("the read runs beside the waiting snapshot");
+    assert!(!yields);
+    assert!(was_waiting);
+    capture
+        .join()
+        .expect("capture worker")
+        .expect("the write has ended");
 }

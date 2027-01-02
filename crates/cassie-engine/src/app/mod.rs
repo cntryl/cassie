@@ -174,7 +174,7 @@ mod integer_range;
 #[cfg(any(test, feature = "transport-test-hooks"))]
 #[doc(hidden)]
 pub mod publication_hooks;
-mod publication_intent;
+pub(crate) mod publication_intent;
 mod query;
 mod query_bind;
 mod query_bound;

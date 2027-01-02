@@ -123,6 +123,53 @@ fn should_cancel_a_commit_while_its_collection_gate_remains_held() {
     assert_eq!(retained, 0);
 }
 
+/// Refs #2857.
+#[test]
+fn should_cancel_an_interruptible_wait_for_each_kind_of_gate() {
+    for referential in [false, true] {
+        // Arrange
+        let midge = Arc::new(Midge::new_in_memory("postgres").expect("memory engine"));
+        let names = ["items".to_owned(), "other".to_owned()];
+        let gate = midge.collection_write_gate("other");
+        let held = gate.lock();
+        let cancellation = RequestCancellation::new();
+        let worker_cancel = cancellation.clone();
+        let waiter = Arc::clone(&midge);
+        let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let controls = controls(1024 * 1024, worker_cancel);
+            let _scope = NativePublicationControlScope::enter(Some(&controls.context()));
+            WAITING.with(|slot| slot.replace(Some(waiting_tx)));
+            let check = NativePublicationControlScope::check_current;
+            let operation = || Ok::<(), CassieError>(());
+            let result = if referential {
+                waiter.with_collection_write_gates_interruptible(&names, check, operation)
+            } else {
+                waiter.with_collection_gates_interruptible(&names, check, operation)
+            };
+            result_tx.send(result).expect("canceled result");
+        });
+
+        // Act
+        let boundary = waiting_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("actual collection wait");
+        cancellation.cancel();
+        let result = result_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("cancel before gate release");
+
+        // Assert
+        assert_eq!(boundary, WaitBoundary::Collection);
+        assert!(matches!(result, Err(CassieError::QueryCanceled)));
+        assert!(midge.collection_write_gate("items").try_lock().is_some());
+        assert!(midge.referential_write_gate.try_lock().is_some());
+        drop(held);
+        worker.join().expect("waiting worker");
+    }
+}
+
 #[test]
 fn should_serialize_sequence_cursor_publication_after_the_midge_update() {
     // Arrange

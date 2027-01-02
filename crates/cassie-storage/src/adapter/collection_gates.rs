@@ -1,4 +1,4 @@
-//! Request-owned directories and cancellable RR commit write gates.
+//! Request-owned directories and cancellable write gates.
 
 use cassie_runtime::backend_wait::{wait, WaitKind};
 use std::sync::Arc;
@@ -116,28 +116,34 @@ impl Midge {
         check: impl Fn() -> Result<(), E>,
         operation: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        const STEP: Duration = Duration::from_millis(2);
         let gates = self.sorted_gates(collections);
         if holds_all(&gates) {
             check()?;
             return operation();
         }
-        let _referential_guard = loop {
-            check()?;
-            if let Some(guard) = self.referential_write_gate.try_lock_for(STEP) {
-                break guard;
-            }
-        };
-        let mut guards = Vec::with_capacity(gates.len());
-        for gate in &gates {
-            guards.push(loop {
-                check()?;
-                if let Some(guard) = gate.try_lock_for(STEP) {
-                    break guard;
-                }
-            });
-        }
-        check()?;
+        let _referential_guard = lock_checked(
+            &self.referential_write_gate,
+            WaitBoundary::Referential,
+            &check,
+        )?;
+        let _guards = lock_all_checked(&gates, &check)?;
+        operation()
+    }
+
+    /// Like [`Self::with_collection_gates`], but waits for each gate in bounded
+    /// steps and returns the first interruption `check` reports. No gate is
+    /// retained when the wait is interrupted.
+    ///
+    /// # Errors
+    /// Returns the interruption error or the operation's error.
+    pub fn with_collection_gates_interruptible<T, E>(
+        &self,
+        collections: &[String],
+        check: impl Fn() -> Result<(), E>,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let gates = self.sorted_gates(collections);
+        let _guards = lock_all_checked(&gates, &check)?;
         operation()
     }
 
@@ -177,6 +183,17 @@ fn lock_all(gates: &[Arc<ReentrantMutex<()>>]) -> Vec<ReentrantMutexGuard<'_, ()
         .collect()
 }
 
+/// Takes every gate in the given order, or none when `check` interrupts.
+fn lock_all_checked<'a, E>(
+    gates: &'a [Arc<ReentrantMutex<()>>],
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<Vec<ReentrantMutexGuard<'a, ()>>, E> {
+    gates
+        .iter()
+        .map(|gate| lock_checked(gate, WaitBoundary::Collection, check))
+        .collect()
+}
+
 fn lock_direct(gate: &ReentrantMutex<()>, boundary: WaitBoundary) -> ReentrantMutexGuard<'_, ()> {
     #[cfg(feature = "replay-benchmark-observation")]
     let start = super::native_metrics::gate_start();
@@ -201,15 +218,26 @@ fn lock<'a>(
     controls: &StorageRequestContext<'_>,
     boundary: WaitBoundary,
 ) -> Result<ReentrantMutexGuard<'a, ()>, CassieError> {
+    lock_checked(gate, boundary, &|| {
+        NativePublicationControlScope::check_interruption(controls)
+    })
+}
+
+/// Takes `gate` unless `check` reports an interruption before or after it does.
+fn lock_checked<'a, E>(
+    gate: &'a ReentrantMutex<()>,
+    boundary: WaitBoundary,
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<ReentrantMutexGuard<'a, ()>, E> {
     let mut shown = None;
     #[cfg(feature = "replay-benchmark-observation")]
     let start = super::native_metrics::gate_start();
     loop {
-        NativePublicationControlScope::check_interruption(controls)?;
+        check()?;
         if let Some(guard) = gate.try_lock_for(Duration::from_millis(2)) {
             #[cfg(feature = "replay-benchmark-observation")]
             record_acquisition(start, boundary);
-            NativePublicationControlScope::check_interruption(controls)?;
+            check()?;
             return Ok(guard);
         }
         observe_wait_boundary(boundary);

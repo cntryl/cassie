@@ -10,7 +10,9 @@ use std::collections::HashSet;
 
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
-use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
+use crate::adapter::{
+    NativePublicationControlScope, QueryMemoryReservation, StorageRequestContext,
+};
 
 use super::hash_check::{row_hash_bytes, FinishedHashes, RootOfRows};
 use super::hash_metadata::{HashChanges, HashPublication};
@@ -139,27 +141,34 @@ impl Midge {
         collection: &str,
     ) -> Result<RootHashRecord, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let write_gate = self.collection_write_gate(&collection);
-        let _write_guard = write_gate.lock();
-        let finish = self.counted_hash_finish(&collection)?;
-        let FinishedHashes { root, .. } = self.repair_hash_contents(&collection)?;
+        self.with_collection_gates_interruptible(
+            std::slice::from_ref(&collection),
+            NativePublicationControlScope::check_current,
+            || self.repair_gated_hashes(&collection),
+        )
+    }
+
+    /// The caller holds the write gate of `collection`.
+    fn repair_gated_hashes(&self, collection: &str) -> Result<RootHashRecord, CassieError> {
+        let finish = self.counted_hash_finish(collection)?;
+        let FinishedHashes { root, .. } = self.repair_hash_contents(collection)?;
         if let Some(finish) = &finish {
             let publication = HashPublication::Eager {
                 root: &root,
                 changes: &HashChanges::default(),
             };
-            let cleanup = self.publish_buffered_hashes(&collection, finish, publication)?;
+            let cleanup = self.publish_buffered_hashes(collection, finish, publication)?;
             if let Some(cleanup) = cleanup {
                 if let (HashDebtCleanup::Separate, Some(debt)) = (cleanup, &finish.debt) {
-                    self.clear_counted_hash_debt(&collection, debt)?;
+                    self.clear_counted_hash_debt(collection, debt)?;
                 }
                 return Ok(root);
             }
         }
-        self.publish_legacy_hash_root(&collection, &root)?;
-        self.update_projection_hash_metadata(&collection, &root)?;
+        self.publish_legacy_hash_root(collection, &root)?;
+        self.update_projection_hash_metadata(collection, &root)?;
         if let Some(debt) = finish.and_then(|finish| finish.debt) {
-            self.clear_counted_hash_debt(&collection, &debt)?;
+            self.clear_counted_hash_debt(collection, &debt)?;
         }
         Ok(root)
     }

@@ -146,8 +146,9 @@ the COMMIT retires the transaction, the remembered mark is discarded and never
 reaches a later transaction. Portal cleanup runs only when the status is idle, so a
 refused rollback also leaves portals in place until the COMMIT retires.
 
-Cancellation while COMMIT waits does not arise: COMMIT never waits. It seals,
-submits and finishes, and cancellation is honoured only before submission.
+COMMIT can wait for the catalog and for the write gates of its tables before it
+submits. A cancellation or deadline ends either wait, and the transaction is
+rolled back. Cancellation is honoured only before submission.
 
 Jev's adversarial probability that a hazard remains through state that cannot
 live in the cell is 0.59, so this is the main proof obligation.

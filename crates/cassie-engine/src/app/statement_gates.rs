@@ -6,7 +6,9 @@
 //! data-changing WITH. All others hold the gate of their own table only, and
 //! never wait for another one meanwhile, so they cannot be part of a deadlock.
 
+use crate::midge::adapter::PublicationControlScope;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::QueryStorageRequest;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -142,12 +144,13 @@ impl Cassie {
         }
     }
 
-    /// Like [`Self::with_statement_write_gates`] for a write of single rows.
+    /// Like [`Self::with_statement_write_gates`] for a write of single rows. The
+    /// wait for the gates ends with the request that encloses this call.
     pub(crate) fn with_row_write_gates<T>(
         &self,
         collection: &str,
-        operation: impl FnOnce() -> T,
-    ) -> T {
+        operation: impl FnOnce() -> Result<T, CassieError>,
+    ) -> Result<T, CassieError> {
         if self.held_write_gates(collection).is_some() {
             return operation();
         }
@@ -156,18 +159,23 @@ impl Cassie {
         loop {
             let gates = self.statement_gates(tables);
             let mut deferred = Vec::new();
-            let run = || self.run_if_current(&gates, tables, &mut operation, &mut deferred);
+            let check = PublicationControlScope::check_current;
+            let run = || {
+                self.run_if_current(&gates, tables, &mut operation, &mut deferred)
+                    .transpose()
+            };
             let done = if gates.referential {
                 self.midge
-                    .with_collection_write_gates(&gates.collections, run)
+                    .with_collection_write_gates_interruptible(&gates.collections, check, run)
             } else {
-                self.midge.with_collection_gates(&gates.collections, run)
+                self.midge
+                    .with_collection_gates_interruptible(&gates.collections, check, run)
             };
             for refresh in deferred {
                 refresh.finish();
             }
-            if let Some(done) = done {
-                return done;
+            if let Some(done) = done? {
+                return Ok(done);
             }
         }
     }
@@ -226,7 +234,6 @@ mod constraint_reads;
 mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use cassie_runtime::CassieError;
     use std::sync::mpsc;
     use std::time::Instant;
 
@@ -271,7 +278,8 @@ mod tests {
                         )
                         .unwrap();
                     assert_eq!(rollup().refresh_cursor.source_generation, before);
-                });
+                    Ok(())
+                })?;
                 assert_eq!(rollup().refresh_cursor.source_generation, before);
                 Err(CassieError::Execution("outer work stopped".into()))
             },

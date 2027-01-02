@@ -221,12 +221,13 @@ pub(super) fn walk_delete<P: DeletePass>(
         check_timeout(scope.controls)?;
         if let Some(child) = row.children.next() {
             let keys = known.of(scope, &row.child_table)?;
-            // A row to which no table can refer has no children to visit.
-            if !keys.is_empty() && visited.insert(&row.child_table, &child.id)? {
+            // A row to which no table can refer has no children to visit. The
+            // walk leaves a row that it has already opened when it closes it.
+            if keys.is_empty() {
+                pass.leave(scope, &row.child_table, &child.id)?;
+            } else if visited.insert(&row.child_table, &child.id)? {
                 let child = OpenRow::child(scope, row.child_table.clone(), child, keys)?;
                 open.push(child);
-            } else {
-                pass.leave(scope, &row.child_table, &child.id)?;
             }
             continue;
         }

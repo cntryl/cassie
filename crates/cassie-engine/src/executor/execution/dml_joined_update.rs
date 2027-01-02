@@ -171,9 +171,12 @@ pub(super) fn update_target_row(
             }
         }))
         .collect::<Vec<_>>();
-    scope
-        .cassie
-        .discard_stale_vector_embeddings(target.table, &mut payload, assigned);
+    scope.cassie.discard_stale_vector_embeddings(
+        scope.session,
+        target.table,
+        &mut payload,
+        assigned,
+    )?;
     let prepared = scope
         .cassie
         .prepare_document_write_for_session(

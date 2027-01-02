@@ -579,10 +579,11 @@ fn set_child_reference_values(
         }
         let mut payload = serde_json::Value::Object(payload);
         scope.cassie.discard_stale_vector_embeddings(
+            scope.session,
             child_table,
             &mut payload,
             updates.iter().map(|(field, _)| *field),
-        );
+        )?;
         let payload = scope
             .cassie
             .prepare_document_write_for_session(

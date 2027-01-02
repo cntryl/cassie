@@ -107,6 +107,8 @@ fn split(
     if closed_plan(context, &parsed(probe.clone())).is_none() {
         return Ok(Names::default());
     }
+    // The conditions bind, and they give the query no names.
+    super::join_terms::without_conditions(&mut probe.source);
     let (mut own, mut outer) = (Vec::new(), Vec::new());
     for name in names {
         probe.projection = vec![SelectItem::Column {
@@ -200,7 +202,7 @@ fn refusal(source: &QuerySource, name: &str, error: &QueryError) -> Option<Query
 }
 
 /// Whether `name` is qualified by a relation of `source`.
-fn is_column_of(source: &QuerySource, name: &str) -> bool {
+pub(super) fn is_column_of(source: &QuerySource, name: &str) -> bool {
     let Ok(column) = ColumnIdentifierPath::parse(name) else {
         return false;
     };

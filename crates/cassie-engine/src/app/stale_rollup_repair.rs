@@ -84,7 +84,9 @@ impl Cassie {
         Ok(match (source, output) {
             (None, _) => true,
             (Some(source), Some(output)) => output != 0 && source > output,
-            (Some(_), None) => false,
+            // A refresh records that it replaces the output before it does so.
+            // A ready rollup without one comes from an interrupted drop.
+            (Some(_), None) => rollup.state == RollupState::Ready,
         })
     }
 }

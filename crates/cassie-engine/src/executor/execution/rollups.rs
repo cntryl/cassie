@@ -11,7 +11,7 @@ use crate::executor::batch::{self, Batch, BatchRow};
 use crate::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use crate::types::{DataType, FieldSchema, Schema, Value};
 
-use super::schema_command::{drop_rollup_outputs, rollup_outputs};
+use super::schema_command::forget_rollup_output;
 use super::source::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 use super::{
     aggregate_exec, check_timeout, filter, projection, projection_handoff::ProjectionOutputMemory,
@@ -212,42 +212,44 @@ pub(super) fn drop_rollup(
     Ok(output)
 }
 
-fn drop_rollup_data(cassie: &Cassie, name: &str, if_exists: bool) -> Result<(), QueryError> {
-    let Some(meta) = cassie.catalog.get_rollup(name) else {
+/// Drops a rollup, after those built on its output, each as a whole.
+pub(super) fn drop_rollup_data(
+    cassie: &Cassie,
+    name: &str,
+    if_exists: bool,
+) -> Result<(), QueryError> {
+    let missing = || {
         if if_exists {
             return Ok(());
         }
-        return Err(QueryError::General(format!(
+        Err(QueryError::General(format!(
             "rollup '{name}' does not exist"
-        )));
+        )))
     };
-    let dependent_outputs = rollup_outputs(cassie, &meta.output_collection);
+    let Some(meta) = cassie.catalog.get_rollup(name) else {
+        return missing();
+    };
+    for dependent in cassie.rollups_for_source(&meta.output_collection) {
+        drop_rollup_data(cassie, &dependent.name, true)?;
+    }
     cassie
         .midge
         .with_collection_gates(std::slice::from_ref(&meta.output_collection), || {
-            let Some(current_meta) = cassie.catalog.get_rollup(name) else {
-                if if_exists {
-                    return Ok(());
-                }
-                return Err(QueryError::General(format!(
-                    "rollup '{name}' does not exist"
-                )));
+            let Some(meta) = cassie.catalog.get_rollup(name) else {
+                return missing();
             };
-            let _ = cassie
-                .midge
-                .drop_collection(&current_meta.output_collection);
-            let _ = cassie
-                .catalog
-                .unregister_collection(&current_meta.output_collection);
+            let output = cassie.catalog.get_collection(&meta.output_collection);
             cassie
                 .midge
-                .delete_rollup(&current_meta.name)
+                .drop_rollup(
+                    &meta.name,
+                    &meta.output_collection,
+                    cassie.runtime.schema_epoch(),
+                )
                 .map_err(|error| QueryError::General(error.to_string()))?;
-            cassie.catalog.unregister_rollup(&current_meta.name);
-            Ok(())
-        })?;
-    // Rollups built on the output left with it.
-    drop_rollup_outputs(cassie, false, dependent_outputs)
+            cassie.catalog.unregister_rollup(&meta.name);
+            output.map_or(Ok(()), |output| forget_rollup_output(cassie, &output))
+        })
 }
 
 pub(super) fn refresh_rollups_for_source(

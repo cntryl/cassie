@@ -127,12 +127,87 @@ impl Midge {
         Ok(())
     }
 
+    /// Drops the rollup `name` with its `output` table. One commit removes the
+    /// record, unlinks the table and leaves the cleanup of its rows, so a stop
+    /// at any point leaves the whole rollup or nothing that a startup keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the rollup is still there as a whole.
+    pub fn drop_rollup(
+        &self,
+        name: &str,
+        output: &str,
+        blocked_by_epoch: u64,
+    ) -> Result<(), CassieError> {
+        let output = self.canonical_collection_name(output);
+        let gate = self.collection_write_gate(&output);
+        let _guard = gate.lock();
+        let mut tx = self.begin_data_rw_tx_for(&output)?;
+        if tx
+            .get(&Self::collection_schema_key(&output))
+            .map_err(CassieError::from)?
+            .is_none()
+        {
+            drop(tx);
+            return self.delete_rollup(name);
+        }
+        self.ensure_no_pending_table_publication(&output, true)?;
+        let relation_id = Self::unlink_collection_in(&mut tx, &output, DependentRollups::Drop)?;
+        let cleanup = PendingSchemaCleanup {
+            cleanup_id: uuid::Uuid::new_v4().to_string(),
+            blocked_by_epoch,
+            action: PendingSchemaCleanupAction::Table {
+                table: output.clone(),
+                relation_id,
+            },
+        };
+        let value =
+            serde_json::to_vec(&cleanup).map_err(|error| CassieError::Parse(error.to_string()))?;
+        tx.put(
+            Self::schema_cleanup_key(&output, &cleanup.cleanup_id),
+            value,
+            None,
+        )
+        .map_err(CassieError::from)?;
+        // A rollup and its source are always in one database, and so in one family.
+        tx.delete(Self::rollup_key(&self.canonical_collection_name(name)))
+            .map_err(CassieError::from)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        if self.has_staged_transactional_ddl_scope() {
+            return self.delete_collection_data_parts(&output, None, true);
+        }
+        let completed = check_collection_drop_failure_point()
+            .and_then(|()| self.complete_pending_schema_cleanup(&cleanup));
+        if let Err(error) = completed {
+            tracing::warn!(
+                rollup = name,
+                %error,
+                "the rows of a dropped rollup stay until the next cleanup"
+            );
+        }
+        Ok(())
+    }
+
     fn unlink_collection_metadata(
         &self,
         name: &str,
         rollups: DependentRollups,
     ) -> Result<u64, CassieError> {
         let mut schema_tx = self.begin_data_rw_tx_for(name)?;
+        let relation_id = Self::unlink_collection_in(&mut schema_tx, name, rollups)?;
+        schema_tx
+            .commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        Ok(relation_id)
+    }
+
+    fn unlink_collection_in(
+        schema_tx: &mut crate::adapter::AdapterTransaction,
+        name: &str,
+        rollups: DependentRollups,
+    ) -> Result<u64, CassieError> {
         let schema_key = Self::collection_schema_key(name);
         if schema_tx
             .get(&schema_key)
@@ -141,7 +216,7 @@ impl Midge {
         {
             return Err(CassieError::CollectionNotFound(name.to_string()));
         }
-        let relation_id = Self::load_row_schema_from_tx(&schema_tx, name)?
+        let relation_id = Self::load_row_schema_from_tx(schema_tx, name)?
             .ok_or_else(|| CassieError::Parse("missing row schema metadata".to_string()))?
             .relation_id;
         if relation_id == 0 {
@@ -194,7 +269,7 @@ impl Midge {
         for key in retention_keys {
             schema_tx.delete(key).map_err(CassieError::from)?;
         }
-        for (key, mut rollup) in schema_ops_helpers::collection_rollups(&schema_tx, name)? {
+        for (key, mut rollup) in schema_ops_helpers::collection_rollups(schema_tx, name)? {
             match rollups {
                 DependentRollups::Drop => schema_tx.delete(key).map_err(CassieError::from)?,
                 DependentRollups::MarkStale => {
@@ -205,7 +280,7 @@ impl Midge {
                 }
             }
         }
-        Self::delete_collection_metadata_to_tx(&mut schema_tx, name)?;
+        Self::delete_collection_metadata_to_tx(schema_tx, name)?;
 
         schema_tx
             .delete(Self::constraints_key(name))
@@ -216,18 +291,15 @@ impl Midge {
         schema_tx
             .delete(Self::projection_key(name))
             .map_err(CassieError::from)?;
-        Self::delete_projection_event_ledger(&mut schema_tx, name)?;
+        Self::delete_projection_event_ledger(schema_tx, name)?;
         schema_tx
             .delete(Self::cardinality_key(name))
             .map_err(CassieError::from)?;
 
-        let mut collections = Self::load_collections(&schema_tx)?;
+        let mut collections = Self::load_collections(schema_tx)?;
         collections.retain(|entry| entry != name);
-        Self::save_collections(&mut schema_tx, &collections)?;
+        Self::save_collections(schema_tx, &collections)?;
         schema_tx.delete(schema_key).map_err(CassieError::from)?;
-        schema_tx
-            .commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
         Ok(relation_id)
     }
 

@@ -589,7 +589,7 @@ fn forget_replay_state(metadata: &mut ProjectionMeta) {
     metadata.last_error = None;
 }
 
-fn projection_fields_without_hashes(
+pub(super) fn projection_fields_without_hashes(
     bytes: &[u8],
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let serde_json::Value::Object(mut fields) = serde_json::from_slice(bytes).ok()? else {

@@ -53,6 +53,7 @@ mod copy_snapshot;
 mod ddl_directories;
 #[path = "transactions/refreshed_views.rs"]
 mod refreshed_views;
+mod repaired_hashes;
 pub use copy_snapshot::{CheckpointStorageSnapshot, CopyStorageSnapshot, StagedCheckpointChange};
 
 #[path = "transactions/index_cleanup_guard.rs"]

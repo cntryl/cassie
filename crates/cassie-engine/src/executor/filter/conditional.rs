@@ -40,9 +40,10 @@ pub(super) fn evaluate(
     args: &[Value],
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     jsonb: bool,
+    blank_padded: bool,
 ) -> Option<Result<Value, QueryError>> {
     match name {
-        "nullif" => Some(null_if(args, controls, jsonb)),
+        "nullif" => Some(null_if(args, controls, jsonb, blank_padded)),
         "greatest" | "least" => Some(extreme(name, args, controls, jsonb)),
         _ => None,
     }
@@ -69,13 +70,15 @@ fn null_if(
     args: &[Value],
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     jsonb: bool,
+    blank_padded: bool,
 ) -> Result<Value, QueryError> {
     let [left, right] = args else {
         return Err(QueryError::General("nullif requires exactly 2 args".into()));
     };
     let float = args.iter().any(|value| matches!(value, Value::Float64(_)));
     if matches!(left, Value::Null)
-        || (!matches!(right, Value::Null) && compare(left, right, float, controls, jsonb)?.is_eq())
+        || (!matches!(right, Value::Null)
+            && compare(left, right, float, controls, jsonb, blank_padded)?.is_eq())
     {
         Ok(Value::Null)
     } else {
@@ -98,7 +101,7 @@ fn extreme(
     let mut winner = None;
     for value in args.iter().filter(|value| !matches!(value, Value::Null)) {
         if let Some(previous) = winner {
-            let ordering = compare(value, previous, float, controls, jsonb)?;
+            let ordering = compare(value, previous, float, controls, jsonb, false)?;
             if (name == "greatest" && ordering.is_gt()) || (name == "least" && ordering.is_lt()) {
                 winner = Some(value);
             }
@@ -129,6 +132,7 @@ fn compare(
     float: bool,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     jsonb: bool,
+    blank_padded: bool,
 ) -> Result<Ordering, QueryError> {
     if jsonb {
         let key =
@@ -176,7 +180,13 @@ fn compare(
             Ok(left.order_key().cmp(&right.order_key()))
         }
         (Value::Bool(left), Value::Bool(right)) => Ok(left.cmp(right)),
-        (Value::String(left), Value::String(right)) => Ok(left.cmp(right)),
+        (Value::String(left), Value::String(right)) => {
+            if blank_padded {
+                Ok(left.trim_end_matches(' ').cmp(right.trim_end_matches(' ')))
+            } else {
+                Ok(left.cmp(right))
+            }
+        }
         (Value::Json(left), Value::Json(right)) => Ok(if left == right {
             Ordering::Equal
         } else {

@@ -168,7 +168,14 @@ Until that type is selected, both `name` and `pg_catalog.name` casts are
 rejected, as covered by
 [`should_reject_unselected_name_type_casts`](../tests/parser_types/grammar/expressions/semantics.rs).
 Trailing blanks of an unbounded `bpchar` value are insignificant and are not
-stored; PostgreSQL keeps them for display.
+stored; PostgreSQL keeps them for display. For direct unbounded `bpchar`
+casts/literals, table columns, and declared `bpchar` parameters, `length`
+ignores trailing ASCII blanks, and `NULLIF` compares the values with the same
+rule while preserving the original left value when they are unequal. Nested
+expressions are outside this qualification. `CREATE TABLE AS SELECT` keeps
+unbounded `bpchar` as OID 1042 with typmod -1. Evidence: [prepared bpchar
+expressions](../crates/cassie-e2e/tests/pgwire_extended/types/character/bpchar_casts.rs)
+and [CTAS bpchar type preservation](../crates/cassie-e2e/tests/sql_queries/relations/column_list_names.rs).
 
 The #796 extended-protocol witness
 [`should_bind_the_selected_four_type_cast_fixture_through_extended_protocol`](../tests/pgwire_extended/grammar/parameters.rs)

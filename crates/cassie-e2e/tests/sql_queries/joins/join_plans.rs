@@ -1,4 +1,5 @@
 #![allow(unused_imports, dead_code)]
+use crate::support_sql_fixture::sql_fixture_with_config;
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, OpenAiRuntimeConfig};
 use cassie::embeddings::{
@@ -17,6 +18,63 @@ fn vectorized_join_config() -> CassieRuntimeConfig {
     config.limits.vectorized_joins_enabled = true;
     config.limits.vectorized_join_batch_size = 2;
     config
+}
+
+/// Refs #2773
+#[test]
+fn should_join_comma_relations_for_equivalent_or_branch_equalities() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+    config.limits.query_memory_budget_bytes = 32 * 1024 * 1024;
+    let fixture = sql_fixture_with_config("comma-join-equivalent-or-equalities", &[], config);
+    for sql in [
+        "CREATE TABLE a (k INT PRIMARY KEY, x INT, ax INT)",
+        "CREATE TABLE b (k INT PRIMARY KEY, x INT, bx INT)",
+        "INSERT INTO a SELECT k, CASE WHEN k <= 4 THEN 50 ELSE 1 END, k \
+         FROM generate_series(1, 20000) AS rows(k)",
+        "INSERT INTO b SELECT k, k, k FROM generate_series(1, 5000) AS rows(k)",
+    ] {
+        fixture.execute(sql).unwrap();
+    }
+
+    // Act
+    let mixed_names = fixture.rows(
+        "SELECT count(*) FROM a, b \
+         WHERE (ax = bx AND a.k > 7) OR (a.ax = b.bx AND b.k < 9)",
+    );
+    let swapped_operands = fixture.rows(
+        "SELECT count(*) FROM a, b \
+         WHERE (a.x = b.k AND a.k > 7) OR (b.k = a.x AND b.k < 9)",
+    );
+
+    // Assert
+    assert_eq!(mixed_names, vec![vec![Value::Int64(5_000)]]);
+    assert_eq!(swapped_operands, vec![vec![Value::Int64(19_996)]]);
+}
+
+/// Refs #2773
+#[test]
+fn should_not_join_comma_relations_for_an_equality_in_only_one_or_branch() {
+    // Arrange
+    let fixture = sql_fixture_with_config(
+        "comma-join-partial-or-equality",
+        &[
+            "CREATE TABLE a (k INT)",
+            "CREATE TABLE b (k INT)",
+            "INSERT INTO a VALUES (1)",
+            "INSERT INTO b VALUES (1), (2)",
+        ],
+        CassieRuntimeConfig::from_env().expect("runtime config"),
+    );
+
+    // Act
+    let rows = fixture.rows(
+        "SELECT count(*) FROM a, b \
+         WHERE (a.k = b.k AND a.k = 1) OR (a.k = 1 AND b.k = 2)",
+    );
+
+    // Assert
+    assert_eq!(rows, vec![vec![Value::Int64(2)]]);
 }
 
 #[test]

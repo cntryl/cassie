@@ -102,6 +102,7 @@ fn should_release_left_conversion_when_the_right_conversion_fails() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context);
@@ -145,6 +146,7 @@ fn should_release_converted_operands_when_final_owner_is_foreign() {
         controls: Some(&run_controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context);

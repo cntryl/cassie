@@ -223,6 +223,7 @@ mod tests {
             controls: Some(&controls),
             memory: None,
             deletion_memory: None,
+            results: None,
         };
 
         // Act
@@ -270,6 +271,7 @@ mod tests {
             controls: Some(&controls),
             memory: None,
             deletion_memory: None,
+            results: None,
         };
 
         // Act
@@ -334,6 +336,7 @@ mod tests {
                     controls: Some(&controls),
                     memory: None,
                     deletion_memory: None,
+                    results: None,
                 };
 
                 // Act
@@ -387,6 +390,7 @@ mod tests {
             controls: Some(&controls),
             memory: None,
             deletion_memory: None,
+            results: None,
         };
         // Act
         let arguments =

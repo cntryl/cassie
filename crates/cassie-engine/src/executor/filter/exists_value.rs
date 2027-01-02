@@ -18,6 +18,12 @@ pub(crate) fn evaluate_resolving_exists<R: RowAccess + ?Sized>(
     expr: &Expr,
     context: ExistsValueContext<'_>,
 ) -> Result<Value, QueryError> {
+    let results = super::evaluation::result_owner(
+        expr,
+        context
+            .session
+            .and_then(CassieSession::statement_execution_controls),
+    )?;
     evaluate_expr_value_with_context(
         row,
         expr,
@@ -31,6 +37,7 @@ pub(crate) fn evaluate_resolving_exists<R: RowAccess + ?Sized>(
             controls: None,
             memory: None,
             deletion_memory: None,
+            results: results.as_ref(),
         },
     )
 }

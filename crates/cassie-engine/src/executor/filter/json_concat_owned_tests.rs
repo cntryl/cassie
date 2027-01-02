@@ -186,6 +186,7 @@ fn should_retain_a_typed_concat_expression_result() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context).expect("concat");
@@ -227,6 +228,7 @@ fn should_preserve_unrelated_null_with_array_dispatch_with_an_owner_present() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     // Act / Assert
     for sql in ["arr || NULL", "NULL || arr", "n || NULL", "'x' || NULL"] {

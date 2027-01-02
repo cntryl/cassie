@@ -590,6 +590,7 @@ fn evaluate_constant(
                 controls,
                 memory,
                 deletion_memory: None,
+                results: None,
             },
             parameter,
             admit_cast,

@@ -32,6 +32,7 @@ fn should_preserve_function_result_variants_with_scalar_errors() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let values = [
         Value::String(r#"{"raw":1}"#.into()),
@@ -85,6 +86,7 @@ fn should_retain_builtin_jsonpath_result_with_call_function_once() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let expression =
         crate::sql::parser::parse_expression("jsonb_path_query_array(doc, '$.a[*]') ->> 0")
@@ -134,6 +136,7 @@ fn should_preserve_user_json_function_with_null_or_error_once() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: Some(&owner),
+            results: None,
         };
         let expression = crate::sql::parser::parse_expression("f() ->> 'a'").expect("expression");
         reset_json_function_call_count();
@@ -179,6 +182,7 @@ fn should_cancel_during_actual_builtin_result_copy_with_release_owners() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let expression =
         crate::sql::parser::parse_expression("jsonb_path_query_array(doc, '$.a[*]') ->> 0")
@@ -209,6 +213,7 @@ fn should_keep_function_general_owner_with_ownerless_fallbacks() {
         controls: Some(&controls),
         memory: Some(&general),
         deletion_memory: Some(&deletion),
+        results: None,
     };
     // Act / Assert
     for context in [
@@ -250,6 +255,7 @@ fn should_admit_measured_function_result_output_overlap() {
         controls: Some(&baseline),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     let result = json_scalar_leaf::from_function(value.clone(), context).expect("baseline");
     let peak = baseline.peak_query_memory_bytes();
@@ -271,6 +277,7 @@ fn should_admit_measured_function_result_output_overlap() {
             controls: Some(&controls),
             memory: None,
             deletion_memory: Some(&owner),
+            results: None,
         };
         let result = json_scalar_leaf::from_function(value.clone(), context);
         assert_eq!(result.is_ok(), succeeds);
@@ -297,6 +304,7 @@ fn should_reject_a_foreign_function_result_owner_without_retaining_output() {
         controls: Some(&run_controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = json_scalar_leaf::from_function(Value::Json(serde_json::json!({"a":1})), context);

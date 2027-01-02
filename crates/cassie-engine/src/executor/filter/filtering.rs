@@ -1,5 +1,6 @@
 //! Filtering with explicit statement execution controls.
 use super::binary_expr::logical;
+use super::evaluation::calls_function;
 use super::{
     Batch, CassieSession, EvalContext, Expr, FunctionMeta, HashMap, QueryError, RowAccess,
     SearchContext, Value,
@@ -33,6 +34,7 @@ where
             controls: None,
             memory: None,
             deletion_memory: None,
+            results: None,
         },
     )
 }
@@ -51,22 +53,24 @@ fn filter_rows_with_plan<R: RowAccess>(
     context: EvalContext<'_>,
     plan: &OnceLock<logical::Plan>,
 ) -> Result<Vec<R>, QueryError> {
+    let calls = calls_function(expression);
     let mut out = Vec::with_capacity(rows.len());
     for (lane, row) in rows.into_iter().enumerate() {
-        if row_matches_in_context(&row, expression, context, lane, plan)? {
+        if row_matches_in_context(&row, expression, context, lane, (plan, calls))? {
             out.push(row);
         }
     }
     Ok(out)
 }
 
-/// Whether `row`, lane `lane` of its batch, satisfies `expression`.
+/// Whether `row`, lane `lane` of its batch, satisfies `expression`, for which
+/// `calls` tells whether it has function results to hold.
 fn row_matches_in_context<R: RowAccess>(
     row: &R,
     expression: &Expr,
     context: EvalContext<'_>,
     lane: usize,
-    plan: &OnceLock<logical::Plan>,
+    (plan, calls): (&OnceLock<logical::Plan>, bool),
 ) -> Result<bool, QueryError> {
     if let Some(controls) = context.controls {
         controls.check_interruption_at(lane)?;
@@ -84,8 +88,14 @@ fn row_matches_in_context<R: RowAccess>(
     } else {
         None
     };
+    let results = if calls && context.memory.is_none() {
+        row_controls.map(super::EvaluationMemory::new).transpose()?
+    } else {
+        None
+    };
     let current = EvalContext {
         deletion_memory: memory.as_ref().or(context.deletion_memory),
+        results: results.as_ref().or(context.results),
         ..context
     };
     logical::filter(row, expression, current, plan)?.is_true()
@@ -122,6 +132,7 @@ pub(crate) struct ControlledFilter<'a> {
     expression: &'a Expr,
     context: EvalContext<'a>,
     plan: OnceLock<logical::Plan>,
+    calls: bool,
 }
 
 impl<'a> ControlledFilter<'a> {
@@ -136,6 +147,7 @@ impl<'a> ControlledFilter<'a> {
         Self {
             expression,
             plan: OnceLock::new(),
+            calls: calls_function(expression),
             context: EvalContext {
                 params,
                 search_context,
@@ -146,6 +158,7 @@ impl<'a> ControlledFilter<'a> {
                 controls: Some(controls),
                 memory: None,
                 deletion_memory: None,
+                results: None,
             },
         }
     }
@@ -161,7 +174,13 @@ impl<'a> ControlledFilter<'a> {
         row: &R,
         lane: usize,
     ) -> Result<bool, QueryError> {
-        row_matches_in_context(row, self.expression, self.context, lane, &self.plan)
+        row_matches_in_context(
+            row,
+            self.expression,
+            self.context,
+            lane,
+            (&self.plan, self.calls),
+        )
     }
 }
 

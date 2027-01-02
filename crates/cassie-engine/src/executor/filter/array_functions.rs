@@ -1,10 +1,14 @@
 //! Scalar functions over the native SQL array value.
 use super::{QueryError, Value};
 use crate::executor::filter::array_operators::same_element;
+use cassie_runtime::controls::QueryExecutionControls;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 #[path = "array_admission.rs"]
 mod admission;
+#[cfg(test)]
+#[path = "array_memory_tests.rs"]
+mod array_memory_tests;
 #[path = "catalog_arrays.rs"]
 mod catalog_arrays;
 #[path = "array_edits.rs"]
@@ -12,14 +16,27 @@ mod edits;
 #[path = "array_enum_search.rs"]
 mod enum_search;
 
+/// A function that makes an array or its text looks for a cancellation once
+/// for this many elements.
+const CHECKED_ELEMENTS: usize = 1024;
+
+fn check_interruption(controls: Option<&QueryExecutionControls>) -> Result<(), QueryError> {
+    if let Some(controls) = controls {
+        controls.check_interruption()?;
+    }
+    Ok(())
+}
+
 pub(super) fn evaluate(
     name: &str,
     args: &[Value],
     context: super::EvalContext<'_>,
 ) -> Option<Result<Value, QueryError>> {
-    if let Err(error) = admission::admit(name, args, context) {
-        return Some(Err(error));
-    }
+    let _output = match admission::admit(name, args, context) {
+        Ok(output) => output,
+        Err(error) => return Some(Err(error)),
+    };
+    let controls = super::execution_controls(context);
     match name {
         "_cassie_array_value" => Some(array_value(
             args,
@@ -31,7 +48,7 @@ pub(super) fn evaluate(
         "array_cat" => Some(array_cat(args)),
         "array_append" => Some(array_append(args)),
         "array_prepend" => Some(array_prepend(args)),
-        "array_fill" => Some(array_fill(args)),
+        "array_fill" => Some(array_fill(args, controls)),
         "array_to_string" => Some(array_to_string(args)),
         "string_to_array" => Some(string_to_array(args)),
         "_cassie_subscripts" => Some(catalog_arrays::subscripts(args)),
@@ -189,7 +206,10 @@ fn append_or_prepend(
         .map_err(|_| invalid_call(function))
 }
 
-fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
+fn array_fill(
+    args: &[Value],
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     let [fill, dimensions, lower_bounds @ ..] = args else {
         return Err(invalid_call("array_fill"));
     };
@@ -277,7 +297,10 @@ fn array_fill(args: &[Value]) -> Result<Value, QueryError> {
             "array_fill dimensions exceed available memory".into(),
         )
     })?;
-    elements.resize(count, fill.clone());
+    while elements.len() < count {
+        check_interruption(controls)?;
+        elements.resize(count.min(elements.len() + CHECKED_ELEMENTS), fill.clone());
+    }
     crate::types::SqlArray::new(dimensions, elements)
         .map(Value::Array)
         .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())

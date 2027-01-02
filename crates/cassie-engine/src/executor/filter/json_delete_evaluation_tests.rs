@@ -30,6 +30,7 @@ fn should_retain_controlled_deletion_output_through_value_handoff() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context).expect("deletion");
@@ -68,6 +69,7 @@ fn should_release_controlled_deletion_owner_after_cancellation() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     cancel.cancel();
     // Act
@@ -97,6 +99,7 @@ fn should_release_the_per_row_deletion_owner_after_filtering() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     // Act
     let rows =
@@ -146,6 +149,7 @@ fn should_keep_nested_deletion_outputs_owned_until_the_expression_returns() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result =
@@ -245,6 +249,7 @@ fn should_keep_dynamic_json_subtraction_owned_with_or_without_a_json_column_type
             controls: None,
             memory: None,
             deletion_memory: None,
+            results: None,
         };
         let controlled = EvalContext {
             controls: Some(&controls),
@@ -291,6 +296,7 @@ fn should_route_a_typed_json_column_with_native_path_through_the_owner() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let value = evaluate_expr_value_with_context(&row, &expression, context).expect("deletion");
@@ -322,6 +328,7 @@ fn should_route_a_typed_json_column_with_flat_text_path_through_the_owner() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let value = evaluate_expr_value_with_context(&row, &expression, context).expect("deletion");
@@ -353,6 +360,7 @@ fn should_route_a_typed_json_column_with_json_array_path_through_the_owner() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let value = evaluate_expr_value_with_context(&row, &expression, context).expect("deletion");
@@ -448,6 +456,7 @@ fn should_preserve_dynamic_array_subtraction_error_but_allow_typed_json_deletion
             controls: None,
             memory: None,
             deletion_memory: None,
+            results: None,
         };
         let controlled = EvalContext {
             controls: Some(&controls),
@@ -503,6 +512,7 @@ fn should_retain_controlled_json_extraction_output_through_value_handoff() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context).expect("extraction");
@@ -663,6 +673,7 @@ fn should_keep_extraction_owner_live_in_controlled_where() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     // Act
     let rows =
@@ -764,6 +775,7 @@ fn should_retain_string_backed_path_extraction_through_expression_handoff() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context).expect("extraction");
@@ -838,6 +850,7 @@ fn should_preserve_string_path_legacy_diagnostics_at_expression_boundary() {
             controls: None,
             memory: None,
             deletion_memory: None,
+            results: None,
         };
         let controlled = EvalContext {
             controls: Some(&controls),
@@ -876,6 +889,7 @@ fn should_use_controlled_value_arena_for_json_existence_in_where() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: None,
+        results: None,
     };
     // Act
     let rows =
@@ -955,6 +969,7 @@ fn should_use_nested_string_parameter_in_real_extraction_expression() {
         controls: Some(&controls),
         memory: None,
         deletion_memory: Some(&owner),
+        results: None,
     };
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context).expect("extraction");

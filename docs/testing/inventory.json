@@ -74,8 +74,8 @@
     ],
     "files": 2409,
     "rust_files": 2291,
-    "rust_test_declarations": 15500,
-    "registered_rust_instances": 15512,
+    "rust_test_declarations": 15506,
+    "registered_rust_instances": 15518,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -29962,11 +29962,73 @@
       }
     },
     {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_keep_a_stored_view_on_a_system_relation_after_shadowing",
+      "name": "should_keep_a_stored_view_on_a_system_relation_after_shadowing",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 223,
+      "end_line": 243,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_keep_a_stored_view_on_a_system_relation_after_shadowing"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_not_find_a_system_view_when_dropping_a_shadow_column",
+      "name": "should_not_find_a_system_view_when_dropping_a_shadow_column",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 247,
+      "end_line": 267,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_not_find_a_system_view_when_dropping_a_shadow_column"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_rename_only_the_exact_schema_in_a_stored_path",
       "name": "should_rename_only_the_exact_schema_in_a_stored_path",
       "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
-      "line": 223,
-      "end_line": 254,
+      "line": 271,
+      "end_line": 302,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -29996,8 +30058,8 @@
       "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_refresh_a_stored_query_from_the_tables_it_was_created_with",
       "name": "should_refresh_a_stored_query_from_the_tables_it_was_created_with",
       "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
-      "line": 258,
-      "end_line": 297,
+      "line": 306,
+      "end_line": 345,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -30027,8 +30089,8 @@
       "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_keep_the_meaning_of_a_stored_query_when_its_table_changes",
       "name": "should_keep_the_meaning_of_a_stored_query_when_its_table_changes",
       "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
-      "line": 304,
-      "end_line": 375,
+      "line": 352,
+      "end_line": 424,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -30058,8 +30120,8 @@
       "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_tell_two_sources_of_the_same_name_apart_when_a_column_changes",
       "name": "should_tell_two_sources_of_the_same_name_apart_when_a_column_changes",
       "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
-      "line": 379,
-      "end_line": 432,
+      "line": 428,
+      "end_line": 481,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -30068,6 +30130,130 @@
         {
           "suite": "catalog_security",
           "name": "empty_search_path::should_tell_two_sources_of_the_same_name_apart_when_a_column_changes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_read_the_tables_that_a_view_was_created_with",
+      "name": "should_read_the_tables_that_a_view_was_created_with",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 485,
+      "end_line": 546,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_read_the_tables_that_a_view_was_created_with"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_drop_only_the_views_that_read_a_view_of_the_domain",
+      "name": "should_drop_only_the_views_that_read_a_view_of_the_domain",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 550,
+      "end_line": 575,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_drop_only_the_views_that_read_a_view_of_the_domain"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_refuse_only_a_view_that_would_read_itself",
+      "name": "should_refuse_only_a_view_that_would_read_itself",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 579,
+      "end_line": 602,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_refuse_only_a_view_that_would_read_itself"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/empty_search_path.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/catalog_security/namespaces/empty_search_path.rs::should_resolve_other_names_in_a_stored_query_as_before",
+      "name": "should_resolve_other_names_in_a_stored_query_as_before",
+      "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
+      "line": 607,
+      "end_line": 638,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "empty_search_path::should_resolve_other_names_in_a_stored_query_as_before"
         }
       ],
       "attributes": [
@@ -483221,9 +483407,9 @@
       "current_file": "tests/catalog_security/namespaces/empty_search_path.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 432,
-      "sha256": "5bc0e6ddb71156d99a35949697a4b4ba1af207aa2b74ad4ec4d31161d63dbdaa",
-      "test_declarations": 10,
+      "lines": 638,
+      "sha256": "481edce8939f968dfe4ec574b041dcc30e44fab3fcf65cd77632529c164df07e",
+      "test_declarations": 16,
       "registered_suites": [
         "catalog_security"
       ],

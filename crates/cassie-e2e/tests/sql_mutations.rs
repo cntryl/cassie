@@ -71,6 +71,8 @@ mod constraint_names;
 mod copy_array_text_input;
 #[path = "sql_mutations/copy/copy_csv_null_fields.rs"]
 mod copy_csv_null_fields;
+#[path = "sql_mutations/copy/copy_empty_row_id.rs"]
+mod copy_empty_row_id;
 #[path = "sql_mutations/copy/copy_transaction_boundaries.rs"]
 mod copy_transaction_boundaries;
 #[path = "sql_mutations/ddl/covered_column_drops.rs"]
@@ -305,6 +307,8 @@ mod quoted_check_identifiers;
 mod quoted_with_sources;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
 mod rebuild_swap_restart;
+#[path = "sql_mutations/constraints/foreign_keys/long_cascade_chain.rs"]
+mod long_cascade_chain;
 #[path = "sql_mutations/constraints/foreign_keys/referencing_row_lookup.rs"]
 mod referencing_row_lookup;
 #[path = "sql_mutations/constraints/foreign_keys/referential_row_claims.rs"]

@@ -59,3 +59,55 @@ fn should_report_skipped_copy_rows_with_log_verbosity_verbose() {
         );
     });
 }
+
+/// Refs #2872.
+#[test]
+fn should_skip_rows_with_a_bad_uuid_or_long_varchar_with_copy_on_error_ignore() {
+    // Arrange
+    const COPY: &str = "COPY compat_copy_bad_text FROM STDIN WITH (FORMAT CSV, ON_ERROR ignore";
+    const ROWS: &[u8] = b"1,00000000-0000-0000-0000-000000000001,abcdef,c\n\
+          2,00000000-0000-0000-0000-000000000002,ok,long\n\
+          3,zzz,a,c\n\
+          4,00000000-0000-0000-0000-000000000004,abc,cc   \n";
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_bad_text").await;
+        let (client, connection) = server.connect().await;
+        client
+            .batch_execute(
+                "CREATE TABLE compat_copy_bad_text \
+                 (id INT CHECK (id > 0), u UUID, s VARCHAR(3), c CHAR(2))",
+            )
+            .await
+            .expect("create table for COPY ON_ERROR");
+
+        // Act
+        let (_, _, limit_error, limit_command) =
+            copy_from_stdin(&server, &format!("{COPY}, REJECT_LIMIT 2)"), ROWS).await;
+        let (_, _, check_error, check_command) = copy_from_stdin(
+            &server,
+            &format!("{COPY})"),
+            b"5,00000000-0000-0000-0000-000000000005,abc,c\n\
+              -1,00000000-0000-0000-0000-000000000006,abc,c\n",
+        )
+        .await;
+        let (_, _, error, command) =
+            copy_from_stdin(&server, &format!("{COPY}, REJECT_LIMIT 3)"), ROWS).await;
+        let rows = client
+            .query("SELECT id FROM compat_copy_bad_text ORDER BY id", &[])
+            .await
+            .expect("read the accepted rows");
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert_eq!(limit_error.as_deref(), Some("22P02"));
+        assert_eq!(limit_command, None);
+        assert_eq!(check_error.as_deref(), Some("23514"));
+        assert_eq!(check_command, None);
+        assert_eq!(error, None);
+        assert_eq!(command.as_deref(), Some("COPY 1"));
+        let ids = rows.iter().map(|row| row.get(0)).collect::<Vec<i32>>();
+        assert_eq!(ids, [4]);
+    });
+}

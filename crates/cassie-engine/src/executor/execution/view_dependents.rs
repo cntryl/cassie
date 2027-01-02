@@ -66,7 +66,7 @@ impl<'a> DefinitionNames<'a> {
         }
     }
 
-    /// The stored name of the relation that `written` denotes.
+    /// The resolved identity of the relation that `written` denotes.
     pub(super) fn relation(&self, written: &str) -> Option<String> {
         self.context
             .as_ref()
@@ -74,7 +74,11 @@ impl<'a> DefinitionNames<'a> {
                 crate::sql::binder::resolve_relation_name(written, &self.cassie.catalog, context)
                     .ok()
             })
-            .and_then(|resolved| canonical_relation(self.cassie, &resolved))
+            .and_then(|resolved| {
+                canonical_relation(self.cassie, &resolved).or_else(|| {
+                    crate::catalog::virtual_views::schema_exists(&resolved).then_some(resolved)
+                })
+            })
             .or_else(|| canonical_relation(self.cassie, written))
     }
 

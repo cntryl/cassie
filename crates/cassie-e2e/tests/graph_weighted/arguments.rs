@@ -1,6 +1,7 @@
 //! Argument validation of `graph_weighted_paths`, with the contract's SQLSTATEs.
 
-use crate::graph_weighted_world::{fast, fast_edge, vertex, Wg};
+use crate::graph_weighted_world::{fast, fast_edge, started, vertex, Wg};
+use cassie::types::Value;
 
 fn world() -> Wg {
     Wg::new(
@@ -306,4 +307,100 @@ fn should_apply_the_float_to_numeric_digit_rule_to_a_float_max_cost() {
 
     // Assert
     assert_eq!((double, real, below), (Ok(1), Ok(1), Ok(0)));
+}
+
+/// The costs of every road from 1 to 2, or the SQLSTATE of the call. The `"Road"` edge has
+/// `"Cost"` 10 and `cost` 1; the `road` edge has `"Cost"` 50 and `cost` 5.
+fn road_costs(property: &str, label: &str) -> Result<Vec<Value>, String> {
+    let edge = |table: &str, label: &str| {
+        format!(
+            "{table} AS {table} KEY (id) SOURCE KEY (a) REFERENCES n (id) \
+             DESTINATION KEY (b) REFERENCES n (id) LABEL {label} PROPERTIES (\"Cost\", cost)"
+        )
+    };
+    let graph = format!(
+        "CREATE PROPERTY GRAPH roads VERTEX TABLES (v AS n KEY (id) LABEL node PROPERTIES (id)) \
+         EDGE TABLES ({}, {})",
+        edge("upper_roads", "\"Road\""),
+        edge("lower_roads", "road")
+    );
+    let columns = "(id BIGINT PRIMARY KEY, a BIGINT NOT NULL, b BIGINT NOT NULL, \"Cost\" INT, \
+                   cost INT)";
+    let fixture = started(
+        None,
+        &[
+            "CREATE TABLE v (id BIGINT PRIMARY KEY)",
+            "INSERT INTO v VALUES (1), (2)",
+            &format!("CREATE TABLE upper_roads {columns}"),
+            &format!("CREATE TABLE lower_roads {columns}"),
+            "INSERT INTO upper_roads VALUES (1, 1, 2, 10, 1)",
+            "INSERT INTO lower_roads VALUES (1, 1, 2, 50, 5)",
+            &graph,
+        ],
+    );
+    let end = |id: i64| {
+        format!("cassie_graph.vertex_ref('roads', 'n', ARRAY[cassie_graph.key_part({id}::bigint)])")
+    };
+    fixture
+        .execute(&format!(
+            "SELECT p.cost::text FROM graph_weighted_paths('roads', {}, {}, '{property}', 1, \
+             'out', ARRAY['{label}'], NULL, 5) AS p ORDER BY p.path_rank",
+            end(1),
+            end(2)
+        ))
+        .map(|result| result.rows().iter().map(|row| row[0].clone()).collect())
+        .map_err(|error| error.sql_state().to_owned())
+}
+
+/// Refs #2927.
+#[test]
+fn should_select_only_the_exact_edge_names() {
+    // Arrange
+    let cost =
+        |text: &str| -> Result<Vec<Value>, String> { Ok(vec![Value::String(text.to_owned())]) };
+
+    // Act
+    let selected = [
+        road_costs("cost", "road"),
+        road_costs("Cost", "road"),
+        road_costs("cost", "Road"),
+        road_costs("Cost", "Road"),
+    ];
+    let unknown = [road_costs("cost", "ROAD"), road_costs("COST", "road")];
+
+    // Assert
+    assert_eq!(selected, [cost("5"), cost("50"), cost("1"), cost("10")]);
+    assert_eq!(unknown, [Err("42704".to_owned()), Err("42703".to_owned())]);
+}
+
+/// Refs #2927.
+#[test]
+fn should_select_unquoted_names_by_their_folded_spelling() {
+    // Arrange
+    let fixture = started(
+        None,
+        &[
+            "CREATE TABLE V (Id BIGINT PRIMARY KEY)",
+            "INSERT INTO V VALUES (1), (2)",
+            "CREATE TABLE E (Id BIGINT PRIMARY KEY, A BIGINT NOT NULL, B BIGINT NOT NULL, Km INT)",
+            "INSERT INTO E VALUES (1, 1, 2, 7)",
+            "CREATE PROPERTY GRAPH Roads VERTEX TABLES (V AS N KEY (Id) LABEL Node PROPERTIES (Id)) \
+             EDGE TABLES (E AS L KEY (Id) SOURCE KEY (A) REFERENCES N (Id) \
+             DESTINATION KEY (B) REFERENCES N (Id) LABEL Road PROPERTIES (Km))",
+        ],
+    );
+    let end = |id: i64| {
+        format!("cassie_graph.vertex_ref('roads', 'n', ARRAY[cassie_graph.key_part({id}::bigint)])")
+    };
+
+    // Act
+    let costs = fixture.rows(&format!(
+        "SELECT p.cost::text FROM graph_weighted_paths('roads', {}, {}, 'km', 1, 'out', \
+         ARRAY['road']) AS p",
+        end(1),
+        end(2)
+    ));
+
+    // Assert
+    assert_eq!(costs, vec![vec![Value::String("7".to_owned())]]);
 }

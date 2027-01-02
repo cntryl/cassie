@@ -7,6 +7,7 @@ use super::plan::{Columns, Plan};
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::{GraphKeyColumn, IndexMeta, PropertyGraphMeta};
 use crate::sql::ast::{BinaryOp, Expr, GraphEdgeDirection};
+use crate::sql::ColumnIdentifierPath;
 use crate::types::Value;
 
 /// Why a mapping is read exactly.
@@ -184,6 +185,13 @@ impl Access {
     }
 }
 
+/// Whether `reference` names `entry`, a canonical `variable.property`, by the quoting and
+/// folding rules of SQL.
+fn names_entry(reference: &str, entry: &str) -> bool {
+    let key = |name| ColumnIdentifierPath::parse(name).map(|path| path.namespace_key());
+    matches!((key(reference), key(entry)), (Ok(left), Ok(right)) if left == right)
+}
+
 /// The equalities of an inline predicate that is exactly a conjunction of
 /// `property = constant or parameter` terms, as `(property entry, constant)`.
 fn equalities<'a>(plan: &Plan<'_>, expr: &'a Expr, out: &mut Vec<(&'a str, &'a Expr)>) -> bool {
@@ -219,7 +227,7 @@ fn is_anchor_value(plan: &Plan<'_>, expr: &Expr) -> bool {
                 .iter()
                 .flatten()
                 .flatten()
-                .any(|(entry, _)| entry.eq_ignore_ascii_case(name))
+                .any(|(entry, _)| names_entry(name, entry))
         }),
         _ => false,
     }
@@ -241,14 +249,14 @@ pub(super) fn start_anchor<'a>(
     let column_of = |entry: &str| {
         columns
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(entry))
+            .find(|(name, _)| names_entry(entry, name))
             .map(|(_, column)| column.as_str())
     };
     let mut constants = Vec::with_capacity(meta_key.len());
     for key in meta_key {
-        let mut matching = terms.iter().filter(|(entry, _)| {
-            column_of(entry).is_some_and(|column| column.eq_ignore_ascii_case(&key.name))
-        });
+        let mut matching = terms
+            .iter()
+            .filter(|(entry, _)| column_of(entry) == Some(key.name.as_str()));
         let (_, constant) = matching.next()?;
         if matching.next().is_some() {
             return None;

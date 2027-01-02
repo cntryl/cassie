@@ -1,4 +1,5 @@
-//! Preserve positional CTE output aliases when replacing a reference.
+//! Preserve positional CTE output aliases when replacing a reference. A definition whose
+//! columns cannot be named here has no copy, and its reference stays shared.
 use crate::sql::ast::{CommonTableExpression, QuerySource, SelectItem, SelectStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -10,7 +11,7 @@ pub(super) fn copy(
     select: &SelectStatement,
     controls: &QueryExecutionControls,
     memory: &mut QueryMemoryReservation,
-) -> Result<Box<SelectStatement>, CassieError> {
+) -> Result<Option<Box<SelectStatement>>, CassieError> {
     controls.check_interruption()?;
     let aliases = !cte.aliases.is_empty() && cte.aliases[0] != "*";
     let wildcard = aliases
@@ -20,14 +21,10 @@ pub(super) fn copy(
             .any(|item| matches!(item, SelectItem::Wildcard));
     let width = if wildcard {
         let QuerySource::Values { rows } = &select.source else {
-            return Err(CassieError::Unsupported(
-                "NOT MATERIALIZED wildcard relation aliases remain pending under #801".into(),
-            ));
+            return Ok(None);
         };
         if !matches!(select.projection.as_slice(), [SelectItem::Wildcard]) {
-            return Err(CassieError::Unsupported(
-                "NOT MATERIALIZED mixed wildcard aliases remain pending under #801".into(),
-            ));
+            return Ok(None);
         }
         rows.first().map_or(0, Vec::len)
     } else {
@@ -70,5 +67,5 @@ pub(super) fn copy(
             }
         }
     }
-    Ok(select)
+    Ok(Some(select))
 }

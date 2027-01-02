@@ -590,3 +590,76 @@ fn should_accept_not_materialized_on_a_with_query_with_a_subquery() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2893.
+#[test]
+fn should_accept_a_subquery_in_the_reader_of_a_not_materialized_with_query() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, v INT)",
+        "CREATE TABLE u (id INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1, 10), (2, 20), (3, 30)",
+        "INSERT INTO u VALUES (2), (3), (4)",
+    ]);
+    let script = [
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT id FROM t) SELECT id FROM c WHERE id IN \
+             (SELECT id FROM u) ORDER BY id",
+        )
+        .returns(&["2", "3"]),
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT id FROM t) SELECT id, (SELECT max(id) FROM u) \
+             FROM c ORDER BY id",
+        )
+        .returns(&["1|4", "2|4", "3|4"]),
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT id FROM t) SELECT id FROM c WHERE EXISTS \
+             (SELECT 1 FROM u WHERE u.id = c.id) ORDER BY id",
+        )
+        .returns(&["2", "3"]),
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT id FROM t) SELECT id FROM c WHERE id = \
+             (SELECT max(id) FROM c)",
+        )
+        .returns(&["3"]),
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT id, v FROM t), d AS NOT MATERIALIZED (SELECT \
+             v FROM c WHERE id IN (SELECT id FROM u)) SELECT sum(v) FROM d",
+        )
+        .returns(&["50"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2893.
+#[test]
+fn should_read_a_not_materialized_with_query_that_cannot_be_expanded() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO t VALUES (1, 10), (2, 10), (3, 30)",
+    ]);
+    let script = [
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT v FROM t) SELECT v + 1 AS n, count(*) FROM c \
+             GROUP BY n ORDER BY n",
+        )
+        .returns(&["11|2", "31|1"]),
+        sql(
+            "WITH c(a, b) AS NOT MATERIALIZED (SELECT * FROM t) SELECT a FROM c WHERE b = 10 \
+             ORDER BY a",
+        )
+        .returns(&["1", "2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

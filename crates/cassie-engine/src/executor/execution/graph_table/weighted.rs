@@ -53,11 +53,7 @@ fn vertex_mapping(
 }
 
 fn carries(label: &GraphLabelMeta, wanted: Option<&[String]>) -> bool {
-    wanted.is_none_or(|labels| {
-        labels
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(&label.name))
-    })
+    wanted.is_none_or(|labels| labels.contains(&label.name))
 }
 
 /// The edge mappings carrying a requested label. An unknown label is `42704`.
@@ -70,7 +66,7 @@ fn selected_edges(
             .edges
             .iter()
             .flat_map(|edge| &edge.labels)
-            .any(|label| label.name.eq_ignore_ascii_case(requested));
+            .any(|label| label.name == *requested);
         if !known {
             return Err(diagnostic(
                 "42704",
@@ -100,7 +96,7 @@ fn property_of<'a>(
             label
                 .properties
                 .iter()
-                .find(|property| property.name.eq_ignore_ascii_case(name))
+                .find(|property| property.name == name)
         })
 }
 

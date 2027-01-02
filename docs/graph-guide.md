@@ -898,10 +898,10 @@ first named one must also be named; omitted trailing arguments use their default
 | --- | --- | --- |
 | `graph` | text | Graph name, optionally schema-qualified. |
 | `source`, `target` | `cassie_graph.graph_element_ref` | Vertex references. |
-| `weight_property` | text | An edge property of an exact numeric or integer type. |
+| `weight_property` | text | An edge property of an exact numeric or integer type, by its exact stored name: an unquoted name in the definition is stored in lower case. |
 | `max_hops` | integer | Required, not negative. Longest path in edges. |
 | `direction` | text | `'out'` (default), `'in'` or `'both'`. |
-| `edge_labels` | text[] | Edge labels to traverse. `NULL` (default) means all; an empty array means none. |
+| `edge_labels` | text[] | Edge labels to traverse, by their exact stored names. `NULL` (default) means all; an empty array means none. |
 | `max_cost` | numeric | Optional inclusive cost limit. |
 | `k` | integer | Number of paths to return, default 1. |
 

@@ -115,3 +115,40 @@ fn should_resolve_a_property_whose_quoted_name_contains_a_dot() {
     assert_eq!(implicit, ids(&[2]));
     assert_eq!(explicit, implicit);
 }
+
+/// Refs #2927.
+#[test]
+fn should_not_take_a_case_sibling_of_the_key_as_the_start_key() {
+    // Arrange
+    let fixture = sql_fixture("graph-case-sibling-key", &[
+        "CREATE TABLE v (id INT PRIMARY KEY, \"ID\" INT)",
+        "INSERT INTO v VALUES (1, 10), (10, 20)",
+        "CREATE TABLE e (id INT PRIMARY KEY, a INT NOT NULL, b INT NOT NULL)",
+        "CREATE PROPERTY GRAPH g VERTEX TABLES (v AS n KEY (id) LABEL node PROPERTIES (id, \"ID\")) \
+         EDGE TABLES (e AS l KEY (id) SOURCE KEY (a) REFERENCES n (id) \
+         DESTINATION KEY (b) REFERENCES n (id) LABEL link PROPERTIES (id))",
+    ]);
+    let read = |condition: &str| {
+        format!(
+            "SELECT * FROM GRAPH_TABLE (g MATCH (x IS node WHERE {condition}) \
+             COLUMNS (x.id AS id)) AS t"
+        )
+    };
+    let start = |condition: &str| match &fixture.rows(&format!("EXPLAIN {}", read(condition)))[0][0]
+    {
+        Value::String(plan) => plan.contains("start=anchored"),
+        _ => panic!("EXPLAIN returns one text plan"),
+    };
+
+    // Act
+    let sibling = fixture.rows(&read("x.\"ID\" = 10"));
+    let key = fixture.rows(&read("x.id = 10"));
+    let folded_key = fixture.rows(&read("X.ID = 10"));
+    let anchored = ["x.\"ID\" = 10", "x.id = 10", "X.ID = 10"].map(start);
+
+    // Assert
+    assert_eq!(sibling, ids(&[1]));
+    assert_eq!(key, ids(&[10]));
+    assert_eq!(folded_key, ids(&[10]));
+    assert_eq!(anchored, [false, true, true]);
+}

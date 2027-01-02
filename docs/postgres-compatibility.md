@@ -365,8 +365,9 @@ binding, matching PostgreSQL's missing equality operator for those types.
 Explicit `MATERIALIZED` CTE results are shared across references. `NOT MATERIALIZED` expands eligible
 side-effect-free simple queries; other CTEs retain one shared evaluation, and recursive CTEs keep
 their working-row behavior. Parameter inference inside a materialized CTE is preserved, and retained
-query memory is released when its result is dropped or a consumer fails. Nested expansion and routine
-volatility that cannot be resolved remain deterministic rejection boundaries. Focused evidence is in
+query memory is released when its result is dropped or a consumer fails. A CTE also keeps its shared
+evaluation when its definition cannot be expanded into its reader, for example because the reader has
+a subquery, or when the volatility of a routine in it is unknown. Focused evidence is in
 [`ctes.rs`](../tests/sql_queries/ctes/ctes.rs).
 
 ## Errors and Cancellation

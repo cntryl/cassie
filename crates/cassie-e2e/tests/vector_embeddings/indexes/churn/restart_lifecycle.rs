@@ -16,6 +16,10 @@ use super::support::{
     seed_population, seed_rows, upsert, vector_metric, Population, Rng, ALGORITHMS, QUERY,
 };
 use crate::support_sql::{data_dir, use_local_storage};
+use crate::support_vector_filtered::{
+    assert_exact_page, corpus_for, is_tenant_a, measured, open as open_filtered, operator_sql,
+    oracle_page, uncached_config, IndexKind, Row, TOTAL_ROWS,
+};
 
 fn local_config() -> CassieRuntimeConfig {
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
@@ -441,4 +445,68 @@ fn should_take_the_diagnosed_fallback_for_stale_state_then_return_to_indexed_ser
         drop(reopened);
         let _ = std::fs::remove_dir_all(path);
     }
+}
+
+/// Refs #2920.
+#[test]
+fn should_fall_back_when_a_filtered_search_meets_a_stale_ivfflat_state() {
+    // Arrange
+    let mut rows = corpus_for(IndexKind::IvfFlat, TOTAL_ROWS, 400);
+    let fixture = open_filtered(rows.clone(), IndexKind::IvfFlat, uncached_config());
+    let midge = &fixture.cassie.midge;
+    let canonical = collection(&fixture.cassie, "docs");
+    let state_key = midge
+        .vector_state_key_for_diagnostics(&canonical, "embedding")
+        .expect("state key");
+    let stale_state = midge
+        .raw_scan_prefix(StorageFamily::Data, &state_key)
+        .expect("read state")
+        .into_iter()
+        .find(|(key, _)| *key == state_key)
+        .expect("persisted state")
+        .1;
+    let late = Row {
+        label: "late".to_string(),
+        tenant: "a",
+        n: 1,
+        embedding: [1.0, 0.0],
+    };
+    midge
+        .put_document(
+            &canonical,
+            Some(late.label.clone()),
+            serde_json::json!({
+                "label": late.label, "tenant": late.tenant, "n": late.n, "embedding": late.embedding,
+            }),
+        )
+        .expect("write one row");
+    rows.push(late);
+    let mut tx = midge
+        .data_tx(TransactionMode::ReadWrite)
+        .expect("data transaction");
+    tx.put(state_key, stale_state, None)
+        .expect("restore stale state");
+    tx.commit(WriteOptions::buffered())
+        .expect("commit stale state");
+    let query = operator_sql("tenant = 'a'", 10, 0);
+    let expected = oracle_page(&rows, is_tenant_a, 10, 0);
+
+    // Act
+    let (stale_page, stale) = measured(&fixture, &query);
+    midge
+        .refresh_ivfflat_indexes_for_collection(&canonical)
+        .expect("rebuild");
+    let (rebuilt_page, rebuilt) = measured(&fixture, &query);
+
+    // Assert
+    assert_exact_page(&stale_page, &expected, "stale state");
+    assert_eq!(
+        stale.fallbacks.get("ann-concurrent-source-change"),
+        Some(&1),
+        "{:?}",
+        stale.fallbacks
+    );
+    assert_eq!((stale.filtered_ann, stale.standalone_bounded_exact), (0, 1));
+    assert_eq!(rebuilt_page.len(), 10);
+    assert_eq!(rebuilt.filtered_ann, 1, "{:?}", rebuilt.fallbacks);
 }
